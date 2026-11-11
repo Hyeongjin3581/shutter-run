@@ -1,0 +1,35 @@
+plugins {
+	id 'java'
+	id 'org.springframework.boot' version '4.1.2'
+	id 'io.spring.dependency-management' version '1.1.7'
+}
+
+group = 'com.hyeongjin'
+version = '0.0.1-SNAPSHOT'
+description = 'Shutter Run - 서버가 판정하는 좀비 탈출 멀티플레이 게임 서버'
+
+java {
+	toolchain {
+		languageVersion = JavaLanguageVersion.of(21)
+	}
+}
+
+repositories {
+	mavenCentral()
+}
+
+dependencies {
+	// 순수 WebSocket(STOMP 미사용). 정적 화면 제공과 REST도 이 스타터의 Spring MVC로 처리한다.
+	implementation 'org.springframework.boot:spring-boot-starter-websocket'
+	testImplementation 'org.springframework.boot:spring-boot-starter-test'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+// Docker 이미지에는 실행 가능한 jar 하나만 필요하므로 plain jar는 만들지 않는다.
+tasks.named('jar') {
+	enabled = false
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
+}

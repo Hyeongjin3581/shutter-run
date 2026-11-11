@@ -1,0 +1,10 @@
+.git
+.github
+.idea
+.vscode
+docs
+**/node_modules
+**/dist
+**/build
+**/.gradle
+server/src/main/resources/static

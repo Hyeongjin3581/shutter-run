@@ -1,0 +1,61 @@
+# 셔터 런 (Shutter Run)
+
+친구들이 링크 하나로 같은 방에 들어와, 몰려오는 AI 좀비를 밀어내며 버티다가 열린 탈출 지점까지 함께 도망치는 2D 협동 웹게임입니다.
+서버가 위치·충돌·감염·탈출을 모두 판정하는(server-authoritative) 실시간 게임 서버를 Java로 설계하고 측정하는 것이 목표입니다.
+
+- 설계 문서: [docs/design.md](docs/design.md)
+- 현재 단계: 1일 차 — 서버/화면 뼈대, WebSocket 에코, 배포 확인
+
+## 구조
+
+| 폴더 | 내용 |
+|---|---|
+| `server/` | Spring Boot 4, Java 21, 순수 WebSocket(`/ws`), 헬스 체크(`/healthz`) |
+| `client/` | Vite + TypeScript, Canvas(2일 차부터) |
+| `Dockerfile` | 화면 빌드 → 서버 jar에 포함 → JRE 이미지 하나로 실행 |
+
+## 로컬 실행
+
+서버 (8080):
+
+```bash
+cd server && ./gradlew bootRun
+```
+
+화면 (5173, `/ws`·`/api`는 8080으로 프록시):
+
+```bash
+cd client && npm install && npm run dev
+```
+
+브라우저에서 http://localhost:5173 을 열면 "연결됨"과 왕복 시간이 보이고, 입력한 문장이 그대로 돌아옵니다.
+
+테스트:
+
+```bash
+cd server && ./gradlew test
+```
+
+## Render 배포 (무료 플랜)
+
+1. 이 저장소를 GitHub에 올립니다.
+2. Render 대시보드 → New → Web Service → GitHub 저장소 선택.
+3. 설정
+   - Language(Runtime): Docker (저장소 루트의 `Dockerfile` 사용)
+   - Instance Type: Free
+   - Health Check Path: `/healthz`
+   - Auto-Deploy: On Commit (main에 push하면 다시 배포)
+4. 배포가 끝나면 `https://<서비스 이름>.onrender.com`을 열어 "연결됨"이 뜨는지 확인합니다.
+
+알아 둘 점
+
+- 15분 동안 접속이 없으면 서버가 잠들고, 다음 접속 때 깨어나는 데 1분 가까이 걸릴 수 있습니다.
+- 재배포하면 서버가 재시작되므로 진행 중인 게임은 사라집니다. 친구들과 게임 중일 때는 push하지 않습니다.
+- `PORT`는 Render가 넣어 주므로 따로 설정하지 않습니다.
+- WebSocket 연결이 403으로 막히면 환경 변수 `APP_WS_ALLOWED_ORIGINS=https://<서비스 이름>.onrender.com`을 추가합니다.
+  (기본적으로는 `server.forward-headers-strategy`로 프록시의 https 정보를 반영해서 같은 출처로 통과됩니다.)
+
+## 설계 메모
+
+- STOMP가 아닌 순수 WebSocket을 쓰는 이유, 방 상태를 락 없이 다루는 방법, 좀비 AI(흐름장 vs A*) 측정 계획은 [설계 문서](docs/design.md)에 있습니다.
+- 1일 차에 확인한 것: Render 같은 프록시 뒤에서는 서버가 요청을 http로 받기 때문에, `X-Forwarded-Proto`를 반영하지 않으면 https 페이지에서 온 WebSocket 요청을 다른 출처로 보고 403을 돌려줍니다. 로컬에서 프록시 헤더를 흉내 내 확인했습니다(헤더 있음 101, 없음 403, 다른 출처 403).

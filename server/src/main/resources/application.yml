@@ -1,0 +1,23 @@
+server:
+  # Render는 PORT 환경 변수로 포트를 알려 준다. 로컬은 8080.
+  port: ${PORT:8080}
+  # 재배포·종료 신호를 받으면 진행 중인 요청을 마무리하고 끈다.
+  shutdown: graceful
+  # Render 앞단 프록시가 붙이는 X-Forwarded-Proto 등을 반영한다.
+  # 이게 없으면 서버는 자신이 http로 받았다고 보고, https 페이지에서 온 WebSocket 요청을
+  # 다른 출처(origin)로 판단해 403으로 막을 수 있다.
+  forward-headers-strategy: framework
+
+spring:
+  application:
+    name: shutter-run
+  lifecycle:
+    timeout-per-shutdown-phase: 10s
+
+app:
+  ws:
+    # 같은 출처(화면과 서버가 같은 주소)는 항상 허용된다.
+    # 배포 후 WebSocket 연결이 403으로 막히면 APP_WS_ALLOWED_ORIGINS=https://<서비스>.onrender.com 을 넣는다.
+    allowed-origins: ${APP_WS_ALLOWED_ORIGINS:}
+    # 클라이언트 메시지 한 개의 최대 크기(바이트). 입력 메시지는 100바이트 안팎이다.
+    max-text-message-bytes: 1024

@@ -1,0 +1,5 @@
+# gradlew가 CRLF로 저장되면 리눅스(CI, Docker)에서 실행되지 않는다.
+server/gradlew text eol=lf
+*.sh text eol=lf
+*.bat text eol=crlf
+*.jar binary

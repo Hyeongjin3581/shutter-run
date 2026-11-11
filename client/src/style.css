@@ -1,0 +1,48 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #15171c;
+  color: #e6e6e6;
+}
+
+.page {
+  max-width: 640px;
+  margin: 40px auto;
+  padding: 0 16px;
+}
+
+.sub {
+  color: #9aa0aa;
+}
+
+.status.open {
+  color: #6fd08c;
+}
+
+.status.closed {
+  color: #e57373;
+}
+
+.row {
+  display: flex;
+  gap: 8px;
+}
+
+.row input {
+  flex: 1;
+  padding: 8px;
+  background: #22252c;
+  color: inherit;
+  border: 1px solid #3a3f48;
+}
+
+.row button {
+  padding: 8px 16px;
+}
+
+.log {
+  list-style: none;
+  padding: 0;
+  font-family: ui-monospace, monospace;
+  font-size: 14px;
+}

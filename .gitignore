@@ -1,0 +1,24 @@
+# Gradle / Java
+.gradle/
+build/
+out/
+*.class
+
+# 빌드 때 client/dist가 복사되는 곳 (소스가 아님)
+server/src/main/resources/static/
+
+# Node / Vite
+node_modules/
+dist/
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 환경 변수
+.env
+.env.*
+!.env.example

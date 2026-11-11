@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>셔터 런</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <main class="page">
+      <h1>셔터 런</h1>
+      <p class="sub">1일 차 연결 확인 화면 — 서버와 WebSocket 에코가 되는지 봅니다.</p>
+
+      <p>상태: <span id="status" class="status">연결 전</span> <span id="rtt"></span></p>
+
+      <form id="form" class="row">
+        <input id="text" autocomplete="off" maxlength="200" placeholder="보낼 내용" />
+        <button type="submit">보내기</button>
+      </form>
+
+      <ul id="log" class="log"></ul>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
