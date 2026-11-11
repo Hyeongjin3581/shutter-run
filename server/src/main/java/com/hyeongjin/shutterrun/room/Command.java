@@ -1,5 +1,6 @@
 package com.hyeongjin.shutterrun.room;
 
+import com.hyeongjin.shutterrun.game.Difficulty;
 import com.hyeongjin.shutterrun.game.Gun;
 import com.hyeongjin.shutterrun.profile.ProfileData;
 
@@ -29,5 +30,13 @@ public sealed interface Command {
 
 	/** 총 고르기(없으면 구매). gun이 null이면 모르는 총 이름 */
 	record Weapon(ClientConnection conn, Gun gun) implements Command {
+	}
+
+	/** 재장전 요청 */
+	record Reload(ClientConnection conn) implements Command {
+	}
+
+	/** 난이도 바꾸기(방장, 대기실). level이 null이면 모르는 이름 */
+	record SetDifficulty(ClientConnection conn, Difficulty level) implements Command {
 	}
 }

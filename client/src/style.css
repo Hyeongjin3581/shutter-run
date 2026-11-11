@@ -75,7 +75,6 @@ button {
   cursor: pointer;
 }
 
-button[type='button']#create-btn,
 #copy-btn {
   color: inherit;
   background: #2f343e;
@@ -216,6 +215,117 @@ body.in-game .sub {
   font-size: 13px;
 }
 
+/* 메인 메뉴 */
+.menu {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.menu-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 14px;
+  font-size: 17px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.menu-btn small {
+  font-size: 12px;
+  font-weight: 400;
+  opacity: 0.75;
+}
+
+.menu-btn.secondary,
+button.ghost {
+  color: #e6e6e6;
+  background: #2f343e;
+}
+
+button.ghost {
+  align-self: flex-start;
+}
+
+@media (max-width: 480px) {
+  .menu {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 도감 */
+.codex-map {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.codex-map canvas {
+  width: 100%;
+  height: auto;
+  border: 1px solid #2c3039;
+  border-radius: 4px;
+  image-rendering: pixelated;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.legend i {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -2px;
+  border-radius: 2px;
+}
+
+.zombie-cards {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.zombie-card {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 12px;
+  padding: 12px;
+  background: #22252c;
+  border: 1px solid #2c3039;
+  border-radius: 6px;
+}
+
+.zombie-card canvas {
+  width: 96px;
+  height: 96px;
+  background: #1a1d23;
+  border-radius: 6px;
+}
+
+.zombie-card h3 {
+  margin: 0 0 4px;
+}
+
+.zombie-card p {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 13px;
+  color: #c9ced6;
+}
+
 .small {
   font-size: 13px;
 }
@@ -284,6 +394,36 @@ body.in-game .sub {
   font-size: 20px;
   letter-spacing: 2px;
   color: #e5484d;
+}
+
+.ammo {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ammo.empty {
+  color: #e5484d;
+}
+
+.difficulty {
+  display: flex;
+  gap: 6px;
+}
+
+.difficulty button {
+  color: #e6e6e6;
+  background: #2f343e;
+  border: 1px solid #3a3f48;
+}
+
+.difficulty button.selected {
+  color: #15171c;
+  background: #e0b04c;
+  border-color: #e0b04c;
+}
+
+.difficulty button:disabled.selected {
+  opacity: 1;
 }
 
 .credits {

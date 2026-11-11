@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.hyeongjin.shutterrun.game.Difficulty;
 import com.hyeongjin.shutterrun.game.GameEvent;
 import com.hyeongjin.shutterrun.game.GameMap;
 import com.hyeongjin.shutterrun.game.Gun;
@@ -23,6 +24,7 @@ import com.hyeongjin.shutterrun.game.Human;
 import com.hyeongjin.shutterrun.game.Rules;
 import com.hyeongjin.shutterrun.game.World;
 import com.hyeongjin.shutterrun.game.Zombie;
+import com.hyeongjin.shutterrun.game.ZombieType;
 import com.hyeongjin.shutterrun.profile.ProfileData;
 import com.hyeongjin.shutterrun.profile.ProfileService;
 import com.hyeongjin.shutterrun.protocol.MessageCodec;
@@ -54,6 +56,9 @@ public final class Room {
 	private static final Logger log = LoggerFactory.getLogger(Room.class);
 
 	private final String id;
+	/** 싱글플레이(혼자용 방): 정원 1명. 링크로 다른 사람이 들어올 수 없다. */
+	private final boolean solo;
+	private final int capacity;
 	private final MessageCodec codec;
 	private final ProfileService profiles;
 	private final Consumer<Room> onClose;
@@ -71,6 +76,7 @@ public final class Room {
 	private final Map<Integer, Player> players = new LinkedHashMap<>(); // 입장 순서 유지 → 방장 승계 순서
 	private final World world;
 	private RoomPhase phase = RoomPhase.LOBBY;
+	private Difficulty difficulty = Difficulty.NORMAL;
 	private long playStartTick; // PLAYING이 시작되는(카운트다운이 끝나는) 틱
 	private long resultEndTick;
 	private int hostId;
@@ -81,7 +87,14 @@ public final class Room {
 	private final Set<Player> profileDirty = new HashSet<>();
 
 	public Room(String id, MessageCodec codec, GameMap map, ProfileService profiles, Consumer<Room> onClose) {
+		this(id, false, codec, map, profiles, onClose);
+	}
+
+	public Room(String id, boolean solo, MessageCodec codec, GameMap map, ProfileService profiles,
+			Consumer<Room> onClose) {
 		this.id = id;
+		this.solo = solo;
+		this.capacity = solo ? 1 : MAX_PLAYERS;
 		this.codec = codec;
 		this.profiles = profiles;
 		this.onClose = onClose;
@@ -91,7 +104,10 @@ public final class Room {
 				Rules.ROUND_SECONDS, Rules.PLAYER_HP, Rules.ZOMBIE_HP, Rules.EXIT_OPEN_AT,
 				Arrays.stream(Gun.values())
 						.map(g -> new ServerMessage.GunView(g.name(), g.label(), g.price(), g.damage(), g.interval(),
-								g.range()))
+								g.range(), g.magazine(), g.reserve(), g.reloadSeconds(), g.moveMultiplier()))
+						.toList(),
+				Arrays.stream(Difficulty.values())
+						.map(d -> new ServerMessage.DifficultyView(d.name(), d.label()))
 						.toList());
 	}
 
@@ -112,6 +128,14 @@ public final class Room {
 
 	public String id() {
 		return id;
+	}
+
+	public boolean isSolo() {
+		return solo;
+	}
+
+	public int capacity() {
+		return capacity;
 	}
 
 	public boolean isClosed() {
@@ -165,7 +189,7 @@ public final class Room {
 			if (phase == RoomPhase.COUNTDOWN || phase == RoomPhase.PLAYING) {
 				for (GameEvent e : events) {
 					broadcast(new ServerMessage.Event(currentTick, e.kind(), e.player(), e.zombie(), e.hp(), e.wave(),
-							e.count(), e.x1(), e.y1(), e.x2(), e.y2()));
+							e.count(), e.x1(), e.y1(), e.x2(), e.y2(), e.type()));
 				}
 				broadcast(snapshot());
 			}
@@ -194,6 +218,13 @@ public final class Room {
 				case Command.Start s -> handleStart(s.conn());
 				case Command.Input in -> handleInput(in);
 				case Command.Weapon w -> handleWeapon(w);
+				case Command.Reload r -> {
+					Player p = findByConn(r.conn());
+					if (p != null) {
+						world.reload(p.id);
+					}
+				}
+				case Command.SetDifficulty d -> handleDifficulty(d);
 			}
 		}
 	}
@@ -220,8 +251,8 @@ public final class Room {
 			// 토큰이 만료(유예 시간 초과로 제거)됐으면 새 플레이어로 입장시킨다.
 		}
 
-		if (players.size() >= MAX_PLAYERS) {
-			reject(conn, "ROOM_FULL", "방이 가득 찼습니다 (최대 " + MAX_PLAYERS + "명)");
+		if (players.size() >= capacity) {
+			reject(conn, "ROOM_FULL", solo ? "혼자용 방이라 들어갈 수 없습니다" : "방이 가득 찼습니다 (최대 " + capacity + "명)");
 			return;
 		}
 		var name = Nicknames.sanitize(join.name());
@@ -278,8 +309,9 @@ public final class Room {
 		if (phase != RoomPhase.LOBBY) {
 			return;
 		}
-		// 지금 접속 중인 사람만 캐릭터를 만든다. 들고 들어가는 총은 마지막으로 고른 총.
+		// 지금 접속 중인 사람만 캐릭터를 만든다. 들고 들어가는 총은 마지막으로 고른 총. 탄약은 모든 총이 가득 찬 상태로 시작.
 		world.clear();
+		world.setDifficulty(difficulty);
 		for (Player each : players.values()) {
 			each.kills = 0;
 			each.earned = 0;
@@ -333,6 +365,23 @@ public final class Room {
 		send(p.conn, me(p));
 	}
 
+	/** 난이도는 방장만, 대기실에서만 바꿀 수 있다. */
+	private void handleDifficulty(Command.SetDifficulty d) {
+		Player p = findByConn(d.conn());
+		if (p == null) {
+			return;
+		}
+		if (p.id != hostId) {
+			send(p.conn, new ServerMessage.ErrorMessage("NOT_HOST", "방장만 난이도를 바꿀 수 있습니다"));
+			return;
+		}
+		if (phase != RoomPhase.LOBBY || d.level() == null) {
+			return;
+		}
+		difficulty = d.level();
+		lobbyDirty = true;
+	}
+
 	/** 이번 틱 게임 이벤트의 후처리: 크레딧 지급, 탈락 시 총 잃기. 바뀐 프로필은 틱 끝에 한 번에 저장 큐로 보낸다. */
 	private void applyEvents(List<GameEvent> events) {
 		for (GameEvent e : events) {
@@ -342,9 +391,11 @@ public final class Room {
 			}
 			switch (e.kind()) {
 				case "killed" -> {
+					ZombieType type = ZombieType.parse(e.type());
+					int reward = type == null ? Rules.CREDITS_PER_KILL : type.credits();
 					p.kills++;
-					p.credits += Rules.CREDITS_PER_KILL;
-					p.earned += Rules.CREDITS_PER_KILL;
+					p.credits += reward;
+					p.earned += reward;
 					profileDirty.add(p);
 				}
 				case "escaped" -> {
@@ -500,7 +551,7 @@ public final class Room {
 	// ---------------------------------------------------------------- 메시지 만들기·보내기
 
 	private ServerMessage.Welcome welcome(Player p) {
-		return new ServerMessage.Welcome(p.id, p.token, p.profileToken, id, hostId, mapView, rulesView);
+		return new ServerMessage.Welcome(p.id, p.token, p.profileToken, id, solo, hostId, mapView, rulesView);
 	}
 
 	private ServerMessage.Me me(Player p) {
@@ -512,7 +563,7 @@ public final class Room {
 		for (Player p : players.values()) {
 			list.add(new ServerMessage.LobbyPlayer(p.id, p.name, p.isConnected()));
 		}
-		return new ServerMessage.Lobby(phase.name(), hostId, list);
+		return new ServerMessage.Lobby(phase.name(), hostId, difficulty.name(), list);
 	}
 
 	private ServerMessage.Snapshot snapshot() {
@@ -521,13 +572,14 @@ public final class Room {
 			Player p = players.get(h.playerId());
 			String state = h.isEscaped() ? "E" : h.isDead() ? "I" : p != null && p.isConnected() ? "A" : "D";
 			list.add(new ServerMessage.SnapPlayer(h.playerId(), round2(h.x()), round2(h.y()), round2(h.aim()), state,
-					h.hp(), h.gun().name()));
+					h.hp(), h.gun().name(), h.magazine(), h.reserveAmmo(), h.isReloading() ? 1 : 0));
 		}
-		List<Number> z = new ArrayList<>(world.zombies().size() * 3);
+		List<Number> z = new ArrayList<>(world.zombies().size() * 4);
 		for (Zombie zombie : world.zombies()) {
 			z.add(zombie.id());
 			z.add(round2(zombie.x()));
 			z.add(round2(zombie.y()));
+			z.add(zombie.type().ordinal());
 		}
 		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(roundTime()), world.wave(),
 				world.isExitOpen(), list, z);

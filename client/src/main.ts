@@ -1,9 +1,10 @@
 import { InputController } from './game/input';
 import { SnapshotBuffer } from './game/snapshotBuffer';
-import { ApiError, createRoom, getRoom } from './net/api';
+import { ApiError, createRoom, getCodex, getRoom, type Codex, type CodexZombie } from './net/api';
 import { GameConnection, type ConnectionStatus } from './net/connection';
 import {
   MAX_PLAYERS,
+  type DifficultyId,
   type GameEventMsg,
   type GunId,
   type LobbyPlayer,
@@ -28,6 +29,16 @@ const els = {
   roomInfo: $<HTMLParagraphElement>('#room-info'),
   joinBtn: $<HTMLButtonElement>('#join-btn'),
   createBtn: $<HTMLButtonElement>('#create-btn'),
+  soloBtn: $<HTMLButtonElement>('#solo-btn'),
+  mapsBtn: $<HTMLButtonElement>('#maps-btn'),
+  zombiesBtn: $<HTMLButtonElement>('#zombies-btn'),
+  codex: $<HTMLElement>('#codex'),
+  codexTitle: $<HTMLHeadingElement>('#codex-title'),
+  codexBody: $<HTMLDivElement>('#codex-body'),
+  codexBack: $<HTMLButtonElement>('#codex-back'),
+  leaveBtn: $<HTMLButtonElement>('#leave-btn'),
+  inviteBlock: $<HTMLDivElement>('#invite-block'),
+  roomKind: $<HTMLSpanElement>('#room-kind'),
   lobby: $<HTMLElement>('#lobby'),
   roomCode: $<HTMLSpanElement>('#room-code'),
   status: $<HTMLSpanElement>('#status'),
@@ -51,6 +62,8 @@ const els = {
   centerMsg: $<HTMLDivElement>('#center-msg'),
   hudHp: $<HTMLSpanElement>('#hud-hp'),
   hudCredits: $<HTMLSpanElement>('#hud-credits'),
+  hudAmmo: $<HTMLSpanElement>('#hud-ammo'),
+  difficulty: $<HTMLDivElement>('#difficulty'),
   gameGuns: $<HTMLDivElement>('#game-guns'),
   lobbyGuns: $<HTMLDivElement>('#lobby-guns'),
   lobbyCredits: $<HTMLSpanElement>('#lobby-credits'),
@@ -71,6 +84,8 @@ const input = new InputController(els.canvas);
 let rules: Rules | null = null;
 let buffer: SnapshotBuffer | null = null;
 let phase: Phase = 'LOBBY';
+let difficulty: DifficultyId = 'NORMAL';
+let hostId = 0;
 const names = new Map<number, string>();
 
 // ---------------------------------------------------------------- 닉네임
@@ -112,8 +127,9 @@ function showNotice(text: string | null): void {
   els.notice.textContent = text ?? '';
 }
 
-function show(view: 'home' | 'lobby' | 'game'): void {
+function show(view: 'home' | 'codex' | 'lobby' | 'game'): void {
   els.home.hidden = view !== 'home';
+  els.codex.hidden = view !== 'codex';
   els.lobby.hidden = view !== 'lobby';
   els.game.hidden = view !== 'game';
   document.body.classList.toggle('in-game', view === 'game');
@@ -122,9 +138,10 @@ function show(view: 'home' | 'lobby' | 'game'): void {
 
 // ---------------------------------------------------------------- 처음 화면
 
-async function showHome(): Promise<void> {
+/** 메인 화면. 도감에서 돌아올 때는 입력해 둔 닉네임을 지우지 않는다. */
+async function showHome(clearName = true): Promise<void> {
   show('home');
-  els.name.value = '';
+  if (clearName) els.name.value = '';
   const room = roomFromUrl();
 
   els.joinBtn.hidden = true;
@@ -170,20 +187,167 @@ els.homeForm.addEventListener('submit', (e) => {
   if (room && name && !els.joinBtn.hidden) enterRoom(room, name);
 });
 
-els.createBtn.addEventListener('click', async () => {
+/** 방을 만들고 바로 들어간다. solo=true면 싱글플레이(혼자용 방). */
+async function createAndEnter(solo: boolean, button: HTMLButtonElement): Promise<void> {
   const name = readName();
   if (!name) return;
-  els.createBtn.disabled = true;
+  button.disabled = true;
   try {
-    const room = await createRoom();
+    const room = await createRoom(solo);
     // 주소를 방 링크로 바꿔 둔다. 새로고침해도 같은 방으로 돌아오고, 주소창을 그대로 복사해도 된다.
     history.replaceState(null, '', `/?room=${room}`);
     enterRoom(room, name);
   } catch (err) {
     showNotice(err instanceof ApiError ? err.message : '방을 만들지 못했습니다');
   } finally {
-    els.createBtn.disabled = false;
+    button.disabled = false;
   }
+}
+
+els.createBtn.addEventListener('click', () => void createAndEnter(false, els.createBtn));
+els.soloBtn.addEventListener('click', () => void createAndEnter(true, els.soloBtn));
+
+// ---------------------------------------------------------------- 도감
+
+let codex: Codex | null = null;
+void getCodex()
+  .then((c) => (codex = c))
+  .catch(() => {});
+
+function codexZombie(type: string | undefined): CodexZombie | undefined {
+  return codex?.zombies.find((z) => z.id === type);
+}
+
+async function openCodex(kind: 'maps' | 'zombies'): Promise<void> {
+  showNotice(null);
+  show('codex');
+  els.codexTitle.textContent = kind === 'maps' ? '맵 도감' : '특수좀비 도감';
+  els.codexBody.textContent = '불러오는 중…';
+  try {
+    const c = await getCodex();
+    codex = c;
+    els.codexBody.replaceChildren(kind === 'maps' ? renderMapCodex(c) : renderZombieCodex(c));
+  } catch {
+    els.codexBody.textContent = '도감을 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.';
+  }
+}
+
+const TILE_COLORS: Record<string, [string, string]> = {
+  '#': ['#454c5c', '벽·화물'],
+  '.': ['#2a2e36', '바닥'],
+  S: ['#3f8f5a', '시작 지점'],
+  Z: ['#a33a3a', '좀비 출현 지점'],
+  E: ['#e0b04c', '탈출 셔터'],
+};
+
+function renderMapCodex(c: Codex): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'codex-map';
+  for (const m of c.maps) {
+    const title = document.createElement('h3');
+    title.textContent = m.name;
+    const desc = document.createElement('p');
+    desc.textContent = m.description;
+    // 맵 파일의 타일을 그대로 작은 그림으로 그린다(서버가 쓰는 맵과 같다).
+    const canvas = document.createElement('canvas');
+    const px = 10;
+    canvas.width = m.w * px;
+    canvas.height = m.h * px;
+    const g = canvas.getContext('2d')!;
+    m.rows.forEach((row, y) =>
+      [...row].forEach((ch, x) => {
+        g.fillStyle = (TILE_COLORS[ch] ?? TILE_COLORS['.'])[0];
+        g.fillRect(x * px, y * px, px, px);
+      }),
+    );
+    const legend = document.createElement('div');
+    legend.className = 'legend';
+    for (const [color, label] of Object.values(TILE_COLORS)) {
+      const item = document.createElement('span');
+      const swatch = document.createElement('i');
+      swatch.style.background = color;
+      item.append(swatch, label);
+      legend.append(item);
+    }
+    const stats = document.createElement('div');
+    stats.className = 'stats';
+    for (const text of [`크기 ${m.w}×${m.h}`, `좀비 출현 지점 ${m.zombieSpawns}곳`, `셔터는 2:30에 열림`]) {
+      const s = document.createElement('span');
+      s.textContent = text;
+      stats.append(s);
+    }
+    wrap.append(title, desc, canvas, legend, stats);
+  }
+  const more = document.createElement('p');
+  more.className = 'muted small';
+  more.textContent = '맵은 앞으로 더 추가됩니다.';
+  wrap.append(more);
+  return wrap;
+}
+
+function renderZombieCodex(c: Codex): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = 'zombie-cards';
+  const pistol = c.guns.find((g) => g.id === 'PISTOL');
+  for (const z of c.zombies) {
+    const card = document.createElement('div');
+    card.className = 'zombie-card';
+    const icon = document.createElement('canvas');
+    icon.width = 192;
+    icon.height = 192;
+    renderer.drawZombieIcon(icon, z.code);
+    const body = document.createElement('div');
+    const h = document.createElement('h3');
+    h.textContent = z.label;
+    const p = document.createElement('p');
+    p.textContent = z.description;
+    const stats = document.createElement('div');
+    stats.className = 'stats';
+    const shots = pistol ? Math.ceil(z.hp / pistol.damage) : 0;
+    const items = [
+      `체력 ${z.hp} (권총 ${shots}발)`,
+      `속도 ×${z.speed}`,
+      `피해 ${z.damage}칸`,
+      z.knockbackTaken < 1 ? `넉백 ${Math.round(z.knockbackTaken * 100)}%만 받음` : '',
+      `처치 보상 ${z.credits} 크레딧`,
+      z.firstWave > 0 ? `${z.firstWave}웨이브부터 등장` : '처음부터 등장',
+    ];
+    for (const text of items.filter(Boolean)) {
+      const s = document.createElement('span');
+      s.textContent = text;
+      stats.append(s);
+    }
+    body.append(h, p, stats);
+    card.append(icon, body);
+    wrap.append(card);
+  }
+  const note = document.createElement('p');
+  note.className = 'muted small';
+  note.textContent = '어려움·매우 어려움에서는 특수좀비가 1.5배·2배 자주 나옵니다.';
+  wrap.append(note);
+  return wrap;
+}
+
+els.mapsBtn.addEventListener('click', () => void openCodex('maps'));
+els.zombiesBtn.addEventListener('click', () => void openCodex('zombies'));
+els.codexBack.addEventListener('click', () => void showHome(false));
+
+// 대기실에서 메인으로: 연결을 닫고 이 탭의 재접속 정보를 지운다(다시 들어오면 새 플레이어).
+els.leaveBtn.addEventListener('click', () => {
+  const room = roomFromUrl();
+  connection?.close();
+  connection = null;
+  myId = 0;
+  if (room) {
+    try {
+      sessionStorage.removeItem(`shutter-run:token:${room}`);
+      sessionStorage.removeItem(`shutter-run:name:${room}`);
+    } catch {
+      // 무시
+    }
+  }
+  history.replaceState(null, '', '/');
+  void showHome(false);
 });
 
 // ---------------------------------------------------------------- 대기실
@@ -216,14 +380,21 @@ function handleMessage(msg: ServerMsg): void {
     case 'welcome':
       myId = msg.you;
       rules = msg.rules;
+      // 싱글플레이 방은 초대 링크를 숨긴다(정원 1명).
+      els.inviteBlock.hidden = msg.solo;
+      els.roomKind.textContent = msg.solo ? '싱글플레이' : '방';
       renderer.setMap(msg.map);
       buffer = new SnapshotBuffer(1000 / msg.rules.tickRate);
       renderGuns();
+      renderDifficulty();
       break;
     case 'lobby':
       names.clear();
       for (const p of msg.players) names.set(p.id, p.name);
+      difficulty = msg.difficulty;
+      hostId = msg.host;
       renderLobby(msg.host, msg.players);
+      renderDifficulty();
       setPhase(msg.phase);
       break;
     case 'me':
@@ -326,9 +497,14 @@ function handleEvent(e: GameEventMsg): void {
       renderer.addShot(e.x1!, e.y1!, e.x2!, e.y2!, now);
       if (e.zombie !== undefined) renderer.markHit(e.zombie, now);
       break;
-    case 'killed':
+    case 'killed': {
       renderer.addKill(e.zombie!);
-      if (e.player === myId) pushFeed('좀비 처치 +10 크레딧', 'wave');
+      const z = codexZombie(e.type);
+      if (e.player === myId) pushFeed(`${z?.label ?? '좀비'} 처치 +${z?.credits ?? 10} 크레딧`, 'wave');
+      break;
+    }
+    case 'exploded':
+      renderer.addExplosion(e.x1!, e.y1!, now);
       break;
     case 'hurt':
       if (e.player === myId) {
@@ -385,6 +561,25 @@ function selectGun(gun: GunId): void {
   connection?.selectGun(gun);
 }
 
+input.onReload = () => connection?.reload();
+
+/** 난이도 버튼. 방장만 누를 수 있고, 나머지는 현재 난이도만 본다. */
+function renderDifficulty(): void {
+  if (!rules) return;
+  const iAmHost = hostId === myId;
+  els.difficulty.replaceChildren(
+    ...rules.difficulties.map((d) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = d.label;
+      btn.className = d.id === difficulty ? 'selected' : '';
+      btn.disabled = !iAmHost;
+      btn.addEventListener('click', () => connection?.setDifficulty(d.id));
+      return btn;
+    }),
+  );
+}
+
 input.onGunKey = (index) => {
   const gun = rules?.guns[index];
   if (gun) selectGun(gun.id);
@@ -412,6 +607,7 @@ function renderGuns(): void {
         const price = document.createElement('span');
         price.className = 'price';
         price.textContent = owned ? (me.gun === g.id ? '사용 중' : '보유') : `${g.price} 크레딧`;
+        if (g.move < 1) btn.title = `이동속도 ${Math.round(g.move * 100)}%`;
         btn.append(key, label, price);
         btn.addEventListener('click', () => selectGun(g.id));
         return btn;
@@ -480,6 +676,15 @@ function frame(now: number): void {
     : `셔터 ${formatTime(rules.exitOpenAt - t)}`;
   els.hudWave.textContent = view.wave > 0 ? `웨이브 ${view.wave} · 좀비 ${view.zombies.length}` : '';
   els.hudHp.textContent = mineAny ? '♥'.repeat(Math.max(0, mineAny.hp)) + '♡'.repeat(rules.playerHp - Math.max(0, mineAny.hp)) : '';
+  // 탄약: 탄창 / 예비 탄(무한이면 ∞). 재장전 중이면 표시
+  if (mine) {
+    const reserve = mine.r < 0 ? '∞' : `${mine.r}`;
+    const empty = mine.m === 0 && mine.r === 0;
+    els.hudAmmo.textContent = mine.rl ? `재장전 중… / ${reserve}` : empty ? '탄약 없음 — 다른 총으로 바꾸세요' : `${mine.m} / ${reserve}`;
+    els.hudAmmo.className = `ammo${mine.m === 0 ? ' empty' : ''}`;
+  } else {
+    els.hudAmmo.textContent = '';
+  }
   els.spectate.hidden = !!mine || phase === 'RESULT';
   if (!mine) {
     const watching = alive ? ` — ${names.get(alive.id) ?? ''}님을 보는 중` : '';

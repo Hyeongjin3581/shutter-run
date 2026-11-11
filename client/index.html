@@ -13,35 +13,62 @@
 
       <p id="notice" class="notice" hidden></p>
 
-      <!-- 처음 화면: 닉네임 입력 후 방 만들기 또는 링크로 받은 방에 입장 -->
+      <!-- 메인 화면: 닉네임 + 싱글플레이 / 멀티플레이 / 맵 도감 / 특수좀비 도감 -->
       <section id="home" hidden>
         <form id="home-form" class="card">
           <label for="name">닉네임</label>
-          <input id="name" autocomplete="off" maxlength="12" placeholder="사용할 닉네임 (1~12자)" required />
+          <input id="name" autocomplete="off" maxlength="12" placeholder="사용할 닉네임 (1~12자)" />
           <p id="room-info" class="muted" hidden></p>
-          <div class="row">
-            <button id="join-btn" type="submit" hidden>입장</button>
-            <button id="create-btn" type="button">새 방 만들기</button>
+          <button id="join-btn" type="submit" hidden>링크로 받은 방에 입장</button>
+          <div class="menu">
+            <button id="solo-btn" type="button" class="menu-btn">
+              싱글플레이<small>혼자서 난이도를 골라 연습</small>
+            </button>
+            <button id="create-btn" type="button" class="menu-btn">
+              멀티플레이<small>방을 만들고 링크로 친구 초대</small>
+            </button>
+            <button id="maps-btn" type="button" class="menu-btn secondary">
+              맵 도감<small>탈출할 장소 살펴보기</small>
+            </button>
+            <button id="zombies-btn" type="button" class="menu-btn secondary">
+              특수좀비 도감<small>러너 · 탱커 · 부머</small>
+            </button>
           </div>
         </form>
+      </section>
+
+      <!-- 도감 -->
+      <section id="codex" hidden>
+        <div class="card">
+          <div class="row spread">
+            <h2 id="codex-title"></h2>
+            <button id="codex-back" type="button" class="ghost">메인으로</button>
+          </div>
+          <div id="codex-body"></div>
+        </div>
       </section>
 
       <!-- 대기실 -->
       <section id="lobby" hidden>
         <div class="card">
           <div class="row spread">
-            <h2>방 <span id="room-code"></span></h2>
+            <h2><span id="room-kind">방</span> <span id="room-code"></span></h2>
             <span class="muted"><span id="status">연결 중…</span> <span id="rtt"></span></span>
           </div>
 
-          <label for="invite">친구에게 보낼 링크</label>
-          <div class="row">
-            <input id="invite" readonly />
-            <button id="copy-btn" type="button">복사</button>
+          <div id="invite-block">
+            <label for="invite">친구에게 보낼 링크</label>
+            <div class="row">
+              <input id="invite" readonly />
+              <button id="copy-btn" type="button">복사</button>
+            </div>
           </div>
 
           <h3>참가자 <span id="count" class="muted"></span></h3>
           <ul id="players" class="players"></ul>
+
+          <h3>난이도</h3>
+          <div id="difficulty" class="difficulty"></div>
 
           <h3>내 장비 <span id="lobby-credits" class="muted"></span></h3>
           <div id="lobby-guns" class="guns"></div>
@@ -49,6 +76,7 @@
 
           <button id="start-btn" type="button" hidden>게임 시작</button>
           <p id="wait-host" class="muted" hidden>방장이 시작하기를 기다리는 중</p>
+          <button id="leave-btn" type="button" class="ghost">메인으로 나가기</button>
         </div>
       </section>
 
@@ -68,6 +96,7 @@
           <div class="hud-bottom">
             <div class="vitals">
               <span id="hud-hp" class="hp"></span>
+              <span id="hud-ammo" class="ammo"></span>
               <span id="hud-credits" class="credits"></span>
             </div>
             <div id="game-guns" class="guns"></div>
@@ -83,7 +112,7 @@
             <p class="muted small">잠시 뒤 대기실로 돌아갑니다</p>
           </div>
         </div>
-        <p class="muted help">이동: WASD · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) 또는 스페이스 · 총 고르기·구매: 1 2 3</p>
+        <p class="muted help">이동: WASD · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) 또는 스페이스 · 재장전: R · 총 고르기·구매: 1 2 3 4</p>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>

@@ -14,6 +14,8 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 		@JsonSubTypes.Type(value = ClientMessage.Start.class, name = "start"),
 		@JsonSubTypes.Type(value = ClientMessage.Input.class, name = "in"),
 		@JsonSubTypes.Type(value = ClientMessage.Weapon.class, name = "gun"),
+		@JsonSubTypes.Type(value = ClientMessage.Reload.class, name = "reload"),
+		@JsonSubTypes.Type(value = ClientMessage.SetDifficulty.class, name = "difficulty"),
 })
 public sealed interface ClientMessage {
 
@@ -40,5 +42,13 @@ public sealed interface ClientMessage {
 
 	/** 총 고르기. 보유한 총이면 바꿔 들고, 없으면 크레딧으로 사서 든다. */
 	record Weapon(String gun) implements ClientMessage {
+	}
+
+	/** 재장전(R 키) */
+	record Reload() implements ClientMessage {
+	}
+
+	/** 난이도 고르기(방장, 대기실에서만) */
+	record SetDifficulty(String level) implements ClientMessage {
 	}
 }

@@ -18,6 +18,9 @@ export interface ViewPlayer {
   s: string;
   hp: number;
   g: GunId;
+  m: number;
+  r: number;
+  rl: number;
 }
 
 export interface ViewZombie {
@@ -26,6 +29,8 @@ export interface ViewZombie {
   y: number;
   /** 이동 방향(라디안). 스프라이트 회전용. 직전 스냅숏과의 위치 차이로 구한다. */
   a: number;
+  /** 0 일반, 1 러너, 2 탱커, 3 부머 */
+  type: number;
 }
 
 export interface ViewState {
@@ -40,8 +45,8 @@ export interface ViewState {
 interface Entry {
   serverMs: number;
   snap: Snap;
-  /** z 배열을 id → [x, y]로 풀어 둔 것(보간할 때 같은 좀비를 찾기 위해) */
-  zombies: Map<number, [number, number]>;
+  /** z 배열을 id → [x, y, 종류]로 풀어 둔 것(보간할 때 같은 좀비를 찾기 위해) */
+  zombies: Map<number, [number, number, number]>;
 }
 
 export class SnapshotBuffer {
@@ -62,8 +67,8 @@ export class SnapshotBuffer {
     } else {
       this.offset += (sample - this.offset) * 0.05;
     }
-    const zombies = new Map<number, [number, number]>();
-    for (let i = 0; i + 2 < snap.z.length; i += 3) zombies.set(snap.z[i], [snap.z[i + 1], snap.z[i + 2]]);
+    const zombies = new Map<number, [number, number, number]>();
+    for (let i = 0; i + 3 < snap.z.length; i += 4) zombies.set(snap.z[i], [snap.z[i + 1], snap.z[i + 2], snap.z[i + 3]]);
 
     const prev = this.entries[this.entries.length - 1];
     if (prev) {
@@ -118,14 +123,17 @@ export class SnapshotBuffer {
         s: pb.s,
         hp: pb.hp,
         g: pb.g,
+        m: pb.m,
+        r: pb.r,
+        rl: pb.rl,
       };
     });
     const zombies: ViewZombie[] = [];
-    for (const [id, [bx, by]] of b.zombies) {
+    for (const [id, [bx, by, type]] of b.zombies) {
       const pa = a.zombies.get(id);
       const x = pa ? pa[0] + (bx - pa[0]) * t : bx;
       const y = pa ? pa[1] + (by - pa[1]) * t : by;
-      zombies.push({ id, x, y, a: this.zombieAngles.get(id) ?? Math.PI / 2 });
+      zombies.push({ id, x, y, a: this.zombieAngles.get(id) ?? Math.PI / 2, type });
     }
     return {
       phase: a.snap.phase,

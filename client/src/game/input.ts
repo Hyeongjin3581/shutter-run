@@ -7,7 +7,7 @@ const UP = new Set(['KeyW', 'ArrowUp']);
 const DOWN = new Set(['KeyS', 'ArrowDown']);
 const LEFT = new Set(['KeyA', 'ArrowLeft']);
 const RIGHT = new Set(['KeyD', 'ArrowRight']);
-const GUN_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2 };
+const GUN_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 };
 const GAME_KEYS = new Set([...UP, ...DOWN, ...LEFT, ...RIGHT, 'Space']);
 
 export interface InputState {
@@ -21,13 +21,16 @@ export class InputController {
   /** 캔버스 안 마우스 위치(CSS px). 아직 움직인 적이 없으면 null */
   mouse: { x: number; y: number } | null = null;
   enabled = false;
-  /** 숫자 키 1·2·3을 눌렀을 때(총 목록의 순서) */
+  /** 숫자 키 1~4를 눌렀을 때(총 목록의 순서) */
   onGunKey: (index: number) => void = () => {};
+  /** R 키(재장전) */
+  onReload: () => void = () => {};
 
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
       if (isTyping(e.target)) return;
       if (e.code in GUN_KEYS && !e.repeat) this.onGunKey(GUN_KEYS[e.code]);
+      if (e.code === 'KeyR' && !e.repeat && this.enabled) this.onReload();
       if (!this.enabled) return;
       if (GAME_KEYS.has(e.code)) e.preventDefault(); // 방향키·스페이스로 페이지가 스크롤되지 않게
       this.pressed.add(e.code);

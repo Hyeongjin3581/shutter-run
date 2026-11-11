@@ -1,14 +1,17 @@
 // 서버와 주고받는 메시지 형식(설계 문서 5장). 서버의 ClientMessage/ServerMessage record와 같은 모양이어야 한다.
 // 판별 유니온이라서 switch (msg.t)로 나누면 각 분기에서 필드 타입이 자동으로 좁혀진다.
 
-export type GunId = 'PISTOL' | 'SMG' | 'RIFLE';
+export type GunId = 'PISTOL' | 'SMG' | 'RIFLE' | 'MINIGUN';
+export type DifficultyId = 'NORMAL' | 'HARD' | 'VERY_HARD';
 
 export type ClientMsg =
   | { t: 'join'; room: string; name: string; token: string | null; profile: string | null }
   | { t: 'ping'; c: number }
   | { t: 'start' }
   | { t: 'in'; seq: number; mx: number; my: number; aim: number; fire: boolean }
-  | { t: 'gun'; gun: GunId };
+  | { t: 'gun'; gun: GunId }
+  | { t: 'reload' }
+  | { t: 'difficulty'; level: DifficultyId };
 
 export interface LobbyPlayer {
   id: number;
@@ -31,6 +34,17 @@ export interface GunInfo {
   damage: number;
   interval: number;
   range: number;
+  magazine: number;
+  /** -1이면 예비 탄 무한 */
+  reserve: number;
+  reload: number;
+  /** 들고 있을 때 이동속도 배율 */
+  move: number;
+}
+
+export interface DifficultyInfo {
+  id: DifficultyId;
+  label: string;
 }
 
 export interface Rules {
@@ -42,6 +56,7 @@ export interface Rules {
   zombieHp: number;
   exitOpenAt: number;
   guns: GunInfo[];
+  difficulties: DifficultyInfo[];
 }
 
 export type Phase = 'LOBBY' | 'COUNTDOWN' | 'PLAYING' | 'RESULT';
@@ -55,6 +70,12 @@ export interface SnapPlayer {
   s: string;
   hp: number;
   g: GunId;
+  /** 탄창 안의 탄 */
+  m: number;
+  /** 예비 탄(-1이면 무한) */
+  r: number;
+  /** 재장전 중이면 1 */
+  rl: number;
 }
 
 export interface Snap {
@@ -65,14 +86,15 @@ export interface Snap {
   wave: number;
   exit: boolean;
   p: SnapPlayer[];
-  /** 좀비: [id, x, y, id, x, y, ...] */
+  /** 좀비: [id, x, y, 종류, id, x, y, 종류, ...] (종류: 0 일반, 1 러너, 2 탱커, 3 부머) */
   z: number[];
 }
 
 export interface GameEventMsg {
   t: 'event';
   tick: number;
-  kind: 'shot' | 'killed' | 'hurt' | 'died' | 'escaped' | 'wave' | 'exitOpened';
+  kind: 'shot' | 'killed' | 'hurt' | 'died' | 'escaped' | 'exploded' | 'wave' | 'exitOpened';
+  type?: string;
   player?: number;
   zombie?: number;
   hp?: number;
@@ -99,11 +121,12 @@ export type ServerMsg =
       token: string;
       profile: string;
       room: string;
+      solo: boolean;
       host: number;
       map: MapView;
       rules: Rules;
     }
-  | { t: 'lobby'; phase: Phase; host: number; players: LobbyPlayer[] }
+  | { t: 'lobby'; phase: Phase; host: number; difficulty: DifficultyId; players: LobbyPlayer[] }
   | { t: 'me'; credits: number; owned: GunId[]; gun: GunId }
   | Snap
   | GameEventMsg

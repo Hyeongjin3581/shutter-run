@@ -12,6 +12,7 @@ import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
+import com.hyeongjin.shutterrun.game.Difficulty;
 import com.hyeongjin.shutterrun.game.Gun;
 import com.hyeongjin.shutterrun.profile.ProfileData;
 import com.hyeongjin.shutterrun.profile.ProfileService;
@@ -89,6 +90,18 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 				Room room = state.room;
 				if (room != null) {
 					room.offer(new Command.Weapon(state.conn, Gun.parse(w.gun())));
+				}
+			}
+			case ClientMessage.Reload r -> {
+				Room room = state.room;
+				if (room != null) {
+					room.offer(new Command.Reload(state.conn));
+				}
+			}
+			case ClientMessage.SetDifficulty d -> {
+				Room room = state.room;
+				if (room != null) {
+					room.offer(new Command.SetDifficulty(state.conn, Difficulty.parse(d.level())));
 				}
 			}
 			case ClientMessage.Ping ping -> {

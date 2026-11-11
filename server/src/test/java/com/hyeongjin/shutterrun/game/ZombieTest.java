@@ -77,7 +77,8 @@ class ZombieTest {
 		assertThat(h.isDead()).isTrue();
 		List<GameEvent> events = world.drainEvents();
 		assertThat(events).filteredOn(e -> e.kind().equals("hurt")).hasSize(Rules.PLAYER_HP);
-		assertThat(events).contains(GameEvent.died(1, z.id()));
+		// 마지막 한 대는 뒤따라온 웨이브 좀비가 때릴 수도 있으므로 공격한 좀비 번호는 따지지 않는다.
+		assertThat(events).anyMatch(e -> e.kind().equals("died") && e.player() == 1);
 	}
 
 	@Test

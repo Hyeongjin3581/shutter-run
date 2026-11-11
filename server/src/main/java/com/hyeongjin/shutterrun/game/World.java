@@ -31,8 +31,9 @@ public final class World {
 	private final List<Zombie> zombies = new ArrayList<>();
 	private final List<GameEvent> events = new ArrayList<>();
 	private final SpatialGrid grid;
-	private final ZombieSteering steering;
-	private WaveDirector waves = new WaveDirector();
+	private final FlowFieldSteering steering;
+	private Difficulty difficulty = Difficulty.NORMAL;
+	private WaveDirector waves;
 	private boolean exitOpen;
 	private int nextZombieId = 1;
 	private final double[] dir = new double[2];
@@ -47,6 +48,22 @@ public final class World {
 		this.random = random;
 		this.grid = new SpatialGrid(map.width(), map.height());
 		this.steering = new FlowFieldSteering(map);
+		this.waves = new WaveDirector(difficulty, random);
+	}
+
+	/** 난이도를 정하고 웨이브를 처음부터 다시 센다. 판을 시작할 때(clear 뒤) 부른다. */
+	public void setDifficulty(Difficulty difficulty) {
+		this.difficulty = difficulty;
+		this.waves = new WaveDirector(difficulty, random);
+	}
+
+	public Difficulty difficulty() {
+		return difficulty;
+	}
+
+	/** 가장 가까운 인간까지의 걸음 수(흐름장). 갈 수 없으면 FlowField.UNREACHABLE */
+	int flowDistance(int tx, int ty) {
+		return steering.field().distAt(tx, ty);
 	}
 
 	public GameMap map() {
@@ -119,7 +136,7 @@ public final class World {
 		humans.clear();
 		zombies.clear();
 		events.clear();
-		waves = new WaveDirector();
+		waves = new WaveDirector(difficulty, random);
 		exitOpen = false;
 		nextZombieId = 1;
 	}
@@ -157,11 +174,20 @@ public final class World {
 		setInput(playerId, seq, mx, my, aim, false);
 	}
 
-	/** 들고 있는 총 바꾸기. 보유 여부(크레딧·구매)는 Room이 확인한 뒤 부른다. */
+	/** 들고 있는 총 바꾸기. 보유 여부(크레딧·구매)는 Room이 확인한 뒤 부른다. 바꾸면 하던 재장전은 취소된다. */
 	public void equip(int playerId, Gun gun) {
 		Human h = humans.get(playerId);
 		if (h != null && h.gun != gun) {
 			h.gun = gun;
+			h.reloadUntil = 0;
+		}
+	}
+
+	/** 재장전 요청(R 키). 실제 시작은 다음 step에서 탄창·예비 탄을 보고 정한다. */
+	public void reload(int playerId) {
+		Human h = humans.get(playerId);
+		if (h != null) {
+			h.reloadRequested = true;
 		}
 	}
 
@@ -199,18 +225,22 @@ public final class World {
 		return waves.wave();
 	}
 
-	/** 출현 지점 중심에서 조금 흩어서 만든다. 완전히 같은 위치면 서로 밀어낼 방향을 정할 수 없기 때문이다. */
-	Zombie spawnZombie(GameMap.Tile tile, double speed) {
+	/** 출현 위치(타일 중심)에서 조금 흩어서 만든다. 완전히 같은 위치면 서로 밀어낼 방향을 정할 수 없기 때문이다. */
+	Zombie spawnZombie(double x, double y, double speed, ZombieType type) {
 		double jx = (random.nextDouble() - 0.5) * 0.3;
 		double jy = (random.nextDouble() - 0.5) * 0.3;
-		Zombie z = new Zombie(nextZombieId++, tile.cx() + jx, tile.cy() + jy, speed);
+		Zombie z = new Zombie(nextZombieId++, type, x + jx, y + jy, speed);
 		zombies.add(z);
 		return z;
 	}
 
 	/** 테스트·측정용: 원하는 위치에 좀비를 직접 놓는다. */
 	public Zombie placeZombie(double x, double y, double speed) {
-		Zombie z = new Zombie(nextZombieId++, x, y, speed);
+		return placeZombie(x, y, speed, ZombieType.NORMAL);
+	}
+
+	public Zombie placeZombie(double x, double y, double speed, ZombieType type) {
+		Zombie z = new Zombie(nextZombieId++, type, x, y, speed);
 		zombies.add(z);
 		return z;
 	}
@@ -252,14 +282,16 @@ public final class World {
 		if (time >= Rules.SPAWN_PROTECTION_SECONDS) {
 			attackHumans(time);
 		}
+		zombies.removeIf(z -> z.dead); // 부머 자폭 등으로 이번 틱에 죽은 좀비
 	}
 
+	/** 들고 있는 총에 따라 속도가 달라진다(미니건 50%). */
 	private void moveHumans() {
-		double step = Rules.PLAYER_SPEED * Rules.DT;
 		for (Human h : humans.values()) {
 			if (!h.isTargetable() || (h.mx == 0 && h.my == 0)) {
 				continue;
 			}
+			double step = Rules.PLAYER_SPEED * h.gun.moveMultiplier() * Rules.DT;
 			double[] p = TileCollider.move(map, h.x, h.y, Rules.PLAYER_RADIUS, h.mx * step, h.my * step);
 			h.x = p[0];
 			h.y = p[1];
@@ -292,7 +324,11 @@ public final class World {
 	}
 
 	/**
-	 * 방아쇠를 당기고 있고 연사 간격이 지났으면 한 발 쏜다.
+	 * 탄약 규칙: 한 발 쏠 때마다 탄창에서 1 빠진다. 탄창이 비면 자동으로 재장전을 시작하고,
+	 * 재장전 시간 동안은 쏠 수 없다. 재장전은 예비 탄에서 채우며 권총은 예비 탄이 무한이다.
+	 * 예비 탄까지 다 쓴 총은 더 쏠 수 없다(다른 총으로 바꿔야 한다).
+	 *
+	 * 방아쇠를 당기고 있고 연사 간격이 지났고 탄창에 탄이 있으면 한 발 쏜다.
 	 * 레이캐스트: 조준 방향으로 RAY_STEP씩 나아가며 벽에 막히거나 사거리가 끝날 때까지,
 	 * 주변 칸(공간 격자)의 좀비 중 원 안에 들어온 첫 좀비를 맞힌다. 관통은 없다.
 	 * 플레이어에게 반동은 없고, 맞은 좀비만 넉백·잠깐 멈춤을 받는다.
@@ -300,11 +336,30 @@ public final class World {
 	private void fire(double time) {
 		boolean killedAny = false;
 		for (Human h : humans.values()) {
-			if (!h.isTargetable() || !h.fire || time < h.nextFireAt) {
+			if (!h.isTargetable()) {
+				continue;
+			}
+			if (h.reloadUntil > 0 && time >= h.reloadUntil) {
+				finishReload(h);
+			}
+			if (h.reloadRequested) {
+				h.reloadRequested = false;
+				startReload(h, time);
+			}
+			if (!h.fire || time < h.nextFireAt || h.reloadUntil > 0) {
 				continue;
 			}
 			Gun gun = h.gun;
+			int gi = gun.ordinal();
+			if (h.mag[gi] == 0) {
+				startReload(h, time);
+				continue;
+			}
+			h.mag[gi]--;
 			h.nextFireAt = time + gun.interval();
+			if (h.mag[gi] == 0) {
+				startReload(h, time); // 마지막 탄을 쏘면 바로 재장전 시작
+			}
 			double angle = h.aim + (gun.spread() > 0 ? (random.nextDouble() * 2 - 1) * gun.spread() : 0);
 			double dx = Math.cos(angle);
 			double dy = Math.sin(angle);
@@ -329,20 +384,45 @@ public final class World {
 					hit == null ? null : hit.id));
 			if (hit != null) {
 				hit.hp -= gun.damage();
-				double kv = Rules.knockbackSpeed(gun.knockback());
+				double kv = Rules.knockbackSpeed(gun.knockback()) * hit.type.knockbackTaken();
 				hit.kvx += dx * kv;
 				hit.kvy += dy * kv;
 				hit.stunUntil = time + Rules.ZOMBIE_STUN_SECONDS;
 				if (hit.hp <= 0 && !hit.dead) {
 					hit.dead = true;
 					killedAny = true;
-					emit(GameEvent.killed(h.playerId, hit.id));
+					emit(GameEvent.killed(h.playerId, hit.id, hit.type));
+					if (hit.type == ZombieType.BOOMER) {
+						explode(hit, time); // 쏴서 쓰러뜨려도 터진다. 가까이서 쏘면 휘말린다.
+					}
 				}
 			}
 		}
 		if (killedAny) {
 			zombies.removeIf(z -> z.dead);
 		}
+	}
+
+	/** 탄창이 가득하거나, 이미 재장전 중이거나, 예비 탄이 없으면 시작하지 않는다. */
+	private void startReload(Human h, double time) {
+		Gun gun = h.gun;
+		int gi = gun.ordinal();
+		if (h.reloadUntil > 0 || h.mag[gi] >= gun.magazine() || h.reserve[gi] == 0) {
+			return;
+		}
+		h.reloadUntil = time + gun.reloadSeconds();
+	}
+
+	private void finishReload(Human h) {
+		Gun gun = h.gun;
+		int gi = gun.ordinal();
+		int need = gun.magazine() - h.mag[gi];
+		int take = h.reserve[gi] == Gun.INFINITE ? need : Math.min(need, h.reserve[gi]);
+		h.mag[gi] += take;
+		if (h.reserve[gi] != Gun.INFINITE) {
+			h.reserve[gi] -= take;
+		}
+		h.reloadUntil = 0;
 	}
 
 	/** (x, y)가 몸 안에 들어 있는 살아 있는 좀비. 주변 3×3 칸만 본다. */
@@ -432,8 +512,9 @@ public final class World {
 	}
 
 	/**
-	 * 좀비 공격: 인간(최대 8명)마다 주변 3×3 칸의 좀비만 본다. 원 두 개가 겹치면 체력 1 감소.
-	 * 맞은 뒤 1초는 다시 맞지 않는다(겹친 채로 순식간에 3번 맞지 않게). 체력이 0이 되면 탈락.
+	 * 좀비 공격: 인간(최대 8명)마다 주변 3×3 칸의 좀비만 본다. 원 두 개가 겹치면 그 좀비의 피해만큼 체력 감소
+	 * (일반·러너·부머 1, 탱커 2). 맞은 뒤 1초는 다시 맞지 않는다(겹친 채로 순식간에 여러 번 맞지 않게).
+	 * 부머는 닿는 순간 자폭해서 반경 안의 모두에게 피해를 준다.
 	 */
 	private void attackHumans(double time) {
 		double contact = Rules.PLAYER_RADIUS + Rules.ZOMBIE_RADIUS;
@@ -445,16 +526,36 @@ public final class World {
 			if (attacker == null) {
 				continue;
 			}
-			h.hp--;
-			h.hurtUntil = time + Rules.HURT_INVULNERABLE_SECONDS;
-			emit(GameEvent.hurt(h.playerId, h.hp));
-			if (h.hp <= 0) {
-				h.dead = true;
-				h.mx = 0;
-				h.my = 0;
-				h.fire = false;
-				emit(GameEvent.died(h.playerId, attacker.id));
+			if (attacker.type == ZombieType.BOOMER) {
+				attacker.dead = true;
+				explode(attacker, time);
+			} else {
+				damage(h, attacker.type.damage(), attacker.id, time);
 			}
+		}
+	}
+
+	/** 부머 폭발: 반경 안의 살아 있는 인간에게 1 피해(맞은 뒤 무적 시간 중이면 무시) */
+	private void explode(Zombie boomer, double time) {
+		emit(GameEvent.exploded(boomer.id, round2(boomer.x), round2(boomer.y)));
+		for (Human h : humans.values()) {
+			if (h.isTargetable() && time >= h.hurtUntil && time >= Rules.SPAWN_PROTECTION_SECONDS
+					&& Math.hypot(h.x - boomer.x, h.y - boomer.y) <= ZombieType.BOOMER_RADIUS) {
+				damage(h, 1, boomer.id, time);
+			}
+		}
+	}
+
+	private void damage(Human h, int amount, int zombieId, double time) {
+		h.hp = Math.max(0, h.hp - amount);
+		h.hurtUntil = time + Rules.HURT_INVULNERABLE_SECONDS;
+		emit(GameEvent.hurt(h.playerId, h.hp));
+		if (h.hp <= 0) {
+			h.dead = true;
+			h.mx = 0;
+			h.my = 0;
+			h.fire = false;
+			emit(GameEvent.died(h.playerId, zombieId));
 		}
 	}
 
@@ -465,7 +566,7 @@ public final class World {
 			for (int gx = cx - 1; gx <= cx + 1; gx++) {
 				for (int j = grid.first(gx, gy); j != SpatialGrid.NONE; j = grid.next(j)) {
 					Zombie z = zombies.get(j);
-					if (Math.hypot(h.x - z.x, h.y - z.y) < contact) {
+					if (!z.dead && Math.hypot(h.x - z.x, h.y - z.y) < contact) {
 						return z;
 					}
 				}

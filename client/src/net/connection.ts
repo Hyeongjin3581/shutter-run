@@ -1,4 +1,4 @@
-import { FATAL_ERRORS, type ClientMsg, type GunId, type ServerMsg } from './protocol';
+import { FATAL_ERRORS, type ClientMsg, type DifficultyId, type GunId, type ServerMsg } from './protocol';
 import { wsUrl } from './socket';
 
 export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting' | 'closed';
@@ -133,6 +133,15 @@ export class GameConnection {
   /** 총 고르기(없으면 서버가 크레딧으로 구매) */
   selectGun(gun: GunId): void {
     this.send({ t: 'gun', gun });
+  }
+
+  reload(): void {
+    this.send({ t: 'reload' });
+  }
+
+  /** 난이도(방장만, 대기실에서) */
+  setDifficulty(level: DifficultyId): void {
+    this.send({ t: 'difficulty', level });
   }
 
   private scheduleReconnect(): void {

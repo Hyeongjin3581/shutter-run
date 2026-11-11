@@ -349,6 +349,38 @@ class RoomTest {
 	}
 
 	@Test
+	void 난이도는_방장만_대기실에서_바꿀_수_있고_전원에게_알린다() {
+		FakeConnection a = join("a", "형진");
+		FakeConnection b = join("b", "민수");
+		assertThat(b.last("lobby").get("difficulty").asString()).isEqualTo("NORMAL");
+
+		room.offer(new Command.SetDifficulty(b, com.hyeongjin.shutterrun.game.Difficulty.HARD));
+		room.tick();
+		assertThat(b.last("error").get("code").asString()).isEqualTo("NOT_HOST");
+
+		room.offer(new Command.SetDifficulty(a, com.hyeongjin.shutterrun.game.Difficulty.VERY_HARD));
+		room.tick();
+		assertThat(b.last("lobby").get("difficulty").asString()).isEqualTo("VERY_HARD");
+
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS);
+		assertThat(room.worldForTest().difficulty()).isEqualTo(com.hyeongjin.shutterrun.game.Difficulty.VERY_HARD);
+	}
+
+	@Test
+	void 혼자용_방에는_한_명만_들어갈_수_있다() {
+		Room solo = new Room("SOLO22", true, new MessageCodec(), MAP, profiles, closedRooms::add);
+		FakeConnection a = new FakeConnection("a");
+		FakeConnection b = new FakeConnection("b");
+		solo.offer(new Command.Join(a, "형진", null, ProfileData.fresh(UUID.randomUUID().toString())));
+		solo.offer(new Command.Join(b, "민수", null, ProfileData.fresh(UUID.randomUUID().toString())));
+		solo.tick();
+
+		assertThat(a.last("welcome").get("solo").asBoolean()).isTrue();
+		assertThat(b.last("error").get("code").asString()).isEqualTo("ROOM_FULL");
+	}
+
+	@Test
 	void 같은_프로필로_두_명이_들어오면_뒤에_온_사람은_새_프로필을_받는다() {
 		ProfileData shared = new ProfileData(UUID.randomUUID().toString(), 100, java.util.EnumSet.of(Gun.PISTOL));
 		FakeConnection a = new FakeConnection("a");

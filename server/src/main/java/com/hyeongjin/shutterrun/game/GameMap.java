@@ -21,6 +21,7 @@ public final class GameMap {
 
 	private final String id;
 	private final String name;
+	private final String description;
 	private final int width;
 	private final int height;
 	private final List<String> rows;
@@ -29,10 +30,11 @@ public final class GameMap {
 	private final List<Tile> zombieSpawns;
 	private final List<Tile> exits;
 
-	GameMap(String id, String name, int width, int height, List<String> rows, boolean[] walls,
+	GameMap(String id, String name, String description, int width, int height, List<String> rows, boolean[] walls,
 			List<Tile> humanSpawns, List<Tile> zombieSpawns, List<Tile> exits) {
 		this.id = id;
 		this.name = name;
+		this.description = description;
 		this.width = width;
 		this.height = height;
 		this.rows = List.copyOf(rows);
@@ -56,6 +58,10 @@ public final class GameMap {
 
 	public String name() {
 		return name;
+	}
+
+	public String description() {
+		return description;
 	}
 
 	public int width() {

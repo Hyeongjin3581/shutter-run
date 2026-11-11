@@ -4,10 +4,11 @@ package com.hyeongjin.shutterrun.game;
 public final class Zombie {
 
 	final int id;
+	final ZombieType type;
 	double x;
 	double y;
 	final double speed;
-	int hp = Rules.ZOMBIE_HP;
+	int hp;
 	/** 넉백 속도(타일/초). 틱마다 줄어든다. */
 	double kvx;
 	double kvy;
@@ -15,15 +16,21 @@ public final class Zombie {
 	double stunUntil;
 	boolean dead;
 
-	Zombie(int id, double x, double y, double speed) {
+	Zombie(int id, ZombieType type, double x, double y, double speed) {
 		this.id = id;
+		this.type = type;
 		this.x = x;
 		this.y = y;
 		this.speed = speed;
+		this.hp = type.hp();
 	}
 
 	public int id() {
 		return id;
+	}
+
+	public ZombieType type() {
+		return type;
 	}
 
 	public double x() {

@@ -70,6 +70,17 @@ async function loadSprites(): Promise<Sprites> {
   return { players, zombie, floors, crate };
 }
 
+/**
+ * 좀비 종류별 모습. 그림은 Kenney 좀비 한 장을 쓰고 색 필터와 크기로 구분한다.
+ * 0 일반, 1 러너(붉고 작음), 2 탱커(어둡고 큼), 3 부머(누렇고 부풀어 있음)
+ */
+export const ZOMBIE_STYLES = [
+  { filter: 'none', scale: 1.0 },
+  { filter: 'hue-rotate(-75deg) saturate(1.8)', scale: 0.85 },
+  { filter: 'brightness(0.6) saturate(0.7) contrast(1.2)', scale: 1.5 },
+  { filter: 'hue-rotate(35deg) saturate(2.2) brightness(1.15)', scale: 1.2 },
+];
+
 interface Tracer {
   x1: number;
   y1: number;
@@ -93,6 +104,7 @@ export class Renderer {
   private tracers: Tracer[] = [];
   private readonly hitAt = new Map<number, number>();
   private blood: { x: number; y: number; r: number; rot: number }[] = [];
+  private explosions: { x: number; y: number; at: number }[] = [];
   private readonly lastZombiePos = new Map<number, { x: number; y: number }>();
   private sprites: Sprites | null = null;
   private readonly ready: Promise<void>;
@@ -156,7 +168,33 @@ export class Renderer {
     if (this.blood.length > MAX_BLOOD) this.blood.shift();
   }
 
+  /** 부머 폭발: 반경 2타일 원이 퍼지며 사라진다. */
+  addExplosion(x: number, y: number, now: number): void {
+    this.explosions.push({ x, y, at: now });
+    this.blood.push({ x, y, r: 0.9, rot: 0 });
+  }
+
+  /** 도감용: 좀비 종류 한 마리를 작은 캔버스에 그린다(스프라이트를 아직 못 불러왔으면 불러온 뒤 그린다). */
+  drawZombieIcon(canvas: HTMLCanvasElement, type: number): void {
+    void this.ready.then(() => {
+      const img = this.sprites!.zombie;
+      const g = canvas.getContext('2d')!;
+      const style = ZOMBIE_STYLES[type] ?? ZOMBIE_STYLES[0];
+      const size = Math.min(canvas.width, canvas.height) * 0.5 * style.scale;
+      g.clearRect(0, 0, canvas.width, canvas.height);
+      g.save();
+      g.translate(canvas.width / 2, canvas.height / 2);
+      g.rotate(-Math.PI / 2); // 위를 보게
+      g.filter = style.filter;
+      g.imageSmoothingQuality = 'high';
+      const k = size / img.height;
+      g.drawImage(img, -(img.height / 2 - 4) * k, -size / 2, img.width * k, size);
+      g.restore();
+    });
+  }
+
   clearEffects(): void {
+    this.explosions = [];
     this.tracers = [];
     this.blood = [];
     this.hitAt.clear();
@@ -237,6 +275,19 @@ export class Renderer {
     }
     for (const [id, at] of this.hitAt) if (now - at > HIT_FLASH_MS) this.hitAt.delete(id);
 
+    // 부머 폭발: 0.4초 동안 반경 2타일까지 퍼지는 원
+    this.explosions = this.explosions.filter((e) => now - e.at < 400);
+    for (const e of this.explosions) {
+      const k = (now - e.at) / 400;
+      ctx.fillStyle = `rgba(255, 170, 60, ${0.55 * (1 - k)})`;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, 0.4 + 1.6 * k, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255, 240, 200, ${0.8 * (1 - k)})`;
+      ctx.lineWidth = 0.08;
+      ctx.stroke();
+    }
+
     // 이름표는 확대 영향 없이 일정한 글자 크기로 그리기 위해 화면 좌표계에서 그린다.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.font = '600 12px system-ui, sans-serif';
@@ -283,9 +334,9 @@ export class Renderer {
   }
 
   /** 오른쪽(+x)을 보는 그림을 방향 각도만큼 돌려 그린다. pivotX: 그림에서 몸 중심의 가로 위치(px) */
-  private drawSprite(img: HTMLImageElement, x: number, y: number, angle: number, pivotX: number): void {
+  private drawSprite(img: HTMLImageElement, x: number, y: number, angle: number, pivotX: number, scale = 1): void {
     const ctx = this.ctx;
-    const k = SPRITE_TILES / img.height; // 그림 px → 타일
+    const k = (SPRITE_TILES * scale) / img.height; // 그림 px → 타일
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
@@ -296,10 +347,11 @@ export class Renderer {
   private drawZombie(z: ViewZombie, flash: boolean): void {
     const img = this.sprites?.zombie;
     if (!img) return;
+    const style = ZOMBIE_STYLES[z.type] ?? ZOMBIE_STYLES[0];
     // 맞은 직후에는 밝게 번쩍인다.
-    if (flash) this.ctx.filter = 'brightness(2.2) saturate(0.4)';
+    this.ctx.filter = flash ? 'brightness(2.2) saturate(0.4)' : style.filter;
     // 좀비 그림은 몸이 왼쪽, 내민 팔이 오른쪽이라 몸 중심은 그림 높이의 절반 지점쯤이다.
-    this.drawSprite(img, z.x, z.y, z.a, img.height / 2 - 4);
+    this.drawSprite(img, z.x, z.y, z.a, img.height / 2 - 4, style.scale);
     this.ctx.filter = 'none';
   }
 

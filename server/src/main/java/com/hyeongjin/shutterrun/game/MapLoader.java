@@ -16,7 +16,12 @@ import tools.jackson.databind.json.JsonMapper;
 public final class MapLoader {
 
 	/** JSON 파일 형식 */
-	record MapFile(String id, String name, int w, int h, List<String> rows) {
+	record MapFile(String id, String name, String description, int w, int h, List<String> rows) {
+
+		/** 설명 없이 만드는 테스트용 */
+		MapFile(String id, String name, int w, int h, List<String> rows) {
+			this(id, name, "", w, h, rows);
+		}
 	}
 
 	private static final JsonMapper MAPPER = JsonMapper.builder().build();
@@ -71,7 +76,8 @@ public final class MapLoader {
 			throw new InvalidMapException("map needs at least one S, Z and E");
 		}
 
-		GameMap map = new GameMap(f.id(), f.name(), w, h, f.rows(), walls, humans, zombies, exits);
+		GameMap map = new GameMap(f.id(), f.name(), f.description() == null ? "" : f.description(), w, h, f.rows(),
+				walls, humans, zombies, exits);
 		for (GameMap.Tile s : humans) {
 			if (!canReachExit(map, s)) {
 				throw new InvalidMapException("exit unreachable from spawn " + s);

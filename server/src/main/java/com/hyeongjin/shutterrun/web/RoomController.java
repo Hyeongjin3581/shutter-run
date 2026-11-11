@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.hyeongjin.shutterrun.room.Room;
@@ -29,15 +30,16 @@ public class RoomController {
 	public record CreatedRoom(String roomId) {
 	}
 
-	public record RoomInfo(String roomId, int players, int maxPlayers, String phase) {
+	public record RoomInfo(String roomId, int players, int maxPlayers, String phase, boolean solo) {
 	}
 
 	public record ApiError(String code, String msg) {
 	}
 
+	/** solo=true면 싱글플레이용 혼자 방 */
 	@PostMapping
-	public ResponseEntity<CreatedRoom> create() {
-		Room room = roomManager.create();
+	public ResponseEntity<CreatedRoom> create(@RequestParam(defaultValue = "false") boolean solo) {
+		Room room = roomManager.create(solo);
 		return ResponseEntity.status(HttpStatus.CREATED).body(new CreatedRoom(room.id()));
 	}
 
@@ -45,7 +47,7 @@ public class RoomController {
 	public ResponseEntity<?> get(@PathVariable String code) {
 		return roomManager.find(code)
 				.<ResponseEntity<?>>map(r -> ResponseEntity.ok(
-						new RoomInfo(r.id(), r.playerCount(), Room.MAX_PLAYERS, r.phase().name())))
+						new RoomInfo(r.id(), r.playerCount(), r.capacity(), r.phase().name(), r.isSolo())))
 				.orElseGet(() -> ResponseEntity.status(HttpStatus.NOT_FOUND)
 						.body(new ApiError("ROOM_NOT_FOUND", "방이 없거나 이미 닫혔습니다")));
 	}

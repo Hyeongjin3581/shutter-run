@@ -131,6 +131,34 @@ class GameWebSocketTest {
 	}
 
 	@Test
+	void 도감은_좀비_4종과_맵과_총을_돌려준다() throws Exception {
+		HttpResponse<String> res = http.send(
+				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/codex")).build(),
+				HttpResponse.BodyHandlers.ofString());
+		JsonNode codex = MAPPER.readTree(res.body());
+
+		assertThat(res.statusCode()).isEqualTo(200);
+		assertThat(codex.get("zombies").size()).isEqualTo(4);
+		assertThat(codex.get("maps").get(0).get("description").asString()).isNotBlank();
+		assertThat(codex.get("guns").size()).isEqualTo(4);
+	}
+
+	@Test
+	void 싱글플레이_방은_정원이_1명이다() throws Exception {
+		HttpResponse<String> created = http.send(
+				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/rooms?solo=true"))
+						.POST(HttpRequest.BodyPublishers.noBody()).build(),
+				HttpResponse.BodyHandlers.ofString());
+		String roomId = MAPPER.readTree(created.body()).get("roomId").asString();
+
+		HttpResponse<String> info = http.send(
+				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/rooms/" + roomId)).build(),
+				HttpResponse.BodyHandlers.ofString());
+		assertThat(MAPPER.readTree(info.body()).get("maxPlayers").asInt()).isEqualTo(1);
+		assertThat(MAPPER.readTree(info.body()).get("solo").asBoolean()).isTrue();
+	}
+
+	@Test
 	void 없는_방_조회는_404() throws Exception {
 		HttpResponse<String> res = http.send(
 				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/rooms/ZZZZZZ")).build(),

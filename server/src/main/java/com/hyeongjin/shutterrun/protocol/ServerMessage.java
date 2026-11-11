@@ -24,22 +24,27 @@ public sealed interface ServerMessage {
 	 * 입장 성공. token은 재접속용, profile은 크레딧·총을 찾는 프로필 토큰.
 	 * 맵과 규칙 상수도 같이 보낸다. 클라이언트가 맵 파일을 따로 갖지 않으므로 서버와 어긋날 일이 없다.
 	 */
-	record Welcome(int you, String token, String profile, String room, int host, MapView map, RulesView rules)
-			implements ServerMessage {
+	record Welcome(int you, String token, String profile, String room, boolean solo, int host, MapView map,
+			RulesView rules) implements ServerMessage {
 	}
 
 	record MapView(String id, String name, int w, int h, List<String> rows) {
 	}
 
 	record RulesView(int tickRate, double playerRadius, double playerSpeed, int roundSeconds, int playerHp,
-			int zombieHp, double exitOpenAt, List<GunView> guns) {
+			int zombieHp, double exitOpenAt, List<GunView> guns, List<DifficultyView> difficulties) {
 	}
 
-	record GunView(String id, String label, int price, int damage, double interval, double range) {
+	/** reserve가 -1이면 예비 탄 무한. move는 들고 있을 때 이동속도 배율 */
+	record GunView(String id, String label, int price, int damage, double interval, double range, int magazine,
+			int reserve, double reload, double move) {
 	}
 
-	/** 대기실 인원·방장·단계가 바뀔 때마다 전원에게 보낸다. */
-	record Lobby(String phase, int host, List<LobbyPlayer> players) implements ServerMessage {
+	record DifficultyView(String id, String label) {
+	}
+
+	/** 대기실 인원·방장·단계·난이도가 바뀔 때마다 전원에게 보낸다. */
+	record Lobby(String phase, int host, String difficulty, List<LobbyPlayer> players) implements ServerMessage {
 	}
 
 	record LobbyPlayer(int id, String name, boolean conn) {
@@ -52,7 +57,7 @@ public sealed interface ServerMessage {
 	/**
 	 * 게임 중 매 틱(초당 20번) 보내는 상태.
 	 * time: 라운드 시작 후 초(카운트다운 중에는 음수), wave: 시작된 웨이브 수, exit: 셔터가 열렸는가, p: 맵 위의 인간들.
-	 * z: 좀비를 [id, x, y, id, x, y, ...] 평평한 배열로 보낸다. 수백 마리일 수 있어서
+	 * z: 좀비를 [id, x, y, 종류, id, x, y, 종류, ...] 평평한 배열로 보낸다(종류: 0 일반, 1 러너, 2 탱커, 3 부머). 수백 마리일 수 있어서
 	 * {"id":..,"x":..,"y":..} 객체로 쓰면 키 이름만으로 마리당 15바이트쯤 더 든다(설계 문서 5.2).
 	 */
 	record Snapshot(long tick, String phase, double time, int wave, boolean exit, List<SnapPlayer> p,
@@ -61,9 +66,10 @@ public sealed interface ServerMessage {
 
 	/**
 	 * s: A(살아 있음), D(연결 끊김), I(탈락), E(탈출). hp: 남은 체력, g: 들고 있는 총.
+	 * m: 탄창 안의 탄, r: 예비 탄(-1이면 무한), rl: 재장전 중이면 1.
 	 * 좌표는 소수 둘째 자리까지(0.01타일 ≈ 0.3px).
 	 */
-	record SnapPlayer(int id, double x, double y, double a, String s, int hp, String g) {
+	record SnapPlayer(int id, double x, double y, double a, String s, int hp, String g, int m, int r, int rl) {
 	}
 
 	/**
@@ -72,7 +78,7 @@ public sealed interface ServerMessage {
 	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record Event(long tick, String kind, Integer player, Integer zombie, Integer hp, Integer wave, Integer count,
-			Double x1, Double y1, Double x2, Double y2) implements ServerMessage {
+			Double x1, Double y1, Double x2, Double y2, String type) implements ServerMessage {
 	}
 
 	/** 라운드 결과. winner: HUMANS(한 명이라도 탈출) 또는 ZOMBIES */

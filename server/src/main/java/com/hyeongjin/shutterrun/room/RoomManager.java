@@ -65,7 +65,12 @@ public class RoomManager {
 	 * 새 방을 만들고 게임 루프를 시작한다.
 	 * synchronized인 이유: "방 수 확인 → 추가"가 한 덩어리여야 상한을 넘지 않는다. 방 만들기는 드물어서 비용이 문제되지 않는다.
 	 */
-	public synchronized Room create() {
+	public Room create() {
+		return create(false);
+	}
+
+	/** solo=true면 싱글플레이용 혼자 방(정원 1명) */
+	public synchronized Room create(boolean solo) {
 		if (rooms.size() >= maxRooms) {
 			throw new TooManyRoomsException();
 		}
@@ -74,7 +79,7 @@ public class RoomManager {
 			code = RoomCodes.generate();
 		} while (rooms.containsKey(code));
 
-		Room room = new Room(code, codec, map, profiles, this::onRoomClosed);
+		Room room = new Room(code, solo, codec, map, profiles, this::onRoomClosed);
 		Entry entry = new Entry(room);
 		rooms.put(code, entry);
 		entry.future = ticker.scheduleAtFixedRate(room::tick, Room.TICK_MILLIS, Room.TICK_MILLIS, TimeUnit.MILLISECONDS);
@@ -91,6 +96,11 @@ public class RoomManager {
 
 	public int roomCount() {
 		return rooms.size();
+	}
+
+	/** 도감용: 서버가 쓰는 맵 */
+	public GameMap map() {
+		return map;
 	}
 
 	/** Room.close()에서 불린다(틱 스레드). 자기 자신의 반복 실행을 취소하는 것은 안전하다. */
