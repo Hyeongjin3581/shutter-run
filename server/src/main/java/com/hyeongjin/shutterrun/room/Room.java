@@ -13,13 +13,17 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.hyeongjin.shutterrun.game.GameMap;
+import com.hyeongjin.shutterrun.game.Human;
+import com.hyeongjin.shutterrun.game.Rules;
+import com.hyeongjin.shutterrun.game.World;
 import com.hyeongjin.shutterrun.protocol.MessageCodec;
 import com.hyeongjin.shutterrun.protocol.ServerMessage;
 
 /**
  * 방 하나. 동시성 규칙(설계 문서 4.3):
  * <ul>
- *   <li>방의 상태(players, phase, host 등)는 {@link #tick()} 안에서만 읽고 쓴다. tick은 실행기가 한 번에 하나씩만 부른다.</li>
+ *   <li>방의 상태(players, phase, world 등)는 {@link #tick()} 안에서만 읽고 쓴다. tick은 실행기가 한 번에 하나씩만 부른다.</li>
  *   <li>다른 스레드(WebSocket 핸들러)는 {@link #offer(Command)}로 입력 큐에 넣기만 한다.</li>
  *   <li>그래서 상태 필드에는 락이 없다. 다른 스레드가 읽어야 하는 값 몇 개만 volatile로 따로 내보낸다.</li>
  * </ul>
@@ -28,11 +32,13 @@ import com.hyeongjin.shutterrun.protocol.ServerMessage;
  */
 public final class Room {
 
-	public static final int TICK_RATE = 20;
+	public static final int TICK_RATE = Rules.TICK_RATE;
 	public static final long TICK_MILLIS = 1000 / TICK_RATE;
 	public static final int MAX_PLAYERS = 8;
 	static final long RECONNECT_GRACE_TICKS = 15L * TICK_RATE;
 	static final long EMPTY_ROOM_TTL_TICKS = 60L * TICK_RATE;
+	static final long COUNTDOWN_TICKS = (long) Rules.COUNTDOWN_SECONDS * TICK_RATE;
+	static final long ROUND_TICKS = (long) Rules.ROUND_SECONDS * TICK_RATE;
 	static final int MAX_CONSECUTIVE_FAILURES = 3;
 
 	private static final Logger log = LoggerFactory.getLogger(Room.class);
@@ -41,6 +47,8 @@ public final class Room {
 	private final MessageCodec codec;
 	private final Consumer<Room> onClose;
 	private final Queue<Command> inbox = new ConcurrentLinkedQueue<>();
+	private final ServerMessage.MapView mapView;
+	private final ServerMessage.RulesView rulesView;
 
 	// 다른 스레드에서 읽는 값 (쓰기는 틱 스레드 또는 close 한 번)
 	private volatile boolean closed;
@@ -50,17 +58,23 @@ public final class Room {
 
 	// 틱 스레드 전용 상태
 	private final Map<Integer, Player> players = new LinkedHashMap<>(); // 입장 순서 유지 → 방장 승계 순서
+	private final World world;
 	private RoomPhase phase = RoomPhase.LOBBY;
+	private long playStartTick; // PLAYING이 시작되는(카운트다운이 끝나는) 틱
 	private int hostId;
 	private int nextPlayerId = 1;
 	private boolean lobbyDirty;
 	private long emptySinceTick = 0;
 	private int consecutiveFailures;
 
-	public Room(String id, MessageCodec codec, Consumer<Room> onClose) {
+	public Room(String id, MessageCodec codec, GameMap map, Consumer<Room> onClose) {
 		this.id = id;
 		this.codec = codec;
 		this.onClose = onClose;
+		this.world = new World(map);
+		this.mapView = new ServerMessage.MapView(map.id(), map.name(), map.width(), map.height(), map.rows());
+		this.rulesView = new ServerMessage.RulesView(TICK_RATE, Rules.PLAYER_RADIUS, Rules.PLAYER_SPEED,
+				Rules.ROUND_SECONDS);
 	}
 
 	// ---------------------------------------------------------------- 다른 스레드에서 부르는 메서드
@@ -114,9 +128,16 @@ public final class Room {
 			currentTick++;
 			drainInbox();
 			expireDisconnected();
+			updatePhase();
+			if (phase == RoomPhase.PLAYING) {
+				world.step();
+			}
 			if (lobbyDirty) {
 				broadcast(lobbyMessage());
 				lobbyDirty = false;
+			}
+			if (phase == RoomPhase.COUNTDOWN || phase == RoomPhase.PLAYING) {
+				broadcast(snapshot());
 			}
 			publishViews();
 			closeIfEmptyTooLong();
@@ -136,6 +157,8 @@ public final class Room {
 			switch (command) {
 				case Command.Join join -> handleJoin(join);
 				case Command.Disconnected d -> handleDisconnected(d.conn());
+				case Command.Start s -> handleStart(s.conn());
+				case Command.Input in -> handleInput(in);
 			}
 		}
 	}
@@ -153,7 +176,8 @@ public final class Room {
 				}
 				returning.conn = conn;
 				returning.disconnectedAtTick = Player.CONNECTED;
-				send(conn, new ServerMessage.Welcome(returning.id, returning.token, id, hostId));
+				world.resetInput(returning.id);
+				send(conn, welcome(returning));
 				lobbyDirty = true;
 				return;
 			}
@@ -177,7 +201,8 @@ public final class Room {
 		if (hostId == 0) {
 			hostId = player.id;
 		}
-		send(conn, new ServerMessage.Welcome(player.id, player.token, id, hostId));
+		// 게임 중에 들어온 사람은 캐릭터 없이 관전하다가 다음 판부터 참여한다.
+		send(conn, welcome(player));
 		lobbyDirty = true;
 	}
 
@@ -185,16 +210,69 @@ public final class Room {
 	 * 연결이 끊긴 플레이어를 바로 지우지 않고 표시만 해 둔다(재접속 유예).
 	 * 이미 새 연결로 재접속한 뒤에 이전 연결의 끊김 알림이 늦게 도착할 수 있으므로,
 	 * 지금 연결과 같은 객체일 때만 끊김으로 처리한다.
+	 * 게임 중이면 캐릭터는 그 자리에 멈춘다(무적이 아님 — 일부러 끊는 악용을 막기 위해).
 	 */
 	private void handleDisconnected(ClientConnection conn) {
-		for (Player p : players.values()) {
-			if (p.conn == conn) {
-				p.conn = null;
-				p.disconnectedAtTick = currentTick;
-				lobbyDirty = true;
-				return;
+		Player p = findByConn(conn);
+		if (p != null) {
+			p.conn = null;
+			p.disconnectedAtTick = currentTick;
+			world.stop(p.id);
+			lobbyDirty = true;
+		}
+	}
+
+	private void handleStart(ClientConnection conn) {
+		Player p = findByConn(conn);
+		if (p == null) {
+			return;
+		}
+		if (p.id != hostId) {
+			send(conn, new ServerMessage.ErrorMessage("NOT_HOST", "방장만 시작할 수 있습니다"));
+			return;
+		}
+		if (phase != RoomPhase.LOBBY) {
+			return;
+		}
+		// 지금 접속 중인 사람만 캐릭터를 만든다.
+		world.clear();
+		for (Player each : players.values()) {
+			if (each.isConnected()) {
+				world.spawn(each.id);
 			}
 		}
+		phase = RoomPhase.COUNTDOWN;
+		playStartTick = currentTick + COUNTDOWN_TICKS;
+		lobbyDirty = true;
+	}
+
+	/** 카운트다운 중의 입력도 받아 둔다(조준 방향). 이동은 PLAYING부터 world.step()에서 반영된다. */
+	private void handleInput(Command.Input in) {
+		Player p = findByConn(in.conn());
+		if (p != null) {
+			world.setInput(p.id, in.seq(), in.mx(), in.my(), in.aim());
+		}
+	}
+
+	private void updatePhase() {
+		if (phase == RoomPhase.COUNTDOWN && currentTick >= playStartTick) {
+			phase = RoomPhase.PLAYING;
+			lobbyDirty = true;
+		}
+		if (phase == RoomPhase.COUNTDOWN || phase == RoomPhase.PLAYING) {
+			boolean timeUp = currentTick - playStartTick >= ROUND_TICKS;
+			boolean nobodyLeft = world.humans().isEmpty();
+			if (timeUp || nobodyLeft) {
+				endRound();
+			}
+		}
+	}
+
+	/** 3일 차: 결과 화면 없이 대기실로 돌아간다. 점수와 결과(RESULT)는 5일 차에 붙는다. */
+	private void endRound() {
+		world.clear();
+		phase = RoomPhase.LOBBY;
+		lobbyDirty = true;
 	}
 
 	private void expireDisconnected() {
@@ -204,6 +282,7 @@ public final class Room {
 			Player p = it.next();
 			if (!p.isConnected() && currentTick - p.disconnectedAtTick >= RECONNECT_GRACE_TICKS) {
 				it.remove();
+				world.remove(p.id);
 				hostRemoved |= p.id == hostId;
 				lobbyDirty = true;
 			}
@@ -255,6 +334,7 @@ public final class Room {
 			}
 		}
 		players.clear();
+		world.clear();
 		publishViews();
 		rejectPending();
 		onClose.accept(this);
@@ -269,7 +349,11 @@ public final class Room {
 		}
 	}
 
-	// ---------------------------------------------------------------- 보내기
+	// ---------------------------------------------------------------- 메시지 만들기·보내기
+
+	private ServerMessage.Welcome welcome(Player p) {
+		return new ServerMessage.Welcome(p.id, p.token, id, hostId, mapView, rulesView);
+	}
 
 	private ServerMessage.Lobby lobbyMessage() {
 		List<ServerMessage.LobbyPlayer> list = new ArrayList<>(players.size());
@@ -277,6 +361,22 @@ public final class Room {
 			list.add(new ServerMessage.LobbyPlayer(p.id, p.name, p.isConnected()));
 		}
 		return new ServerMessage.Lobby(phase.name(), hostId, list);
+	}
+
+	private ServerMessage.Snapshot snapshot() {
+		List<ServerMessage.SnapPlayer> list = new ArrayList<>(world.humans().size());
+		for (Human h : world.humans()) {
+			Player p = players.get(h.playerId());
+			String state = p != null && p.isConnected() ? "A" : "D";
+			list.add(new ServerMessage.SnapPlayer(h.playerId(), round2(h.x()), round2(h.y()), round2(h.aim()), state));
+		}
+		double time = (currentTick - playStartTick) / (double) TICK_RATE;
+		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(time), list);
+	}
+
+	/** 전송량을 줄이기 위해 소수 둘째 자리까지만 보낸다(설계 문서 5.2). */
+	private static double round2(double v) {
+		return Math.round(v * 100) / 100.0;
 	}
 
 	/** 한 번만 직렬화해서 접속 중인 모두에게 같은 문자열을 보낸다. */
@@ -301,6 +401,15 @@ public final class Room {
 	private Player findByToken(String token) {
 		for (Player p : players.values()) {
 			if (p.token.equals(token)) {
+				return p;
+			}
+		}
+		return null;
+	}
+
+	private Player findByConn(ClientConnection conn) {
+		for (Player p : players.values()) {
+			if (p.conn == conn) {
 				return p;
 			}
 		}

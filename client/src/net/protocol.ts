@@ -3,7 +3,9 @@
 
 export type ClientMsg =
   | { t: 'join'; room: string; name: string; token: string | null }
-  | { t: 'ping'; c: number };
+  | { t: 'ping'; c: number }
+  | { t: 'start' }
+  | { t: 'in'; seq: number; mx: number; my: number; aim: number };
 
 export interface LobbyPlayer {
   id: number;
@@ -11,9 +13,44 @@ export interface LobbyPlayer {
   conn: boolean;
 }
 
+export interface MapView {
+  id: string;
+  name: string;
+  w: number;
+  h: number;
+  rows: string[];
+}
+
+export interface Rules {
+  tickRate: number;
+  playerRadius: number;
+  playerSpeed: number;
+  roundSeconds: number;
+}
+
+export type Phase = 'LOBBY' | 'COUNTDOWN' | 'PLAYING' | 'RESULT';
+
+/** s: A(살아 있음), D(연결 끊김) */
+export interface SnapPlayer {
+  id: number;
+  x: number;
+  y: number;
+  a: number;
+  s: string;
+}
+
+export interface Snap {
+  t: 'snap';
+  tick: number;
+  phase: Phase;
+  time: number;
+  p: SnapPlayer[];
+}
+
 export type ServerMsg =
-  | { t: 'welcome'; you: number; token: string; room: string; host: number }
-  | { t: 'lobby'; phase: string; host: number; players: LobbyPlayer[] }
+  | { t: 'welcome'; you: number; token: string; room: string; host: number; map: MapView; rules: Rules }
+  | { t: 'lobby'; phase: Phase; host: number; players: LobbyPlayer[] }
+  | Snap
   | { t: 'error'; code: string; msg: string }
   | { t: 'pong'; c: number; s: number };
 

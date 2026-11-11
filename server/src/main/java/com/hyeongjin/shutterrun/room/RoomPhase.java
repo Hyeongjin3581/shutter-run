@@ -1,6 +1,6 @@
 package com.hyeongjin.shutterrun.room;
 
-/** 설계 문서 4.2: LOBBY → COUNTDOWN → PLAYING → RESULT → LOBBY. 2일 차에는 LOBBY만 쓴다. */
+/** 설계 문서 4.2: LOBBY → COUNTDOWN → PLAYING → RESULT → LOBBY. RESULT는 5일 차(점수)에 쓴다. */
 public enum RoomPhase {
 	LOBBY,
 	COUNTDOWN,

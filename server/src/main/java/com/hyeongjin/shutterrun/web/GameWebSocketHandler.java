@@ -68,6 +68,18 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 		}
 		switch (msg) {
 			case ClientMessage.Join join -> handleJoin(state, join);
+			case ClientMessage.Start start -> {
+				Room room = state.room;
+				if (room != null) {
+					room.offer(new Command.Start(state.conn));
+				}
+			}
+			case ClientMessage.Input in -> {
+				Room room = state.room;
+				if (room != null) {
+					room.offer(new Command.Input(state.conn, in.seq(), in.mx(), in.my(), in.aim()));
+				}
+			}
 			case ClientMessage.Ping ping -> {
 				Room room = state.room;
 				double serverTime = room == null ? 0 : room.serverTimeSeconds();

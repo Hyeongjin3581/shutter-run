@@ -1,0 +1,55 @@
+/**
+ * 키보드(WASD·방향키)와 마우스(조준) 입력을 모은다.
+ * 서버에는 "누르고 있는 방향"과 조준 각도만 보낸다. 위치는 서버가 계산한다(설계 문서 4.1).
+ */
+
+const UP = new Set(['KeyW', 'ArrowUp']);
+const DOWN = new Set(['KeyS', 'ArrowDown']);
+const LEFT = new Set(['KeyA', 'ArrowLeft']);
+const RIGHT = new Set(['KeyD', 'ArrowRight']);
+const GAME_KEYS = new Set([...UP, ...DOWN, ...LEFT, ...RIGHT, 'Space']);
+
+export interface InputState {
+  mx: number;
+  my: number;
+}
+
+export class InputController {
+  private readonly pressed = new Set<string>();
+  /** 캔버스 안 마우스 위치(CSS px). 아직 움직인 적이 없으면 null */
+  mouse: { x: number; y: number } | null = null;
+  enabled = false;
+
+  constructor(canvas: HTMLCanvasElement) {
+    window.addEventListener('keydown', (e) => {
+      if (!this.enabled || isTyping(e.target)) return;
+      if (GAME_KEYS.has(e.code)) e.preventDefault(); // 방향키·스페이스로 페이지가 스크롤되지 않게
+      this.pressed.add(e.code);
+    });
+    window.addEventListener('keyup', (e) => this.pressed.delete(e.code));
+    // 창이 포커스를 잃으면 keyup을 못 받아 키가 눌린 채로 남을 수 있어서 모두 뗀 것으로 본다.
+    window.addEventListener('blur', () => this.pressed.clear());
+    canvas.addEventListener('mousemove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      this.mouse = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    });
+  }
+
+  /** 대각선도 속도가 같도록 방향 벡터 길이를 1로 맞춘다. */
+  direction(): InputState {
+    if (!this.enabled) return { mx: 0, my: 0 };
+    const has = (keys: Set<string>) => [...keys].some((k) => this.pressed.has(k));
+    let mx = (has(RIGHT) ? 1 : 0) - (has(LEFT) ? 1 : 0);
+    let my = (has(DOWN) ? 1 : 0) - (has(UP) ? 1 : 0);
+    const len = Math.hypot(mx, my);
+    if (len > 0) {
+      mx /= len;
+      my /= len;
+    }
+    return { mx, my };
+  }
+}
+
+function isTyping(target: EventTarget | null): boolean {
+  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+}

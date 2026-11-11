@@ -43,9 +43,23 @@
           <h3>참가자 <span id="count" class="muted"></span></h3>
           <ul id="players" class="players"></ul>
 
-          <button id="start-btn" type="button" disabled hidden>게임 시작 (다음 단계에서 열림)</button>
+          <button id="start-btn" type="button" hidden>게임 시작</button>
           <p id="wait-host" class="muted" hidden>방장이 시작하기를 기다리는 중</p>
         </div>
+      </section>
+
+      <!-- 게임 화면 -->
+      <section id="game" hidden>
+        <div class="game-wrap">
+          <canvas id="canvas"></canvas>
+          <div class="hud">
+            <span id="hud-time"></span>
+            <span><span id="hud-status"></span> <span id="hud-rtt"></span></span>
+          </div>
+          <div id="countdown" class="countdown" hidden></div>
+          <div id="spectate" class="banner" hidden>관전 중 — 다음 판부터 참여합니다</div>
+        </div>
+        <p class="muted help">이동: WASD 또는 방향키 · 조준: 마우스</p>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>

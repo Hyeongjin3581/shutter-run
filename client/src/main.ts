@@ -1,8 +1,11 @@
+import { InputController } from './game/input';
+import { SnapshotBuffer } from './game/snapshotBuffer';
 import { ApiError, createRoom, getRoom } from './net/api';
 import { GameConnection, type ConnectionStatus } from './net/connection';
-import { MAX_PLAYERS, type LobbyPlayer, type ServerMsg } from './net/protocol';
+import { MAX_PLAYERS, type LobbyPlayer, type Phase, type Rules, type ServerMsg } from './net/protocol';
+import { Renderer } from './render/renderer';
 
-// 화면 흐름: 처음 화면(닉네임) → 방 만들기 또는 링크로 입장 → 대기실.
+// 화면 흐름: 처음 화면(닉네임) → 방 만들기 또는 링크로 입장 → 대기실 → 게임.
 // 방 링크는 /?room=K7QX2M 형태. 쿼리 파라미터라서 서버에 "모든 경로를 index.html로" 설정이 필요 없다(설계 문서 3.1).
 // 사람이 입력한 문자열(닉네임 등)은 항상 textContent로 넣는다(스크립트 삽입 방지).
 
@@ -26,10 +29,25 @@ const els = {
   players: $<HTMLUListElement>('#players'),
   startBtn: $<HTMLButtonElement>('#start-btn'),
   waitHost: $<HTMLParagraphElement>('#wait-host'),
+  game: $<HTMLElement>('#game'),
+  canvas: $<HTMLCanvasElement>('#canvas'),
+  hudTime: $<HTMLSpanElement>('#hud-time'),
+  hudStatus: $<HTMLSpanElement>('#hud-status'),
+  hudRtt: $<HTMLSpanElement>('#hud-rtt'),
+  countdown: $<HTMLDivElement>('#countdown'),
+  spectate: $<HTMLDivElement>('#spectate'),
 };
 
 let connection: GameConnection | null = null;
 let myId = 0;
+
+// 게임 상태(화면 쪽). 판정은 모두 서버가 하고, 화면은 받은 스냅숏을 보간해서 그리기만 한다.
+const renderer = new Renderer(els.canvas);
+const input = new InputController(els.canvas);
+let rules: Rules | null = null;
+let buffer: SnapshotBuffer | null = null;
+let phase: Phase = 'LOBBY';
+const names = new Map<number, string>();
 
 // ---------------------------------------------------------------- 닉네임
 // 닉네임은 들어올 때마다 본인이 직접 입력한다(미리 채우지 않음).
@@ -70,9 +88,12 @@ function showNotice(text: string | null): void {
   els.notice.textContent = text ?? '';
 }
 
-function show(view: 'home' | 'lobby'): void {
+function show(view: 'home' | 'lobby' | 'game'): void {
   els.home.hidden = view !== 'home';
   els.lobby.hidden = view !== 'lobby';
+  els.game.hidden = view !== 'game';
+  document.body.classList.toggle('in-game', view === 'game');
+  if (view === 'game') renderer.resize();
 }
 
 // ---------------------------------------------------------------- 처음 화면
@@ -160,6 +181,7 @@ function enterRoom(room: string, name: string): void {
     onStatus: handleStatus,
     onRtt: (ms) => {
       els.rtt.textContent = `· 왕복 ${Math.round(ms)}ms`;
+      els.hudRtt.textContent = `왕복 ${Math.round(ms)}ms`;
     },
   });
   connection.connect();
@@ -169,9 +191,19 @@ function handleMessage(msg: ServerMsg): void {
   switch (msg.t) {
     case 'welcome':
       myId = msg.you;
+      rules = msg.rules;
+      renderer.setMap(msg.map);
+      buffer = new SnapshotBuffer(1000 / msg.rules.tickRate);
       break;
     case 'lobby':
+      names.clear();
+      for (const p of msg.players) names.set(p.id, p.name);
       renderLobby(msg.host, msg.players);
+      setPhase(msg.phase);
+      break;
+    case 'snap':
+      buffer?.push(msg, performance.now());
+      setPhase(msg.phase);
       break;
     case 'error':
       showNotice(msg.msg);
@@ -190,6 +222,7 @@ const STATUS_TEXT: Record<ConnectionStatus, string> = {
 
 function handleStatus(status: ConnectionStatus, detail?: string): void {
   els.status.textContent = STATUS_TEXT[status];
+  els.hudStatus.textContent = status === 'open' ? '' : STATUS_TEXT[status];
   if (status === 'open') showNotice(null);
   if (detail) showNotice(detail);
   if (status === 'closed') {
@@ -218,6 +251,78 @@ function renderLobby(hostId: number, players: LobbyPlayer[]): void {
   els.startBtn.hidden = !iAmHost;
   els.waitHost.hidden = iAmHost;
 }
+
+els.startBtn.addEventListener('click', () => connection?.start());
+
+// ---------------------------------------------------------------- 게임 화면
+
+/** 서버가 알려 준 단계에 따라 대기실/게임 화면을 바꾼다. */
+function setPhase(next: Phase): void {
+  if (next === phase && !(next !== 'LOBBY' && els.game.hidden)) return;
+  phase = next;
+  if (phase === 'LOBBY') {
+    input.enabled = false;
+    buffer?.clear();
+    if (myId !== 0) show('lobby');
+  } else {
+    show('game');
+  }
+}
+
+window.addEventListener('resize', () => {
+  if (!els.game.hidden) renderer.resize();
+});
+
+// 입력 전송 규칙: 방향이 바뀌면 바로, 조준만 바뀌면 50ms(1틱)에 한 번, 아무 변화가 없어도 200ms마다 한 번.
+// 마우스를 움직일 때마다 보내면 초당 수백 개가 되므로 틱 간격에 맞춰 줄인다.
+const lastSent = { mx: 0, my: 0, aim: 0, at: 0 };
+
+function sendInput(now: number, aim: number): void {
+  const { mx, my } = input.direction();
+  const since = now - lastSent.at;
+  const dirChanged = mx !== lastSent.mx || my !== lastSent.my;
+  const aimChanged = Math.abs(Math.atan2(Math.sin(aim - lastSent.aim), Math.cos(aim - lastSent.aim))) > 0.05;
+  if (dirChanged || (aimChanged && since >= 50) || since >= 200) {
+    connection?.input(mx, my, aim);
+    Object.assign(lastSent, { mx, my, aim, at: now });
+  }
+}
+
+function formatTime(seconds: number): string {
+  const s = Math.max(0, Math.ceil(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function frame(now: number): void {
+  requestAnimationFrame(frame);
+  if (els.game.hidden || !buffer || !rules) return;
+  const view = buffer.sample(now);
+  if (!view) return;
+
+  const me = view.players.find((p) => p.id === myId);
+  // 관전자(게임 중에 들어온 사람)는 첫 번째 플레이어를 따라간다.
+  const focus = me ?? view.players[0] ?? { x: 24, y: 16 };
+  const cam = renderer.camera(focus.x, focus.y);
+  renderer.draw(cam, view.players, names, myId, rules.playerRadius);
+
+  els.countdown.hidden = view.time >= 0;
+  els.countdown.textContent = view.time < 0 ? String(Math.ceil(-view.time)) : '';
+  els.hudTime.textContent = formatTime(rules.roundSeconds - Math.max(0, view.time));
+  els.spectate.hidden = !!me;
+
+  input.enabled = !!me;
+  if (me) {
+    // 조준: 마우스가 가리키는 월드 좌표와 내 캐릭터 사이의 각도
+    const aim = input.mouse
+      ? (() => {
+          const w = renderer.screenToWorld(cam, input.mouse.x, input.mouse.y);
+          return Math.atan2(w.y - me.y, w.x - me.x);
+        })()
+      : me.a;
+    sendInput(now, aim);
+  }
+}
+requestAnimationFrame(frame);
 
 function tag(text: string, cls = ''): HTMLSpanElement {
   const span = document.createElement('span');

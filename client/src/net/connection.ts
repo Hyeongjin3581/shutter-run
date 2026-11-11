@@ -30,6 +30,7 @@ export class GameConnection {
   private disconnectedAt = 0;
   private attempt = 0;
   private pingTimer: number | undefined;
+  private inputSeq = 0;
 
   constructor(
     private readonly room: string,
@@ -87,6 +88,15 @@ export class GameConnection {
   close(): void {
     this.stopped = true;
     this.ws?.close();
+  }
+
+  start(): void {
+    this.send({ t: 'start' });
+  }
+
+  /** 이동 입력. 위치가 아니라 누르고 있는 방향만 보낸다(위치는 서버가 계산). */
+  input(mx: number, my: number, aim: number): void {
+    this.send({ t: 'in', seq: ++this.inputSeq, mx, my, aim });
   }
 
   private scheduleReconnect(): void {
