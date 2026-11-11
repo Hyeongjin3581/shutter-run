@@ -70,10 +70,30 @@ async function loadSprites(): Promise<Sprites> {
   return { players, zombie, floors, crate };
 }
 
+interface Tracer {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  at: number;
+}
+
+/** 탄 궤적이 보이는 시간(ms) */
+const TRACER_MS = 90;
+/** 맞은 좀비가 하얗게 번쩍이는 시간(ms) */
+const HIT_FLASH_MS = 120;
+const MAX_BLOOD = 150;
+
 export class Renderer {
   private readonly ctx: CanvasRenderingContext2D;
   private mapLayer: HTMLCanvasElement | null = null;
   private map: MapView | null = null;
+  private exits: { x: number; y: number }[] = [];
+  // 효과(서버 판정과 무관한 그림). event 메시지로 받아 잠깐 그린다.
+  private tracers: Tracer[] = [];
+  private readonly hitAt = new Map<number, number>();
+  private blood: { x: number; y: number; r: number; rot: number }[] = [];
+  private readonly lastZombiePos = new Map<number, { x: number; y: number }>();
   private sprites: Sprites | null = null;
   private readonly ready: Promise<void>;
   private cssW = 0;
@@ -89,6 +109,8 @@ export class Renderer {
   /** 맵은 바뀌지 않으므로 한 번만 별도 캔버스에 그려 두고 매 프레임 통째로 복사한다(타일 1,536개를 매번 그리지 않음). */
   setMap(map: MapView): void {
     this.map = map;
+    this.exits = [];
+    map.rows.forEach((row, y) => [...row].forEach((c, x) => c === 'E' && this.exits.push({ x, y })));
     void this.ready.then(() => {
       if (this.map === map) this.mapLayer = buildMapLayer(map, this.sprites!);
     });
@@ -116,6 +138,31 @@ export class Renderer {
     return { x: clamp(focusX, halfW, map.w), y: clamp(focusY, halfH, map.h), scale };
   }
 
+  // ---------------------------------------------------------------- 효과
+
+  addShot(x1: number, y1: number, x2: number, y2: number, now: number): void {
+    this.tracers.push({ x1, y1, x2, y2, at: now });
+  }
+
+  markHit(zombieId: number, now: number): void {
+    this.hitAt.set(zombieId, now);
+  }
+
+  /** 죽은 좀비 자리에 핏자국을 남긴다(마지막으로 그린 위치 기준). */
+  addKill(zombieId: number): void {
+    const p = this.lastZombiePos.get(zombieId);
+    if (!p) return;
+    this.blood.push({ x: p.x, y: p.y, r: 0.3 + Math.random() * 0.2, rot: Math.random() * Math.PI });
+    if (this.blood.length > MAX_BLOOD) this.blood.shift();
+  }
+
+  clearEffects(): void {
+    this.tracers = [];
+    this.blood = [];
+    this.hitAt.clear();
+    this.lastZombiePos.clear();
+  }
+
   /** 화면(CSS px) → 월드(타일) 좌표 */
   screenToWorld(cam: Camera, sx: number, sy: number): { x: number; y: number } {
     return { x: (sx - this.cssW / 2) / cam.scale + cam.x, y: (sy - this.cssH / 2) / cam.scale + cam.y };
@@ -128,6 +175,8 @@ export class Renderer {
     names: Map<number, string>,
     myId: number,
     radius: number,
+    exitOpen: boolean,
+    now: number,
   ): void {
     const ctx = this.ctx;
     const dpr = this.canvas.width / Math.max(1, this.cssW);
@@ -144,19 +193,49 @@ export class Renderer {
     if (this.mapLayer && this.map) {
       ctx.drawImage(this.mapLayer, 0, 0, this.map.w, this.map.h);
     }
+    if (exitOpen) this.drawOpenExit(now);
+
+    // 핏자국(바닥에 남는 그림)
+    ctx.fillStyle = 'rgba(120, 20, 20, 0.55)';
+    for (const b of this.blood) {
+      ctx.beginPath();
+      ctx.ellipse(b.x, b.y, b.r, b.r * 0.7, b.rot, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // 화면 밖 좀비는 건너뛴다(수백 마리일 수 있으므로).
     const halfW = this.cssW / cam.scale / 2 + 1;
     const halfH = this.cssH / cam.scale / 2 + 1;
+    this.lastZombiePos.clear();
     for (const z of zombies) {
+      this.lastZombiePos.set(z.id, { x: z.x, y: z.y });
       if (Math.abs(z.x - cam.x) > halfW || Math.abs(z.y - cam.y) > halfH) continue;
-      this.drawZombie(z);
+      this.drawZombie(z, now - (this.hitAt.get(z.id) ?? -1e9) < HIT_FLASH_MS);
     }
 
-    // 감염된 사람 → 산 사람 → 나 순서로 그려 살아 있는 캐릭터가 위에 보이게 한다.
+    // 탈락한 사람 → 산 사람 → 나 순서로 그려 살아 있는 캐릭터가 위에 보이게 한다. 탈출한 사람은 맵에서 빠진다.
     const rank = (p: ViewPlayer) => (p.s === 'I' ? 0 : p.id === myId ? 2 : 1);
-    const ordered = [...players].sort((a, b) => rank(a) - rank(b));
+    const ordered = [...players].filter((p) => p.s !== 'E').sort((a, b) => rank(a) - rank(b));
     for (const p of ordered) this.drawPlayer(p, p.id === myId, radius);
+
+    // 탄 궤적: 쏜 지점에서 맞은 곳(또는 벽·사거리 끝)까지 짧게 번쩍인다.
+    this.tracers = this.tracers.filter((t) => now - t.at < TRACER_MS);
+    ctx.lineCap = 'round';
+    for (const t of this.tracers) {
+      const k = 1 - (now - t.at) / TRACER_MS;
+      ctx.strokeStyle = `rgba(255, 230, 150, ${0.85 * k})`;
+      ctx.lineWidth = 0.06;
+      ctx.beginPath();
+      ctx.moveTo(t.x1, t.y1);
+      ctx.lineTo(t.x2, t.y2);
+      ctx.stroke();
+      // 총구 화염
+      ctx.fillStyle = `rgba(255, 210, 90, ${k})`;
+      ctx.beginPath();
+      ctx.arc(t.x1 + (t.x2 - t.x1) * 0.04, t.y1 + (t.y2 - t.y1) * 0.04, 0.12 * k + 0.04, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    for (const [id, at] of this.hitAt) if (now - at > HIT_FLASH_MS) this.hitAt.delete(id);
 
     // 이름표는 확대 영향 없이 일정한 글자 크기로 그리기 위해 화면 좌표계에서 그린다.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -166,14 +245,41 @@ export class Renderer {
     ctx.strokeStyle = 'rgba(0,0,0,0.75)';
     for (const p of ordered) {
       const sx = (p.x - cam.x) * cam.scale + this.cssW / 2;
-      const sy = (p.y - cam.y - SPRITE_TILES / 2) * cam.scale + this.cssH / 2 - 6;
+      const sy = (p.y - cam.y - SPRITE_TILES / 2) * cam.scale + this.cssH / 2 - 10;
       const label = names.get(p.id) ?? `#${p.id}`;
       ctx.globalAlpha = p.s === 'A' ? 1 : 0.55;
       ctx.strokeText(label, sx, sy);
       ctx.fillStyle = playerColor(p.id);
       ctx.fillText(label, sx, sy);
+      // 체력 칸(살아 있을 때만)
+      if (p.s !== 'I') {
+        for (let i = 0; i < 3; i++) {
+          ctx.fillStyle = i < p.hp ? '#e5484d' : 'rgba(255,255,255,0.18)';
+          ctx.fillRect(sx - 13 + i * 9, sy + 3, 8, 3);
+        }
+      }
     }
     ctx.globalAlpha = 1;
+  }
+
+  /** 열린 셔터: 초록빛으로 깜빡이며 "EXIT" 표시 */
+  private drawOpenExit(now: number): void {
+    if (this.exits.length === 0) return;
+    const ctx = this.ctx;
+    const pulse = 0.35 + 0.25 * Math.sin(now / 200);
+    ctx.fillStyle = `rgba(60, 220, 120, ${pulse})`;
+    for (const e of this.exits) ctx.fillRect(e.x, e.y, 1, 1);
+    const cx = this.exits.reduce((s, e) => s + e.x + 0.5, 0) / this.exits.length;
+    const cy = this.exits.reduce((s, e) => s + e.y + 0.5, 0) / this.exits.length;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(-Math.PI / 2);
+    ctx.font = '700 0.7px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#eafff0';
+    ctx.fillText('EXIT', 0, 0);
+    ctx.restore();
   }
 
   /** 오른쪽(+x)을 보는 그림을 방향 각도만큼 돌려 그린다. pivotX: 그림에서 몸 중심의 가로 위치(px) */
@@ -187,11 +293,14 @@ export class Renderer {
     ctx.restore();
   }
 
-  private drawZombie(z: ViewZombie): void {
+  private drawZombie(z: ViewZombie, flash: boolean): void {
     const img = this.sprites?.zombie;
     if (!img) return;
+    // 맞은 직후에는 밝게 번쩍인다.
+    if (flash) this.ctx.filter = 'brightness(2.2) saturate(0.4)';
     // 좀비 그림은 몸이 왼쪽, 내민 팔이 오른쪽이라 몸 중심은 그림 높이의 절반 지점쯤이다.
     this.drawSprite(img, z.x, z.y, z.a, img.height / 2 - 4);
+    this.ctx.filter = 'none';
   }
 
   private drawPlayer(p: ViewPlayer, isMe: boolean, r: number): void {

@@ -2,7 +2,16 @@ import { InputController } from './game/input';
 import { SnapshotBuffer } from './game/snapshotBuffer';
 import { ApiError, createRoom, getRoom } from './net/api';
 import { GameConnection, type ConnectionStatus } from './net/connection';
-import { MAX_PLAYERS, type LobbyPlayer, type Phase, type Rules, type ServerMsg } from './net/protocol';
+import {
+  MAX_PLAYERS,
+  type GameEventMsg,
+  type GunId,
+  type LobbyPlayer,
+  type Phase,
+  type ResultPlayer,
+  type Rules,
+  type ServerMsg,
+} from './net/protocol';
 import { Renderer } from './render/renderer';
 
 // 화면 흐름: 처음 화면(닉네임) → 방 만들기 또는 링크로 입장 → 대기실 → 게임.
@@ -38,7 +47,20 @@ const els = {
   feed: $<HTMLUListElement>('#feed'),
   countdown: $<HTMLDivElement>('#countdown'),
   spectate: $<HTMLDivElement>('#spectate'),
+  hurt: $<HTMLDivElement>('#hurt'),
+  centerMsg: $<HTMLDivElement>('#center-msg'),
+  hudHp: $<HTMLSpanElement>('#hud-hp'),
+  hudCredits: $<HTMLSpanElement>('#hud-credits'),
+  gameGuns: $<HTMLDivElement>('#game-guns'),
+  lobbyGuns: $<HTMLDivElement>('#lobby-guns'),
+  lobbyCredits: $<HTMLSpanElement>('#lobby-credits'),
+  result: $<HTMLDivElement>('#result'),
+  resultTitle: $<HTMLHeadingElement>('#result-title'),
+  resultRows: $<HTMLTableSectionElement>('#result-rows'),
 };
+
+/** 내 프로필(서버의 me 메시지). 크레딧 숫자는 서버에만 있고 여기서는 보여 주기만 한다. */
+const me = { credits: 0, owned: ['PISTOL'] as GunId[], gun: 'PISTOL' as GunId };
 
 let connection: GameConnection | null = null;
 let myId = 0;
@@ -196,6 +218,7 @@ function handleMessage(msg: ServerMsg): void {
       rules = msg.rules;
       renderer.setMap(msg.map);
       buffer = new SnapshotBuffer(1000 / msg.rules.tickRate);
+      renderGuns();
       break;
     case 'lobby':
       names.clear();
@@ -203,20 +226,23 @@ function handleMessage(msg: ServerMsg): void {
       renderLobby(msg.host, msg.players);
       setPhase(msg.phase);
       break;
+    case 'me':
+      Object.assign(me, { credits: msg.credits, owned: msg.owned, gun: msg.gun });
+      renderGuns();
+      break;
     case 'snap':
       buffer?.push(msg, performance.now());
       setPhase(msg.phase);
       break;
     case 'event':
-      if (msg.kind === 'infected') {
-        const who = msg.player === myId ? '내가' : `${names.get(msg.player) ?? '누군가'}님이`;
-        pushFeed(`${who} 감염되었습니다`, 'bad');
-      } else if (msg.kind === 'wave') {
-        pushFeed(`웨이브 ${msg.wave} — 좀비 ${msg.count}마리`, 'wave');
-      }
+      handleEvent(msg);
+      break;
+    case 'result':
+      showResult(msg.winner, msg.players);
       break;
     case 'error':
-      showNotice(msg.msg);
+      if (phase === 'LOBBY' || msg.code !== 'NOT_ENOUGH_CREDITS') showNotice(msg.msg);
+      else pushFeed(msg.msg, 'bad');
       break;
     case 'pong':
       break;
@@ -269,13 +295,128 @@ els.startBtn.addEventListener('click', () => connection?.start());
 /** 서버가 알려 준 단계에 따라 대기실/게임 화면을 바꾼다. */
 function setPhase(next: Phase): void {
   if (next === phase && !(next !== 'LOBBY' && els.game.hidden)) return;
+  const prev = phase;
   phase = next;
   if (phase === 'LOBBY') {
     input.enabled = false;
     buffer?.clear();
+    renderer.clearEffects();
+    els.result.hidden = true;
     if (myId !== 0) show('lobby');
   } else {
+    if (phase === 'COUNTDOWN' && prev !== 'COUNTDOWN') {
+      renderer.clearEffects();
+      els.result.hidden = true;
+    }
+    if (phase === 'RESULT') input.enabled = false;
     show('game');
+  }
+}
+
+// ---------------------------------------------------------------- 게임 이벤트(효과·알림)
+
+function nameOf(id: number | undefined): string {
+  return id === myId ? '나' : (names.get(id ?? -1) ?? '누군가');
+}
+
+function handleEvent(e: GameEventMsg): void {
+  const now = performance.now();
+  switch (e.kind) {
+    case 'shot':
+      renderer.addShot(e.x1!, e.y1!, e.x2!, e.y2!, now);
+      if (e.zombie !== undefined) renderer.markHit(e.zombie, now);
+      break;
+    case 'killed':
+      renderer.addKill(e.zombie!);
+      if (e.player === myId) pushFeed('좀비 처치 +10 크레딧', 'wave');
+      break;
+    case 'hurt':
+      if (e.player === myId) {
+        els.hurt.classList.add('on');
+        window.setTimeout(() => els.hurt.classList.remove('on'), 60);
+      }
+      break;
+    case 'died':
+      pushFeed(e.player === myId ? '탈락했습니다 — 산 총을 잃었습니다' : `${nameOf(e.player)}님이 탈락했습니다`, 'bad');
+      break;
+    case 'escaped':
+      pushFeed(e.player === myId ? '탈출 성공! +50 크레딧' : `${nameOf(e.player)}님이 탈출했습니다`, 'wave');
+      break;
+    case 'wave':
+      pushFeed(`웨이브 ${e.wave} — 좀비 ${e.count}마리`, 'wave');
+      break;
+    case 'exitOpened':
+      showCenter('셔터가 열렸습니다! 오른쪽 끝 EXIT로 탈출하세요', 4000);
+      break;
+  }
+}
+
+function showCenter(text: string, ms: number): void {
+  els.centerMsg.textContent = text;
+  els.centerMsg.hidden = false;
+  window.setTimeout(() => (els.centerMsg.hidden = true), ms);
+}
+
+const OUTCOME_TEXT: Record<ResultPlayer['outcome'], string> = {
+  ESCAPED: '탈출',
+  DEAD: '탈락',
+  TRAPPED: '시간 초과',
+};
+
+function showResult(winner: 'HUMANS' | 'ZOMBIES', rows: ResultPlayer[]): void {
+  els.resultTitle.textContent = winner === 'HUMANS' ? '탈출 성공 — 인간 팀 승리' : '전멸 — 좀비 승리';
+  els.resultRows.replaceChildren(
+    ...rows.map((r) => {
+      const tr = document.createElement('tr');
+      for (const text of [r.name, OUTCOME_TEXT[r.outcome], `${r.kills}`, `+${r.earned}`]) {
+        const td = document.createElement('td');
+        td.textContent = text;
+        tr.append(td);
+      }
+      return tr;
+    }),
+  );
+  els.result.hidden = false;
+}
+
+// ---------------------------------------------------------------- 총 슬롯(대기실·게임 공통)
+
+function selectGun(gun: GunId): void {
+  connection?.selectGun(gun);
+}
+
+input.onGunKey = (index) => {
+  const gun = rules?.guns[index];
+  if (gun) selectGun(gun.id);
+};
+
+/** 보유 여부·가격·선택 상태를 버튼으로 그린다. 구매 판단(크레딧 충분한지)은 서버가 다시 한다. */
+function renderGuns(): void {
+  els.lobbyCredits.textContent = `크레딧 ${me.credits}`;
+  els.hudCredits.textContent = `${me.credits} 크레딧`;
+  if (!rules) return;
+  for (const container of [els.lobbyGuns, els.gameGuns]) {
+    container.replaceChildren(
+      ...rules.guns.map((g, i) => {
+        const owned = me.owned.includes(g.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `gun${owned ? ' owned' : ''}${me.gun === g.id ? ' selected' : ''}${
+          !owned && me.credits < g.price ? ' locked' : ''
+        }`;
+        const key = document.createElement('span');
+        key.className = 'key';
+        key.textContent = `${i + 1}`;
+        const label = document.createElement('span');
+        label.textContent = g.label;
+        const price = document.createElement('span');
+        price.className = 'price';
+        price.textContent = owned ? (me.gun === g.id ? '사용 중' : '보유') : `${g.price} 크레딧`;
+        btn.append(key, label, price);
+        btn.addEventListener('click', () => selectGun(g.id));
+        return btn;
+      }),
+    );
   }
 }
 
@@ -283,18 +424,20 @@ window.addEventListener('resize', () => {
   if (!els.game.hidden) renderer.resize();
 });
 
-// 입력 전송 규칙: 방향이 바뀌면 바로, 조준만 바뀌면 50ms(1틱)에 한 번, 아무 변화가 없어도 200ms마다 한 번.
+// 입력 전송 규칙: 방향이나 방아쇠가 바뀌면 바로, 조준만 바뀌면 50ms(1틱)에 한 번, 아무 변화가 없어도 200ms마다 한 번.
 // 마우스를 움직일 때마다 보내면 초당 수백 개가 되므로 틱 간격에 맞춰 줄인다.
-const lastSent = { mx: 0, my: 0, aim: 0, at: 0 };
+// 연사는 "방아쇠를 당기고 있다"는 상태만 보내고, 실제 발사 간격은 서버가 총마다 지킨다.
+const lastSent = { mx: 0, my: 0, aim: 0, fire: false, at: 0 };
 
 function sendInput(now: number, aim: number): void {
   const { mx, my } = input.direction();
+  const fire = input.firing();
   const since = now - lastSent.at;
-  const dirChanged = mx !== lastSent.mx || my !== lastSent.my;
+  const changed = mx !== lastSent.mx || my !== lastSent.my || fire !== lastSent.fire;
   const aimChanged = Math.abs(Math.atan2(Math.sin(aim - lastSent.aim), Math.cos(aim - lastSent.aim))) > 0.05;
-  if (dirChanged || (aimChanged && since >= 50) || since >= 200) {
-    connection?.input(mx, my, aim);
-    Object.assign(lastSent, { mx, my, aim, at: now });
+  if (changed || (aimChanged && since >= 50) || since >= 200) {
+    connection?.input(mx, my, aim, fire);
+    Object.assign(lastSent, { mx, my, aim, fire, at: now });
   }
 }
 
@@ -319,33 +462,40 @@ function frame(now: number): void {
   const view = buffer.sample(now);
   if (!view) return;
 
-  const meAny = view.players.find((p) => p.id === myId);
-  const me = meAny && meAny.s !== 'I' ? meAny : undefined;
-  // 관전자(게임 중에 들어온 사람, 감염된 사람)는 살아 있는 첫 번째 플레이어를 따라간다.
-  const alive = view.players.find((p) => p.s !== 'I');
-  const focus = me ?? alive ?? meAny ?? { x: 24, y: 16 };
+  const mineAny = view.players.find((p) => p.id === myId);
+  // 내가 조종할 수 있는 상태: 살아 있고 탈출하지 않음
+  const mine = mineAny && (mineAny.s === 'A' || mineAny.s === 'D') ? mineAny : undefined;
+  // 관전자(게임 중에 들어온 사람, 탈락·탈출한 사람)는 남아 있는 첫 번째 플레이어를 따라간다.
+  const alive = view.players.find((p) => p.s === 'A' || p.s === 'D');
+  const focus = mine ?? alive ?? mineAny ?? { x: 24, y: 16 };
   const cam = renderer.camera(focus.x, focus.y);
-  renderer.draw(cam, view.players, view.zombies, names, myId, rules.playerRadius);
+  renderer.draw(cam, view.players, view.zombies, names, myId, rules.playerRadius, view.exit, now);
 
   els.countdown.hidden = view.time >= 0;
   els.countdown.textContent = view.time < 0 ? String(Math.ceil(-view.time)) : '';
-  els.hudTime.textContent = formatTime(rules.roundSeconds - Math.max(0, view.time));
+  // 셔터가 열리기 전에는 셔터까지 남은 시간, 열린 뒤에는 라운드 끝까지 남은 시간
+  const t = Math.max(0, view.time);
+  els.hudTime.textContent = view.exit
+    ? `탈출 ${formatTime(rules.roundSeconds - t)}`
+    : `셔터 ${formatTime(rules.exitOpenAt - t)}`;
   els.hudWave.textContent = view.wave > 0 ? `웨이브 ${view.wave} · 좀비 ${view.zombies.length}` : '';
-  els.spectate.hidden = !!me;
-  if (!me) {
+  els.hudHp.textContent = mineAny ? '♥'.repeat(Math.max(0, mineAny.hp)) + '♡'.repeat(rules.playerHp - Math.max(0, mineAny.hp)) : '';
+  els.spectate.hidden = !!mine || phase === 'RESULT';
+  if (!mine) {
     const watching = alive ? ` — ${names.get(alive.id) ?? ''}님을 보는 중` : '';
-    els.spectate.textContent = meAny ? `감염되었습니다${watching}` : `관전 중 — 다음 판부터 참여합니다`;
+    const state = mineAny?.s === 'E' ? '탈출했습니다' : mineAny ? '탈락했습니다' : '관전 중 — 다음 판부터 참여합니다';
+    els.spectate.textContent = state + (mineAny ? watching : '');
   }
 
-  input.enabled = !!me;
-  if (me) {
+  input.enabled = !!mine && phase !== 'RESULT';
+  if (mine) {
     // 조준: 마우스가 가리키는 월드 좌표와 내 캐릭터 사이의 각도
     const aim = input.mouse
       ? (() => {
           const w = renderer.screenToWorld(cam, input.mouse.x, input.mouse.y);
-          return Math.atan2(w.y - me.y, w.x - me.x);
+          return Math.atan2(w.y - mine.y, w.x - mine.x);
         })()
-      : me.a;
+      : mine.a;
     sendInput(now, aim);
   }
 }

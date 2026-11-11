@@ -13,6 +13,19 @@ jobs:
     defaults:
       run:
         working-directory: server
+    # 프로필 저장소의 Redis 구현을 실제 Redis로 확인한다(로컬에 Redis가 없으면 그 테스트만 건너뜀).
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+    env:
+      REDIS_URL: redis://localhost:6379
     steps:
       - uses: actions/checkout@v5
 

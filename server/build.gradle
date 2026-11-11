@@ -21,6 +21,8 @@ repositories {
 dependencies {
 	// 순수 WebSocket(STOMP 미사용). 정적 화면 제공과 REST도 이 스타터의 Spring MVC로 처리한다.
 	implementation 'org.springframework.boot:spring-boot-starter-websocket'
+	// 플레이어 프로필(크레딧·보유 총) 저장. app.store=redis 일 때만 실제로 접속한다(기본은 메모리 저장).
+	implementation 'org.springframework.boot:spring-boot-starter-data-redis'
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }

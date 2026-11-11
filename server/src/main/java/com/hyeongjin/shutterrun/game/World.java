@@ -12,14 +12,18 @@ import java.util.Random;
  * 테스트와 2주 차 측정 실행기에서 그대로 돌릴 수 있다(설계 문서 4.6).
  * 방의 틱 스레드에서만 호출된다.
  *
- * 한 틱(step)의 순서(설계 문서 4.2):
- * 인간 이동 → 웨이브(좀비 생성) → 흐름장 갱신 → 좀비 이동 → 감염 판정
- * 감염 판정을 좀비 이동 뒤에 두는 이유: 이번 틱에 실제로 닿은 결과를 바로 반영하기 위해서.
+ * 한 틱(step)의 순서:
+ * 인간 이동 → 탈출 판정 → 발사(명중·넉백·처치) → 셔터·웨이브 → 흐름장 갱신 → 좀비 이동 → 좀비 공격(피해)
+ * - 발사를 좀비 이동보다 먼저 두는 이유: 플레이어가 화면에서 본 위치(직전 스냅숏)에 더 가까운 상태로 판정하기 위해서.
+ * - 피해 판정을 좀비 이동 뒤에 두는 이유: 이번 틱에 실제로 닿은 결과를 바로 반영하기 위해서.
+ * - 탈출 판정을 피해 판정보다 먼저 두어서, 셔터에 들어간 같은 틱에 좀비에게 닿으면 탈출을 인정한다(플레이어에게 관대한 쪽).
  */
 public final class World {
 
 	/** 좀비끼리 겹침을 풀어 주는 힘의 세기. 클수록 좀비가 덜 뭉친다. */
 	private static final double SEPARATION_WEIGHT = 1.5;
+	/** 레이캐스트 한 걸음(타일). 좀비 반지름(0.35)보다 충분히 작아야 사이로 빠져나가지 않는다. */
+	private static final double RAY_STEP = 0.1;
 
 	private final GameMap map;
 	private final Random random;
@@ -29,6 +33,7 @@ public final class World {
 	private final SpatialGrid grid;
 	private final ZombieSteering steering;
 	private WaveDirector waves = new WaveDirector();
+	private boolean exitOpen;
 	private int nextZombieId = 1;
 	private final double[] dir = new double[2];
 
@@ -46,6 +51,10 @@ public final class World {
 
 	public GameMap map() {
 		return map;
+	}
+
+	public boolean isExitOpen() {
+		return exitOpen;
 	}
 
 	// ---------------------------------------------------------------- 인간
@@ -111,15 +120,16 @@ public final class World {
 		zombies.clear();
 		events.clear();
 		waves = new WaveDirector();
+		exitOpen = false;
 		nextZombieId = 1;
 	}
 
 	/**
-	 * 이동 입력 반영. 클라이언트 값은 믿지 않는다:
+	 * 입력 반영. 클라이언트 값은 믿지 않는다:
 	 * 숫자가 아니면 0, 방향 벡터 길이가 1보다 크면 1로 줄인다. 그래서 속도는 항상 서버의 PLAYER_SPEED 이하다.
 	 * 시퀀스 번호가 이전 것보다 작거나 같으면 무시한다(늦게 도착한 오래된 입력).
 	 */
-	public void setInput(int playerId, long seq, double mx, double my, double aim) {
+	public void setInput(int playerId, long seq, double mx, double my, double aim, boolean fire) {
 		Human h = humans.get(playerId);
 		if (h == null || seq <= h.lastSeq) {
 			return;
@@ -136,17 +146,32 @@ public final class World {
 		}
 		h.mx = mx;
 		h.my = my;
+		h.fire = fire;
 		if (Double.isFinite(aim)) {
 			h.aim = Math.IEEEremainder(aim, 2 * Math.PI);
 		}
 	}
 
-	/** 연결이 끊긴 플레이어는 그 자리에 멈춰 있게 한다(설계 문서 4.4). */
+	/** 3일 차 테스트 호환용: 방아쇠를 당기지 않은 입력 */
+	public void setInput(int playerId, long seq, double mx, double my, double aim) {
+		setInput(playerId, seq, mx, my, aim, false);
+	}
+
+	/** 들고 있는 총 바꾸기. 보유 여부(크레딧·구매)는 Room이 확인한 뒤 부른다. */
+	public void equip(int playerId, Gun gun) {
+		Human h = humans.get(playerId);
+		if (h != null && h.gun != gun) {
+			h.gun = gun;
+		}
+	}
+
+	/** 연결이 끊긴 플레이어는 그 자리에 멈춰 있게 한다(설계 문서 4.4). 방아쇠도 놓는다. */
 	public void stop(int playerId) {
 		Human h = humans.get(playerId);
 		if (h != null) {
 			h.mx = 0;
 			h.my = 0;
+			h.fire = false;
 		}
 	}
 
@@ -160,6 +185,7 @@ public final class World {
 			h.lastSeq = -1;
 			h.mx = 0;
 			h.my = 0;
+			h.fire = false;
 		}
 	}
 
@@ -210,20 +236,28 @@ public final class World {
 	/** @param time 라운드 시작 후 초 */
 	public void step(double time) {
 		moveHumans();
+		checkEscape();
+		grid.rebuild(zombies);
+		fire(time);
+		if (!exitOpen && time >= Rules.EXIT_OPEN_AT) {
+			exitOpen = true;
+			emit(GameEvent.exitOpened());
+			waves.startFinalWave(this);
+		}
 		waves.update(time, this);
 		grid.rebuild(zombies);
 		steering.prepare(this);
-		moveZombies();
+		moveZombies(time);
 		grid.rebuild(zombies);
 		if (time >= Rules.SPAWN_PROTECTION_SECONDS) {
-			infect();
+			attackHumans(time);
 		}
 	}
 
 	private void moveHumans() {
 		double step = Rules.PLAYER_SPEED * Rules.DT;
 		for (Human h : humans.values()) {
-			if (h.infected || (h.mx == 0 && h.my == 0)) {
+			if (!h.isTargetable() || (h.mx == 0 && h.my == 0)) {
 				continue;
 			}
 			double[] p = TileCollider.move(map, h.x, h.y, Rules.PLAYER_RADIUS, h.mx * step, h.my * step);
@@ -232,15 +266,129 @@ public final class World {
 		}
 	}
 
+	/** 셔터가 열린 뒤 탈출 타일(E)에 발이 닿으면 탈출. 맵에서 빠지고 더는 공격받지 않는다. */
+	private void checkEscape() {
+		if (!exitOpen) {
+			return;
+		}
+		for (Human h : humans.values()) {
+			if (h.isTargetable() && isExitTile((int) Math.floor(h.x), (int) Math.floor(h.y))) {
+				h.escaped = true;
+				h.mx = 0;
+				h.my = 0;
+				h.fire = false;
+				emit(GameEvent.escaped(h.playerId));
+			}
+		}
+	}
+
+	private boolean isExitTile(int tx, int ty) {
+		for (GameMap.Tile t : map.exits()) {
+			if (t.x() == tx && t.y() == ty) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * 방아쇠를 당기고 있고 연사 간격이 지났으면 한 발 쏜다.
+	 * 레이캐스트: 조준 방향으로 RAY_STEP씩 나아가며 벽에 막히거나 사거리가 끝날 때까지,
+	 * 주변 칸(공간 격자)의 좀비 중 원 안에 들어온 첫 좀비를 맞힌다. 관통은 없다.
+	 * 플레이어에게 반동은 없고, 맞은 좀비만 넉백·잠깐 멈춤을 받는다.
+	 */
+	private void fire(double time) {
+		boolean killedAny = false;
+		for (Human h : humans.values()) {
+			if (!h.isTargetable() || !h.fire || time < h.nextFireAt) {
+				continue;
+			}
+			Gun gun = h.gun;
+			h.nextFireAt = time + gun.interval();
+			double angle = h.aim + (gun.spread() > 0 ? (random.nextDouble() * 2 - 1) * gun.spread() : 0);
+			double dx = Math.cos(angle);
+			double dy = Math.sin(angle);
+
+			Zombie hit = null;
+			double ex = h.x;
+			double ey = h.y;
+			for (double d = RAY_STEP; d <= gun.range(); d += RAY_STEP) {
+				double px = h.x + dx * d;
+				double py = h.y + dy * d;
+				if (map.isWall((int) Math.floor(px), (int) Math.floor(py))) {
+					break;
+				}
+				ex = px;
+				ey = py;
+				hit = zombieAt(px, py);
+				if (hit != null) {
+					break;
+				}
+			}
+			emit(GameEvent.shot(h.playerId, round2(h.x), round2(h.y), round2(ex), round2(ey),
+					hit == null ? null : hit.id));
+			if (hit != null) {
+				hit.hp -= gun.damage();
+				double kv = Rules.knockbackSpeed(gun.knockback());
+				hit.kvx += dx * kv;
+				hit.kvy += dy * kv;
+				hit.stunUntil = time + Rules.ZOMBIE_STUN_SECONDS;
+				if (hit.hp <= 0 && !hit.dead) {
+					hit.dead = true;
+					killedAny = true;
+					emit(GameEvent.killed(h.playerId, hit.id));
+				}
+			}
+		}
+		if (killedAny) {
+			zombies.removeIf(z -> z.dead);
+		}
+	}
+
+	/** (x, y)가 몸 안에 들어 있는 살아 있는 좀비. 주변 3×3 칸만 본다. */
+	private Zombie zombieAt(double x, double y) {
+		int cx = (int) Math.floor(x);
+		int cy = (int) Math.floor(y);
+		double r2 = Rules.ZOMBIE_RADIUS * Rules.ZOMBIE_RADIUS;
+		for (int gy = cy - 1; gy <= cy + 1; gy++) {
+			for (int gx = cx - 1; gx <= cx + 1; gx++) {
+				for (int j = grid.first(gx, gy); j != SpatialGrid.NONE; j = grid.next(j)) {
+					Zombie z = zombies.get(j);
+					if (!z.dead && (z.x - x) * (z.x - x) + (z.y - y) * (z.y - y) <= r2) {
+						return z;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
 	/**
 	 * 원하는 방향(흐름장) + 주변 좀비와 겹치지 않으려는 힘(분리)을 더해서 움직인다.
 	 * 분리 힘을 위치 보정이 아니라 방향에 더하는 이유: 위치를 직접 밀면 벽 안으로 밀려 들어갈 수 있는데,
 	 * 방향에 섞으면 이동은 항상 TileCollider를 거치므로 벽을 뚫지 않는다.
+	 * 넉백 중인 좀비는 넉백 속도로만 움직이고, 멈춤 시간 동안은 추적하지 않는다.
 	 */
-	private void moveZombies() {
+	private void moveZombies(double time) {
 		double minDist = Rules.ZOMBIE_RADIUS * 2;
 		for (int i = 0; i < zombies.size(); i++) {
 			Zombie z = zombies.get(i);
+
+			if (z.kvx != 0 || z.kvy != 0) {
+				double[] p = TileCollider.move(map, z.x, z.y, Rules.ZOMBIE_RADIUS, z.kvx * Rules.DT, z.kvy * Rules.DT);
+				z.x = p[0];
+				z.y = p[1];
+				z.kvx *= Rules.KNOCKBACK_DECAY;
+				z.kvy *= Rules.KNOCKBACK_DECAY;
+				if (Math.hypot(z.kvx, z.kvy) < 0.05) {
+					z.kvx = 0;
+					z.kvy = 0;
+				}
+			}
+			if (time < z.stunUntil) {
+				continue;
+			}
+
 			steering.desiredDirection(z, this, dir);
 
 			double sx = 0;
@@ -283,30 +431,50 @@ public final class World {
 		}
 	}
 
-	/** 감염 판정: 인간(최대 8명)마다 주변 3×3 칸의 좀비만 본다. 원 두 개가 겹치면 감염. */
-	private void infect() {
+	/**
+	 * 좀비 공격: 인간(최대 8명)마다 주변 3×3 칸의 좀비만 본다. 원 두 개가 겹치면 체력 1 감소.
+	 * 맞은 뒤 1초는 다시 맞지 않는다(겹친 채로 순식간에 3번 맞지 않게). 체력이 0이 되면 탈락.
+	 */
+	private void attackHumans(double time) {
 		double contact = Rules.PLAYER_RADIUS + Rules.ZOMBIE_RADIUS;
 		for (Human h : humans.values()) {
-			if (!h.isTargetable()) {
+			if (!h.isTargetable() || time < h.hurtUntil) {
 				continue;
 			}
-			int cx = (int) Math.floor(h.x);
-			int cy = (int) Math.floor(h.y);
-			search:
-			for (int gy = cy - 1; gy <= cy + 1; gy++) {
-				for (int gx = cx - 1; gx <= cx + 1; gx++) {
-					for (int j = grid.first(gx, gy); j != SpatialGrid.NONE; j = grid.next(j)) {
-						Zombie z = zombies.get(j);
-						if (Math.hypot(h.x - z.x, h.y - z.y) < contact) {
-							h.infected = true;
-							h.mx = 0;
-							h.my = 0;
-							emit(GameEvent.infected(h.playerId, z.id));
-							break search;
-						}
+			Zombie attacker = touchingZombie(h, contact);
+			if (attacker == null) {
+				continue;
+			}
+			h.hp--;
+			h.hurtUntil = time + Rules.HURT_INVULNERABLE_SECONDS;
+			emit(GameEvent.hurt(h.playerId, h.hp));
+			if (h.hp <= 0) {
+				h.dead = true;
+				h.mx = 0;
+				h.my = 0;
+				h.fire = false;
+				emit(GameEvent.died(h.playerId, attacker.id));
+			}
+		}
+	}
+
+	private Zombie touchingZombie(Human h, double contact) {
+		int cx = (int) Math.floor(h.x);
+		int cy = (int) Math.floor(h.y);
+		for (int gy = cy - 1; gy <= cy + 1; gy++) {
+			for (int gx = cx - 1; gx <= cx + 1; gx++) {
+				for (int j = grid.first(gx, gy); j != SpatialGrid.NONE; j = grid.next(j)) {
+					Zombie z = zombies.get(j);
+					if (Math.hypot(h.x - z.x, h.y - z.y) < contact) {
+						return z;
 					}
 				}
 			}
 		}
+		return null;
+	}
+
+	private static double round2(double v) {
+		return Math.round(v * 100) / 100.0;
 	}
 }

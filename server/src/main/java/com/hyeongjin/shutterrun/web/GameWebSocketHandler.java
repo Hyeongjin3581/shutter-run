@@ -12,6 +12,9 @@ import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
+import com.hyeongjin.shutterrun.game.Gun;
+import com.hyeongjin.shutterrun.profile.ProfileData;
+import com.hyeongjin.shutterrun.profile.ProfileService;
 import com.hyeongjin.shutterrun.protocol.ClientMessage;
 import com.hyeongjin.shutterrun.protocol.MessageCodec;
 import com.hyeongjin.shutterrun.protocol.ServerMessage;
@@ -31,6 +34,7 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 
 	private final RoomManager roomManager;
 	private final MessageCodec codec;
+	private final ProfileService profiles;
 	private final Map<String, SessionState> sessions = new ConcurrentHashMap<>();
 
 	/** 세션별 상태. 한 세션의 메시지는 컨테이너가 순서대로 하나씩 넘겨주지만, 다른 스레드에서 읽을 수 있어 volatile로 둔다. */
@@ -43,9 +47,10 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 		}
 	}
 
-	public GameWebSocketHandler(RoomManager roomManager, MessageCodec codec) {
+	public GameWebSocketHandler(RoomManager roomManager, MessageCodec codec, ProfileService profiles) {
 		this.roomManager = roomManager;
 		this.codec = codec;
+		this.profiles = profiles;
 	}
 
 	@Override
@@ -77,7 +82,13 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 			case ClientMessage.Input in -> {
 				Room room = state.room;
 				if (room != null) {
-					room.offer(new Command.Input(state.conn, in.seq(), in.mx(), in.my(), in.aim()));
+					room.offer(new Command.Input(state.conn, in.seq(), in.mx(), in.my(), in.aim(), in.fire()));
+				}
+			}
+			case ClientMessage.Weapon w -> {
+				Room room = state.room;
+				if (room != null) {
+					room.offer(new Command.Weapon(state.conn, Gun.parse(w.gun())));
 				}
 			}
 			case ClientMessage.Ping ping -> {
@@ -100,7 +111,9 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 			return;
 		}
 		state.room = room.get();
-		room.get().offer(new Command.Join(state.conn, join.name(), join.token()));
+		// 프로필(크레딧·보유 총)은 여기서(핸들러 스레드) 미리 읽는다. Redis 접속 같은 I/O를 방의 틱 스레드에서 하지 않기 위해서다.
+		ProfileData profile = profiles.loadOrCreate(join.profile());
+		room.get().offer(new Command.Join(state.conn, join.name(), join.token(), profile));
 	}
 
 	@Override

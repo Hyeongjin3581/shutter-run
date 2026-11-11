@@ -1,5 +1,8 @@
 package com.hyeongjin.shutterrun.room;
 
+import com.hyeongjin.shutterrun.game.Gun;
+import com.hyeongjin.shutterrun.profile.ProfileData;
+
 /**
  * 네트워크 스레드가 방에 넘기는 명령. 네트워크 스레드는 이것을 방의 입력 큐에 넣기만 하고,
  * 실제 처리는 방의 틱 스레드가 한다(단일 작성자, 설계 문서 4.3).
@@ -8,7 +11,8 @@ public sealed interface Command {
 
 	ClientConnection conn();
 
-	record Join(ClientConnection conn, String name, String token) implements Command {
+	/** profile은 핸들러 스레드에서 미리 읽어 둔 값이다(틱 스레드에서 저장소 I/O를 하지 않기 위해). */
+	record Join(ClientConnection conn, String name, String token, ProfileData profile) implements Command {
 	}
 
 	/** WebSocket 연결이 끊김. 플레이어를 바로 지우지 않고 재접속 유예 시간을 준다. */
@@ -19,7 +23,11 @@ public sealed interface Command {
 	record Start(ClientConnection conn) implements Command {
 	}
 
-	/** 이동 입력. 값 검증은 World.setInput에서 한다. */
-	record Input(ClientConnection conn, long seq, double mx, double my, double aim) implements Command {
+	/** 입력. 값 검증은 World.setInput에서 한다. */
+	record Input(ClientConnection conn, long seq, double mx, double my, double aim, boolean fire) implements Command {
+	}
+
+	/** 총 고르기(없으면 구매). gun이 null이면 모르는 총 이름 */
+	record Weapon(ClientConnection conn, Gun gun) implements Command {
 	}
 }

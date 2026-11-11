@@ -4,12 +4,20 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.hyeongjin.shutterrun.game.GameMap;
+import com.hyeongjin.shutterrun.game.Gun;
+import com.hyeongjin.shutterrun.game.Human;
+import com.hyeongjin.shutterrun.game.Rules;
+import com.hyeongjin.shutterrun.game.World;
 import com.hyeongjin.shutterrun.game.MapLoader;
+import com.hyeongjin.shutterrun.profile.InMemoryProfileStore;
+import com.hyeongjin.shutterrun.profile.ProfileData;
+import com.hyeongjin.shutterrun.profile.ProfileService;
 import com.hyeongjin.shutterrun.protocol.MessageCodec;
 
 import tools.jackson.databind.JsonNode;
@@ -21,12 +29,14 @@ class RoomTest {
 
 	private Room room;
 	private final List<Room> closedRooms = new ArrayList<>();
+	private final InMemoryProfileStore store = new InMemoryProfileStore();
+	private final ProfileService profiles = new ProfileService(store);
 
 	private static final GameMap MAP = MapLoader.loadResource("maps/warehouse.json");
 
 	@BeforeEach
 	void setUp() {
-		room = new Room("ABCDEF", new MessageCodec(), MAP, closedRooms::add);
+		room = new Room("ABCDEF", new MessageCodec(), MAP, profiles, closedRooms::add);
 	}
 
 	private FakeConnection join(String connId, String name) {
@@ -35,7 +45,7 @@ class RoomTest {
 
 	private FakeConnection join(String connId, String name, String token) {
 		FakeConnection conn = new FakeConnection(connId);
-		room.offer(new Command.Join(conn, name, token));
+		room.offer(new Command.Join(conn, name, token, ProfileData.fresh(UUID.randomUUID().toString())));
 		room.tick();
 		return conn;
 	}
@@ -152,7 +162,7 @@ class RoomTest {
 		assertThat(closedRooms).containsExactly(room);
 
 		FakeConnection late = new FakeConnection("late");
-		room.offer(new Command.Join(late, "늦은사람", null));
+		room.offer(new Command.Join(late, "늦은사람", null, ProfileData.fresh(UUID.randomUUID().toString())));
 		assertThat(late.last("error").get("code").asString()).isEqualTo("ROOM_NOT_FOUND");
 	}
 
@@ -219,7 +229,7 @@ class RoomTest {
 		double x0 = a.last("snap").get("p").get(0).get("x").asDouble();
 
 		// 길이 10짜리 방향을 보내도 1로 잘린다(속도 조작 방지). 시작 지점 위쪽은 비어 있으므로 위로 움직인다.
-		room.offer(new Command.Input(a, 1, 0, -10, 0));
+		room.offer(new Command.Input(a, 1, 0, -10, 0, false));
 		ticks(10); // 0.5초
 		JsonNode me = a.last("snap").get("p").get(0);
 
@@ -239,23 +249,117 @@ class RoomTest {
 	}
 
 	@Test
-	void 가만히_있으면_좀비에게_감염되고_전원_감염이면_대기실로_돌아간다() {
+	void 가만히_있으면_좀비에게_탈락하고_결과를_보여_준_뒤_대기실로_돌아간다() {
 		FakeConnection a = join("a", "형진");
 		room.offer(new Command.Start(a));
 		ticks(1 + Room.COUNTDOWN_TICKS);
 
-		// 첫 웨이브(5초) 뒤 좀비가 시작 지점까지 걸어올 시간을 넉넉히 준다.
-		for (int i = 0; i < 60 * Room.TICK_RATE && room.phase() != RoomPhase.LOBBY; i++) {
+		// 첫 웨이브(5초) 뒤 좀비가 시작 지점까지 걸어와 세 번 때릴 시간을 넉넉히 준다.
+		for (int i = 0; i < 60 * Room.TICK_RATE && room.phase() != RoomPhase.RESULT; i++) {
+			room.tick();
+		}
+		assertThat(room.phase()).isEqualTo(RoomPhase.RESULT);
+		JsonNode died = a.received.stream()
+				.filter(m -> m.get("t").asString().equals("event") && m.get("kind").asString().equals("died"))
+				.findFirst().orElseThrow();
+		assertThat(died.get("player").asInt()).isEqualTo(a.last("welcome").get("you").asInt());
+		JsonNode result = a.last("result");
+		assertThat(result.get("winner").asString()).isEqualTo("ZOMBIES");
+		assertThat(result.get("players").get(0).get("outcome").asString()).isEqualTo("DEAD");
+
+		ticks(Room.RESULT_TICKS);
+		assertThat(room.phase()).isEqualTo(RoomPhase.LOBBY);
+	}
+
+	// ---------------------------------------------------------------- 5일 차: 크레딧, 총 구매, 탈락 시 총 잃기
+
+	private FakeConnection startSolo() {
+		FakeConnection a = join("a", "형진");
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS);
+		return a;
+	}
+
+	@Test
+	void 입장하면_내_크레딧과_보유_총을_받는다() {
+		FakeConnection a = join("a", "형진");
+
+		JsonNode me = a.last("me");
+		assertThat(me.get("credits").asInt()).isZero();
+		assertThat(me.get("owned").get(0).asString()).isEqualTo("PISTOL");
+		assertThat(a.last("welcome").get("profile").asString()).isNotBlank();
+		assertThat(a.last("welcome").get("rules").get("guns").size()).isEqualTo(Gun.values().length);
+	}
+
+	@Test
+	void 좀비를_죽이면_크레딧을_받고_저장_큐에_들어간다() throws Exception {
+		FakeConnection a = startSolo();
+		World world = room.worldForTest();
+		Human h = world.humans().iterator().next();
+		world.equip(h.playerId(), Gun.RIFLE);
+		world.placeZombie(h.x() + 3, h.y(), 0);
+		room.offer(new Command.Input(a, 1, 0, 0, 0, true)); // 오른쪽으로 발사
+
+		room.tick();
+
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(Rules.CREDITS_PER_KILL);
+		String profile = a.last("welcome").get("profile").asString();
+		profiles.shutdown(); // 저장 스레드가 끝날 때까지 기다린다
+		assertThat(store.find(profile).orElseThrow().credits()).isEqualTo(Rules.CREDITS_PER_KILL);
+	}
+
+	@Test
+	void 크레딧이_모자라면_총을_살_수_없다() {
+		FakeConnection a = join("a", "형진");
+
+		room.offer(new Command.Weapon(a, Gun.SMG));
+		room.tick();
+
+		assertThat(a.last("error").get("code").asString()).isEqualTo("NOT_ENOUGH_CREDITS");
+		assertThat(a.last("me").get("gun").asString()).isEqualTo("PISTOL");
+	}
+
+	@Test
+	void 크레딧이_있으면_총을_사서_바로_들고_탈락하면_산_총을_잃는다() {
+		FakeConnection a = new FakeConnection("a");
+		room.offer(new Command.Join(a, "형진", null, new ProfileData(UUID.randomUUID().toString(), 500,
+				java.util.EnumSet.of(Gun.PISTOL))));
+		room.tick();
+
+		room.offer(new Command.Weapon(a, Gun.SMG));
+		room.tick();
+		JsonNode me = a.last("me");
+		assertThat(me.get("credits").asInt()).isEqualTo(500 - Gun.SMG.price());
+		assertThat(me.get("gun").asString()).isEqualTo("SMG");
+
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS);
+		assertThat(a.last("snap").get("p").get(0).get("g").asString()).isEqualTo("SMG"); // 산 총을 들고 시작
+
+		Human h = room.worldForTest().humans().iterator().next();
+		room.worldForTest().placeZombie(h.x(), h.y(), 0);
+		for (int i = 0; i < 10 * Room.TICK_RATE && room.phase() == RoomPhase.PLAYING; i++) {
 			room.tick();
 		}
 
-		assertThat(room.phase()).isEqualTo(RoomPhase.LOBBY);
-		JsonNode infected = a.received.stream()
-				.filter(m -> m.get("t").asString().equals("event") && m.get("kind").asString().equals("infected"))
-				.findFirst().orElseThrow();
-		assertThat(infected.get("player").asInt()).isEqualTo(a.last("welcome").get("you").asInt());
-		assertThat(a.received.stream().anyMatch(m -> m.get("t").asString().equals("snap")
-				&& m.get("z").size() > 0)).isTrue();
+		JsonNode after = a.last("me");
+		assertThat(after.get("owned").size()).isEqualTo(1);
+		assertThat(after.get("gun").asString()).isEqualTo("PISTOL");
+		assertThat(after.get("credits").asInt()).isEqualTo(500 - Gun.SMG.price()); // 크레딧은 남는다
+	}
+
+	@Test
+	void 같은_프로필로_두_명이_들어오면_뒤에_온_사람은_새_프로필을_받는다() {
+		ProfileData shared = new ProfileData(UUID.randomUUID().toString(), 100, java.util.EnumSet.of(Gun.PISTOL));
+		FakeConnection a = new FakeConnection("a");
+		FakeConnection b = new FakeConnection("b");
+		room.offer(new Command.Join(a, "형진", null, shared));
+		room.offer(new Command.Join(b, "민수", null, shared));
+		room.tick();
+
+		assertThat(a.last("welcome").get("profile").asString()).isEqualTo(shared.token());
+		assertThat(b.last("welcome").get("profile").asString()).isNotEqualTo(shared.token());
+		assertThat(b.last("me").get("credits").asInt()).isZero();
 	}
 
 	@Test
@@ -277,12 +381,12 @@ class RoomTest {
 		String token = a.last("welcome").get("token").asString();
 		room.offer(new Command.Start(a));
 		ticks(1 + Room.COUNTDOWN_TICKS);
-		room.offer(new Command.Input(a, 500, 0, 0, 0));
+		room.offer(new Command.Input(a, 500, 0, 0, 0, false));
 		room.tick();
 
 		FakeConnection a2 = join("a2", "형진", token);
 		double y0 = a2.last("snap").get("p").get(0).get("y").asDouble();
-		room.offer(new Command.Input(a2, 1, 0, -1, 0)); // 새 페이지는 1부터 센다
+		room.offer(new Command.Input(a2, 1, 0, -1, 0, false)); // 새 페이지는 1부터 센다
 		ticks(5);
 
 		assertThat(a2.last("snap").get("p").get(0).get("y").asDouble()).isLessThan(y0);

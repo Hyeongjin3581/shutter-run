@@ -1,4 +1,4 @@
-import { FATAL_ERRORS, type ClientMsg, type ServerMsg } from './protocol';
+import { FATAL_ERRORS, type ClientMsg, type GunId, type ServerMsg } from './protocol';
 import { wsUrl } from './socket';
 
 export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting' | 'closed';
@@ -18,6 +18,26 @@ const PING_INTERVAL_MS = 2_000;
 // 탭 두 개로 2인 테스트를 할 수 없고 첫 탭이 끊긴다. sessionStorage는 새로고침해도 남아 있어 재접속에는 충분하다.
 const tokenKey = (room: string) => `shutter-run:token:${room}`;
 
+// 프로필 토큰(크레딧·보유 총을 찾는 열쇠)은 localStorage에 둔다. 브라우저를 껐다 켜도 남아야 하기 때문이다.
+// 값(크레딧 숫자)은 서버에만 있으므로 이 토큰을 고쳐도 크레딧이 늘지 않는다.
+const PROFILE_KEY = 'shutter-run:profile';
+
+function loadProfileToken(): string | null {
+  try {
+    return localStorage.getItem(PROFILE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveProfileToken(token: string): void {
+  try {
+    localStorage.setItem(PROFILE_KEY, token);
+  } catch {
+    // 저장할 수 없으면 다음 접속 때 새 프로필이 된다.
+  }
+}
+
 /**
  * 방 하나에 대한 WebSocket 연결. 예상치 못하게 끊기면 토큰을 들고 같은 플레이어로 다시 붙는다.
  * 서버가 거절한 경우(방 없음, 가득 참 등)와 다른 탭이 자리를 가져간 경우에는 다시 붙지 않는다.
@@ -31,6 +51,7 @@ export class GameConnection {
   private attempt = 0;
   private pingTimer: number | undefined;
   private inputSeq = 0;
+  private profileToken: string | null = null;
 
   constructor(
     private readonly room: string,
@@ -44,7 +65,13 @@ export class GameConnection {
     this.ws = ws;
 
     ws.addEventListener('open', () => {
-      this.send({ t: 'join', room: this.room, name: this.name, token: sessionStorage.getItem(tokenKey(this.room)) });
+      this.send({
+        t: 'join',
+        room: this.room,
+        name: this.name,
+        token: sessionStorage.getItem(tokenKey(this.room)),
+        profile: this.profileToken ?? loadProfileToken(),
+      });
       this.ping();
       this.pingTimer = window.setInterval(() => this.ping(), PING_INTERVAL_MS);
     });
@@ -58,6 +85,10 @@ export class GameConnection {
       }
       if (msg.t === 'welcome') {
         sessionStorage.setItem(tokenKey(this.room), msg.token);
+        // 이 연결이 쓰는 프로필 토큰. 처음 받은 경우에만 브라우저에 남긴다.
+        // (같은 브라우저의 다른 탭이 이미 같은 방에서 그 프로필을 쓰고 있으면 서버가 임시 프로필을 주는데, 그건 저장하지 않는다)
+        this.profileToken = msg.profile;
+        if (!loadProfileToken()) saveProfileToken(msg.profile);
         this.joined = true;
         this.attempt = 0;
         this.disconnectedAt = 0;
@@ -94,9 +125,14 @@ export class GameConnection {
     this.send({ t: 'start' });
   }
 
-  /** 이동 입력. 위치가 아니라 누르고 있는 방향만 보낸다(위치는 서버가 계산). */
-  input(mx: number, my: number, aim: number): void {
-    this.send({ t: 'in', seq: ++this.inputSeq, mx, my, aim });
+  /** 입력. 위치가 아니라 누르고 있는 방향과 방아쇠 상태만 보낸다(위치·명중은 서버가 계산). */
+  input(mx: number, my: number, aim: number, fire: boolean): void {
+    this.send({ t: 'in', seq: ++this.inputSeq, mx, my, aim, fire });
+  }
+
+  /** 총 고르기(없으면 서버가 크레딧으로 구매) */
+  selectGun(gun: GunId): void {
+    this.send({ t: 'gun', gun });
   }
 
   private scheduleReconnect(): void {

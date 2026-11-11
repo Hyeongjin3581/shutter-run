@@ -1,4 +1,4 @@
-import type { Phase, Snap, SnapPlayer } from '../net/protocol';
+import type { GunId, Phase, Snap, SnapPlayer } from '../net/protocol';
 
 /**
  * 스냅숏 보간(설계 문서 4.5).
@@ -16,6 +16,8 @@ export interface ViewPlayer {
   y: number;
   a: number;
   s: string;
+  hp: number;
+  g: GunId;
 }
 
 export interface ViewZombie {
@@ -30,6 +32,7 @@ export interface ViewState {
   phase: Phase;
   time: number;
   wave: number;
+  exit: boolean;
   players: ViewPlayer[];
   zombies: ViewZombie[];
 }
@@ -113,6 +116,8 @@ export class SnapshotBuffer {
         y: pa.y + (pb.y - pa.y) * t,
         a: lerpAngle(pa.a, pb.a, t),
         s: pb.s,
+        hp: pb.hp,
+        g: pb.g,
       };
     });
     const zombies: ViewZombie[] = [];
@@ -126,6 +131,7 @@ export class SnapshotBuffer {
       phase: a.snap.phase,
       time: a.snap.time + (b.snap.time - a.snap.time) * t,
       wave: b.snap.wave,
+      exit: b.snap.exit,
       players,
       zombies,
     };

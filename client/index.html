@@ -43,6 +43,10 @@
           <h3>참가자 <span id="count" class="muted"></span></h3>
           <ul id="players" class="players"></ul>
 
+          <h3>내 장비 <span id="lobby-credits" class="muted"></span></h3>
+          <div id="lobby-guns" class="guns"></div>
+          <p class="muted small">좀비를 처치하면 크레딧을 얻습니다. 산 총은 탈락할 때까지 계속 쓸 수 있습니다.</p>
+
           <button id="start-btn" type="button" hidden>게임 시작</button>
           <p id="wait-host" class="muted" hidden>방장이 시작하기를 기다리는 중</p>
         </div>
@@ -57,10 +61,29 @@
             <span><span id="hud-status"></span> <span id="hud-rtt"></span></span>
           </div>
           <ul id="feed" class="feed"></ul>
+          <div id="hurt" class="hurt"></div>
           <div id="countdown" class="countdown" hidden></div>
+          <div id="center-msg" class="center-msg" hidden></div>
           <div id="spectate" class="banner" hidden></div>
+          <div class="hud-bottom">
+            <div class="vitals">
+              <span id="hud-hp" class="hp"></span>
+              <span id="hud-credits" class="credits"></span>
+            </div>
+            <div id="game-guns" class="guns"></div>
+          </div>
+          <div id="result" class="result" hidden>
+            <h2 id="result-title"></h2>
+            <table>
+              <thead>
+                <tr><th>이름</th><th>결과</th><th>처치</th><th>획득</th></tr>
+              </thead>
+              <tbody id="result-rows"></tbody>
+            </table>
+            <p class="muted small">잠시 뒤 대기실로 돌아갑니다</p>
+          </div>
         </div>
-        <p class="muted help">이동: WASD 또는 방향키 · 조준: 마우스</p>
+        <p class="muted help">이동: WASD · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) 또는 스페이스 · 총 고르기·구매: 1 2 3</p>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>

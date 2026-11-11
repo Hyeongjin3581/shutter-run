@@ -1,11 +1,14 @@
 package com.hyeongjin.shutterrun.room;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.Consumer;
@@ -15,10 +18,13 @@ import org.slf4j.LoggerFactory;
 
 import com.hyeongjin.shutterrun.game.GameEvent;
 import com.hyeongjin.shutterrun.game.GameMap;
+import com.hyeongjin.shutterrun.game.Gun;
 import com.hyeongjin.shutterrun.game.Human;
-import com.hyeongjin.shutterrun.game.Zombie;
 import com.hyeongjin.shutterrun.game.Rules;
 import com.hyeongjin.shutterrun.game.World;
+import com.hyeongjin.shutterrun.game.Zombie;
+import com.hyeongjin.shutterrun.profile.ProfileData;
+import com.hyeongjin.shutterrun.profile.ProfileService;
 import com.hyeongjin.shutterrun.protocol.MessageCodec;
 import com.hyeongjin.shutterrun.protocol.ServerMessage;
 
@@ -28,6 +34,7 @@ import com.hyeongjin.shutterrun.protocol.ServerMessage;
  *   <li>방의 상태(players, phase, world 등)는 {@link #tick()} 안에서만 읽고 쓴다. tick은 실행기가 한 번에 하나씩만 부른다.</li>
  *   <li>다른 스레드(WebSocket 핸들러)는 {@link #offer(Command)}로 입력 큐에 넣기만 한다.</li>
  *   <li>그래서 상태 필드에는 락이 없다. 다른 스레드가 읽어야 하는 값 몇 개만 volatile로 따로 내보낸다.</li>
+ *   <li>프로필 저장(Redis 등)은 틱 스레드에서 하지 않고 ProfileService의 저장 큐에 넘긴다.</li>
  * </ul>
  * 시간은 모두 틱 수로 센다(20틱 = 1초). 실제 시계 대신 틱을 쓰면 테스트에서 tick()을 원하는 만큼 불러
  * "15초 뒤"를 즉시 만들 수 있고, 결과가 매번 같다.
@@ -41,12 +48,14 @@ public final class Room {
 	static final long EMPTY_ROOM_TTL_TICKS = 60L * TICK_RATE;
 	static final long COUNTDOWN_TICKS = (long) Rules.COUNTDOWN_SECONDS * TICK_RATE;
 	static final long ROUND_TICKS = (long) Rules.ROUND_SECONDS * TICK_RATE;
+	static final long RESULT_TICKS = (long) Rules.RESULT_SECONDS * TICK_RATE;
 	static final int MAX_CONSECUTIVE_FAILURES = 3;
 
 	private static final Logger log = LoggerFactory.getLogger(Room.class);
 
 	private final String id;
 	private final MessageCodec codec;
+	private final ProfileService profiles;
 	private final Consumer<Room> onClose;
 	private final Queue<Command> inbox = new ConcurrentLinkedQueue<>();
 	private final ServerMessage.MapView mapView;
@@ -63,20 +72,27 @@ public final class Room {
 	private final World world;
 	private RoomPhase phase = RoomPhase.LOBBY;
 	private long playStartTick; // PLAYING이 시작되는(카운트다운이 끝나는) 틱
+	private long resultEndTick;
 	private int hostId;
 	private int nextPlayerId = 1;
 	private boolean lobbyDirty;
 	private long emptySinceTick = 0;
 	private int consecutiveFailures;
+	private final Set<Player> profileDirty = new HashSet<>();
 
-	public Room(String id, MessageCodec codec, GameMap map, Consumer<Room> onClose) {
+	public Room(String id, MessageCodec codec, GameMap map, ProfileService profiles, Consumer<Room> onClose) {
 		this.id = id;
 		this.codec = codec;
+		this.profiles = profiles;
 		this.onClose = onClose;
 		this.world = new World(map);
 		this.mapView = new ServerMessage.MapView(map.id(), map.name(), map.width(), map.height(), map.rows());
 		this.rulesView = new ServerMessage.RulesView(TICK_RATE, Rules.PLAYER_RADIUS, Rules.PLAYER_SPEED,
-				Rules.ROUND_SECONDS);
+				Rules.ROUND_SECONDS, Rules.PLAYER_HP, Rules.ZOMBIE_HP, Rules.EXIT_OPEN_AT,
+				Arrays.stream(Gun.values())
+						.map(g -> new ServerMessage.GunView(g.name(), g.label(), g.price(), g.damage(), g.interval(),
+								g.range()))
+						.toList());
 	}
 
 	// ---------------------------------------------------------------- 다른 스레드에서 부르는 메서드
@@ -115,6 +131,11 @@ public final class Room {
 		return phaseView;
 	}
 
+	/** 테스트 전용: 틱 스레드 밖에서 부르면 안 된다(테스트는 tick()을 직접 부르므로 같은 스레드다). */
+	World worldForTest() {
+		return world;
+	}
+
 	// ---------------------------------------------------------------- 틱 (한 번에 하나만 실행됨)
 
 	/**
@@ -131,18 +152,26 @@ public final class Room {
 			drainInbox();
 			expireDisconnected();
 			updatePhase();
+			List<GameEvent> events = List.of();
 			if (phase == RoomPhase.PLAYING) {
 				world.step(roundTime());
+				events = world.drainEvents();
+				applyEvents(events);
 			}
 			if (lobbyDirty) {
 				broadcast(lobbyMessage());
 				lobbyDirty = false;
 			}
 			if (phase == RoomPhase.COUNTDOWN || phase == RoomPhase.PLAYING) {
-				for (GameEvent e : world.drainEvents()) {
-					broadcast(new ServerMessage.Event(currentTick, e.kind(), e.player(), e.by(), e.wave(), e.count()));
+				for (GameEvent e : events) {
+					broadcast(new ServerMessage.Event(currentTick, e.kind(), e.player(), e.zombie(), e.hp(), e.wave(),
+							e.count(), e.x1(), e.y1(), e.x2(), e.y2()));
 				}
 				broadcast(snapshot());
+			}
+			flushProfiles();
+			if (phase == RoomPhase.PLAYING) {
+				checkRoundEnd();
 			}
 			publishViews();
 			closeIfEmptyTooLong();
@@ -164,6 +193,7 @@ public final class Room {
 				case Command.Disconnected d -> handleDisconnected(d.conn());
 				case Command.Start s -> handleStart(s.conn());
 				case Command.Input in -> handleInput(in);
+				case Command.Weapon w -> handleWeapon(w);
 			}
 		}
 	}
@@ -183,6 +213,7 @@ public final class Room {
 				returning.disconnectedAtTick = Player.CONNECTED;
 				world.resetInput(returning.id);
 				send(conn, welcome(returning));
+				send(conn, me(returning));
 				lobbyDirty = true;
 				return;
 			}
@@ -199,15 +230,23 @@ public final class Room {
 			return;
 		}
 
+		// 같은 브라우저의 탭 두 개는 localStorage를 함께 쓰므로 같은 프로필 토큰으로 들어온다.
+		// 한 방에서 같은 프로필을 두 명이 쓰면 크레딧이 섞이므로, 뒤에 온 사람에게는 새 프로필을 준다.
+		ProfileData profile = join.profile();
+		if (players.values().stream().anyMatch(p -> p.profileToken.equals(join.profile().token()))) {
+			profile = ProfileData.fresh(UUID.randomUUID().toString());
+		}
+
 		List<String> taken = players.values().stream().map(p -> p.name).toList();
 		Player player = new Player(nextPlayerId++, Nicknames.uniquify(name.get(), taken),
-				UUID.randomUUID().toString(), conn);
+				UUID.randomUUID().toString(), conn, profile);
 		players.put(player.id, player);
 		if (hostId == 0) {
 			hostId = player.id;
 		}
 		// 게임 중에 들어온 사람은 캐릭터 없이 관전하다가 다음 판부터 참여한다.
 		send(conn, welcome(player));
+		send(conn, me(player));
 		lobbyDirty = true;
 	}
 
@@ -239,11 +278,14 @@ public final class Room {
 		if (phase != RoomPhase.LOBBY) {
 			return;
 		}
-		// 지금 접속 중인 사람만 캐릭터를 만든다.
+		// 지금 접속 중인 사람만 캐릭터를 만든다. 들고 들어가는 총은 마지막으로 고른 총.
 		world.clear();
 		for (Player each : players.values()) {
+			each.kills = 0;
+			each.earned = 0;
 			if (each.isConnected()) {
 				world.spawn(each.id);
+				world.equip(each.id, each.owned.contains(each.selected) ? each.selected : Gun.PISTOL);
 			}
 		}
 		phase = RoomPhase.COUNTDOWN;
@@ -251,12 +293,86 @@ public final class Room {
 		lobbyDirty = true;
 	}
 
-	/** 카운트다운 중의 입력도 받아 둔다(조준 방향). 이동은 PLAYING부터 world.step()에서 반영된다. */
+	/** 카운트다운 중의 입력도 받아 둔다(조준 방향). 이동·발사는 PLAYING부터 world.step()에서 반영된다. */
 	private void handleInput(Command.Input in) {
 		Player p = findByConn(in.conn());
 		if (p != null) {
-			world.setInput(p.id, in.seq(), in.mx(), in.my(), in.aim());
+			world.setInput(p.id, in.seq(), in.mx(), in.my(), in.aim(), in.fire());
 		}
+	}
+
+	/**
+	 * 총 고르기. 보유한 총이면 바꿔 들고, 없으면 크레딧이 충분할 때 사서 바로 든다.
+	 * 대기실에서도 살 수 있다(다음 판에 들고 들어간다). 탈락한 상태에서는 살 수는 있지만 이번 판에 들 수는 없다.
+	 */
+	private void handleWeapon(Command.Weapon w) {
+		Player p = findByConn(w.conn());
+		if (p == null) {
+			return;
+		}
+		Gun gun = w.gun();
+		if (gun == null) {
+			send(p.conn, new ServerMessage.ErrorMessage("UNKNOWN_GUN", "없는 총입니다"));
+			return;
+		}
+		if (!p.owned.contains(gun)) {
+			if (p.credits < gun.price()) {
+				send(p.conn, new ServerMessage.ErrorMessage("NOT_ENOUGH_CREDITS",
+						gun.label() + "은(는) " + gun.price() + " 크레딧이 필요합니다 (보유 " + p.credits + ")"));
+				return;
+			}
+			p.credits -= gun.price();
+			p.owned.add(gun);
+			profileDirty.add(p);
+		}
+		p.selected = gun;
+		Human h = world.human(p.id);
+		if (h != null && h.isTargetable()) {
+			world.equip(p.id, gun);
+		}
+		send(p.conn, me(p));
+	}
+
+	/** 이번 틱 게임 이벤트의 후처리: 크레딧 지급, 탈락 시 총 잃기. 바뀐 프로필은 틱 끝에 한 번에 저장 큐로 보낸다. */
+	private void applyEvents(List<GameEvent> events) {
+		for (GameEvent e : events) {
+			Player p = e.player() == null ? null : players.get(e.player());
+			if (p == null) {
+				continue;
+			}
+			switch (e.kind()) {
+				case "killed" -> {
+					p.kills++;
+					p.credits += Rules.CREDITS_PER_KILL;
+					p.earned += Rules.CREDITS_PER_KILL;
+					profileDirty.add(p);
+				}
+				case "escaped" -> {
+					p.credits += Rules.CREDITS_ESCAPE_BONUS;
+					p.earned += Rules.CREDITS_ESCAPE_BONUS;
+					profileDirty.add(p);
+				}
+				case "died" -> {
+					p.loseGuns();
+					profileDirty.add(p);
+				}
+				default -> {
+				}
+			}
+		}
+	}
+
+	private void flushProfiles() {
+		if (profileDirty.isEmpty()) {
+			return;
+		}
+		for (Player p : profileDirty) {
+			profiles.saveAsync(p.profile());
+			if (p.conn != null) {
+				send(p.conn, me(p));
+			}
+		}
+		profileDirty.clear();
 	}
 
 	private void updatePhase() {
@@ -264,13 +380,20 @@ public final class Room {
 			phase = RoomPhase.PLAYING;
 			lobbyDirty = true;
 		}
-		if (phase == RoomPhase.COUNTDOWN || phase == RoomPhase.PLAYING) {
-			boolean timeUp = currentTick - playStartTick >= ROUND_TICKS;
-			// 모두 감염(또는 이탈)되면 좀비 승리로 끝난다.
-			boolean nobodyLeft = world.targetableHumanCount() == 0;
-			if (timeUp || nobodyLeft) {
-				endRound();
-			}
+		if (phase == RoomPhase.RESULT && currentTick >= resultEndTick) {
+			phase = RoomPhase.LOBBY;
+			lobbyDirty = true;
+		}
+		if (phase == RoomPhase.COUNTDOWN && world.targetableHumanCount() == 0) {
+			endRound(); // 카운트다운 중에 모두 나간 경우
+		}
+	}
+
+	/** 시간이 끝났거나, 남은 사람이 모두 탈락·탈출했으면 라운드 종료 */
+	private void checkRoundEnd() {
+		boolean timeUp = currentTick - playStartTick >= ROUND_TICKS;
+		if (timeUp || world.targetableHumanCount() == 0) {
+			endRound();
 		}
 	}
 
@@ -279,10 +402,23 @@ public final class Room {
 		return (currentTick - playStartTick) / (double) TICK_RATE;
 	}
 
-	/** 아직 결과 화면 없이 대기실로 돌아간다. 점수와 결과(RESULT)는 5일 차에 붙는다. */
+	/** 결과를 보내고 RESULT 단계로. RESULT_SECONDS 뒤 대기실로 돌아간다. 한 명이라도 탈출했으면 인간 팀 승리. */
 	private void endRound() {
+		List<ServerMessage.ResultPlayer> rows = new ArrayList<>();
+		boolean anyEscaped = false;
+		for (Human h : world.humans()) {
+			Player p = players.get(h.playerId());
+			if (p == null) {
+				continue;
+			}
+			String outcome = h.isEscaped() ? "ESCAPED" : h.isDead() ? "DEAD" : "TRAPPED";
+			anyEscaped |= h.isEscaped();
+			rows.add(new ServerMessage.ResultPlayer(p.id, p.name, outcome, p.kills, p.earned));
+		}
+		broadcast(new ServerMessage.Result(anyEscaped ? "HUMANS" : "ZOMBIES", rows));
 		world.clear();
-		phase = RoomPhase.LOBBY;
+		phase = RoomPhase.RESULT;
+		resultEndTick = currentTick + RESULT_TICKS;
 		lobbyDirty = true;
 	}
 
@@ -294,6 +430,7 @@ public final class Room {
 			if (!p.isConnected() && currentTick - p.disconnectedAtTick >= RECONNECT_GRACE_TICKS) {
 				it.remove();
 				world.remove(p.id);
+				profileDirty.remove(p);
 				hostRemoved |= p.id == hostId;
 				lobbyDirty = true;
 			}
@@ -363,7 +500,11 @@ public final class Room {
 	// ---------------------------------------------------------------- 메시지 만들기·보내기
 
 	private ServerMessage.Welcome welcome(Player p) {
-		return new ServerMessage.Welcome(p.id, p.token, id, hostId, mapView, rulesView);
+		return new ServerMessage.Welcome(p.id, p.token, p.profileToken, id, hostId, mapView, rulesView);
+	}
+
+	private ServerMessage.Me me(Player p) {
+		return new ServerMessage.Me(p.credits, p.ownedNames(), p.selected.name());
 	}
 
 	private ServerMessage.Lobby lobbyMessage() {
@@ -378,8 +519,9 @@ public final class Room {
 		List<ServerMessage.SnapPlayer> list = new ArrayList<>(world.humans().size());
 		for (Human h : world.humans()) {
 			Player p = players.get(h.playerId());
-			String state = h.isInfected() ? "I" : p != null && p.isConnected() ? "A" : "D";
-			list.add(new ServerMessage.SnapPlayer(h.playerId(), round2(h.x()), round2(h.y()), round2(h.aim()), state));
+			String state = h.isEscaped() ? "E" : h.isDead() ? "I" : p != null && p.isConnected() ? "A" : "D";
+			list.add(new ServerMessage.SnapPlayer(h.playerId(), round2(h.x()), round2(h.y()), round2(h.aim()), state,
+					h.hp(), h.gun().name()));
 		}
 		List<Number> z = new ArrayList<>(world.zombies().size() * 3);
 		for (Zombie zombie : world.zombies()) {
@@ -387,7 +529,8 @@ public final class Room {
 			z.add(round2(zombie.x()));
 			z.add(round2(zombie.y()));
 		}
-		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(roundTime()), world.wave(), list, z);
+		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(roundTime()), world.wave(),
+				world.isExitOpen(), list, z);
 	}
 
 	/** 전송량을 줄이기 위해 소수 둘째 자리까지만 보낸다(설계 문서 5.2). */

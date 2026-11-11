@@ -17,6 +17,7 @@ import org.springframework.stereotype.Component;
 
 import com.hyeongjin.shutterrun.game.GameMap;
 import com.hyeongjin.shutterrun.game.MapLoader;
+import com.hyeongjin.shutterrun.profile.ProfileService;
 import com.hyeongjin.shutterrun.protocol.MessageCodec;
 
 import jakarta.annotation.PreDestroy;
@@ -33,6 +34,7 @@ public class RoomManager {
 	private static final Logger log = LoggerFactory.getLogger(RoomManager.class);
 
 	private final MessageCodec codec;
+	private final ProfileService profiles;
 	private final int maxRooms;
 	private final GameMap map;
 	private final ScheduledExecutorService ticker;
@@ -47,9 +49,10 @@ public class RoomManager {
 		}
 	}
 
-	public RoomManager(MessageCodec codec, @Value("${app.rooms.max:10}") int maxRooms,
+	public RoomManager(MessageCodec codec, ProfileService profiles, @Value("${app.rooms.max:10}") int maxRooms,
 			@Value("${app.map:maps/warehouse.json}") String mapResource) {
 		this.codec = codec;
+		this.profiles = profiles;
 		this.maxRooms = maxRooms;
 		// 맵은 서버가 뜰 때 한 번 읽고 검증한다. 잘못된 맵이면 여기서 예외가 나서 서버가 뜨지 않는다.
 		// GameMap은 불변이라 모든 방이 같은 객체를 공유한다.
@@ -71,7 +74,7 @@ public class RoomManager {
 			code = RoomCodes.generate();
 		} while (rooms.containsKey(code));
 
-		Room room = new Room(code, codec, map, this::onRoomClosed);
+		Room room = new Room(code, codec, map, profiles, this::onRoomClosed);
 		Entry entry = new Entry(room);
 		rooms.put(code, entry);
 		entry.future = ticker.scheduleAtFixedRate(room::tick, Room.TICK_MILLIS, Room.TICK_MILLIS, TimeUnit.MILLISECONDS);

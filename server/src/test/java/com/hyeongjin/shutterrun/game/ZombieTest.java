@@ -64,40 +64,59 @@ class ZombieTest {
 	// ---------------------------------------------------------------- 좀비 이동·감염
 
 	@Test
-	void 좀비는_벽을_돌아서_인간에게_가서_감염시킨다() {
+	void 좀비는_벽을_돌아서_인간에게_가서_세_번_때리면_탈락시킨다() {
 		World world = new World(DETOUR, new Random(1));
 		Human h = world.spawn(1); // (1.5, 1.5)
 		Zombie z = world.placeZombie(7.5, 1.5, 3.0); // 벽 건너편
 
-		for (int t = 0; t < 200 && !h.isInfected(); t++) {
+		for (int t = 0; t < 400 && !h.isDead(); t++) {
 			world.step(time(t));
 			assertThat(TileCollider.overlapsWall(DETOUR, z.x(), z.y(), Rules.ZOMBIE_RADIUS)).isFalse();
 		}
 
-		assertThat(h.isInfected()).isTrue();
-		assertThat(world.drainEvents()).contains(GameEvent.infected(1, z.id()));
+		assertThat(h.isDead()).isTrue();
+		List<GameEvent> events = world.drainEvents();
+		assertThat(events).filteredOn(e -> e.kind().equals("hurt")).hasSize(Rules.PLAYER_HP);
+		assertThat(events).contains(GameEvent.died(1, z.id()));
 	}
 
 	@Test
-	void 시작_직후_보호_시간에는_닿아도_감염되지_않는다() {
+	void 시작_직후_보호_시간에는_닿아도_맞지_않는다() {
 		World world = new World(DETOUR, new Random(1));
 		Human h = world.spawn(1);
 		world.placeZombie(h.x(), h.y(), 0);
 
 		world.step(Rules.SPAWN_PROTECTION_SECONDS - Rules.DT);
-		assertThat(h.isInfected()).isFalse();
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP);
 
 		world.step(Rules.SPAWN_PROTECTION_SECONDS);
-		assertThat(h.isInfected()).isTrue();
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 1);
 	}
 
 	@Test
-	void 감염된_인간은_움직이지_않고_좀비의_목표에서_빠진다() {
+	void 한_번_맞으면_1초_동안은_다시_맞지_않는다() {
+		World world = new World(DETOUR, new Random(1));
+		Human h = world.spawn(1);
+		world.placeZombie(h.x(), h.y(), 0);
+
+		double t0 = Rules.SPAWN_PROTECTION_SECONDS;
+		world.step(t0);
+		world.step(t0 + Rules.HURT_INVULNERABLE_SECONDS - Rules.DT);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 1);
+
+		world.step(t0 + Rules.HURT_INVULNERABLE_SECONDS);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 2);
+	}
+
+	@Test
+	void 탈락한_인간은_움직이지_않고_좀비의_목표에서_빠진다() {
 		World world = new World(DETOUR, new Random(1));
 		Human h = world.spawn(1);
 		world.placeZombie(h.x() + 0.3, h.y(), 0);
-		world.step(time(0));
-		assertThat(h.isInfected()).isTrue();
+		for (int i = 0; i < Rules.PLAYER_HP; i++) {
+			world.step(time(0) + i * Rules.HURT_INVULNERABLE_SECONDS);
+		}
+		assertThat(h.isDead()).isTrue();
 
 		double x0 = h.x();
 		world.setInput(1, 1, 1, 0, 0);

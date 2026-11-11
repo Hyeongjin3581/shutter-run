@@ -7,7 +7,7 @@ import java.util.List;
  * 0:05부터 20초마다 웨이브가 시작되고, 웨이브 k의 좀비 수는 2 + 2k + 살아 있는 인간 수.
  * 한꺼번에 튀어나오지 않게 2초(40틱)에 나눠서 내보낸다.
  * 출현 지점은 돌아가며 쓰되, 근처(6타일)에 인간이 있는 지점은 건너뛴다.
- * 탈출 지점이 열릴 때의 "마지막 웨이브"는 5일 차에 추가한다.
+ * 탈출 셔터가 열릴 때는 평소의 2배인 "마지막 웨이브"가 나온다.
  */
 final class WaveDirector {
 
@@ -23,12 +23,8 @@ final class WaveDirector {
 
 	void update(double time, World world) {
 		if (time >= nextWaveAt) {
-			wave++;
-			int count = Rules.waveSize(wave, world.targetableHumanCount());
-			pending += count;
-			perTick = Math.max(1, (int) Math.ceil(count / (Rules.WAVE_SPAWN_SECONDS * Rules.TICK_RATE)));
 			nextWaveAt += Rules.WAVE_INTERVAL;
-			world.emit(GameEvent.wave(wave, count));
+			startWave(world, 1);
 		}
 		for (int i = 0; i < perTick && pending > 0; i++) {
 			if (world.zombies().size() >= Rules.MAX_ZOMBIES) {
@@ -42,6 +38,19 @@ final class WaveDirector {
 			world.spawnZombie(tile, Rules.zombieSpeed(wave));
 			pending--;
 		}
+	}
+
+	/** 탈출 셔터가 열릴 때의 마지막 웨이브: 평소의 2배 */
+	void startFinalWave(World world) {
+		startWave(world, 2);
+	}
+
+	private void startWave(World world, int multiplier) {
+		wave++;
+		int count = Rules.waveSize(wave, world.targetableHumanCount()) * multiplier;
+		pending += count;
+		perTick = Math.max(1, (int) Math.ceil(pending / (Rules.WAVE_SPAWN_SECONDS * Rules.TICK_RATE)));
+		world.emit(GameEvent.wave(wave, count));
 	}
 
 	private GameMap.Tile pickSpawn(World world) {

@@ -13,8 +13,14 @@ spring:
     name: shutter-run
   lifecycle:
     timeout-per-shutdown-phase: 10s
+  data:
+    redis:
+      # app.store=redis 일 때만 쓴다. Render Key Value의 내부 주소(redis://red-xxxx:6379)를 REDIS_URL로 넣는다.
+      url: ${REDIS_URL:redis://localhost:6379}
 
 app:
+  # 플레이어 프로필(크레딧·보유 총) 저장 방식: memory(기본) 또는 redis
+  store: ${APP_STORE:memory}
   rooms:
     # 동시에 열 수 있는 방 수. 무료 인스턴스 CPU가 작아서 상한을 둔다(설계 문서 4.2).
     max: 10
