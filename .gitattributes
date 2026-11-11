@@ -1,5 +1,7 @@
 # gradlew가 CRLF로 저장되면 리눅스(CI, Docker)에서 실행되지 않는다.
 server/gradlew text eol=lf
 *.sh text eol=lf
+# 서버(리눅스)로 그대로 복사하는 배포 파일. CRLF면 .env 값 끝에 \r이 붙어 도메인 등이 깨진다.
+deploy/** text eol=lf
 *.bat text eol=crlf
 *.jar binary
