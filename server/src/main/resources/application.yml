@@ -15,6 +15,9 @@ spring:
     timeout-per-shutdown-phase: 10s
 
 app:
+  rooms:
+    # 동시에 열 수 있는 방 수. 무료 인스턴스 CPU가 작아서 상한을 둔다(설계 문서 4.2).
+    max: 10
   ws:
     # 같은 출처(화면과 서버가 같은 주소)는 항상 허용된다.
     # 배포 후 WebSocket 연결이 403으로 막히면 APP_WS_ALLOWED_ORIGINS=https://<서비스>.onrender.com 을 넣는다.

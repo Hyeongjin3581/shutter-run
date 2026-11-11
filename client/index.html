@@ -9,16 +9,44 @@
   <body>
     <main class="page">
       <h1>셔터 런</h1>
-      <p class="sub">1일 차 연결 확인 화면 — 서버와 WebSocket 에코가 되는지 봅니다.</p>
+      <p class="sub">셔터가 열릴 때까지 버티고, 함께 탈출하세요.</p>
 
-      <p>상태: <span id="status" class="status">연결 전</span> <span id="rtt"></span></p>
+      <p id="notice" class="notice" hidden></p>
 
-      <form id="form" class="row">
-        <input id="text" autocomplete="off" maxlength="200" placeholder="보낼 내용" />
-        <button type="submit">보내기</button>
-      </form>
+      <!-- 처음 화면: 닉네임 입력 후 방 만들기 또는 링크로 받은 방에 입장 -->
+      <section id="home" hidden>
+        <form id="home-form" class="card">
+          <label for="name">닉네임</label>
+          <input id="name" autocomplete="nickname" maxlength="12" placeholder="1~12자" required />
+          <p id="room-info" class="muted" hidden></p>
+          <div class="row">
+            <button id="join-btn" type="submit" hidden>입장</button>
+            <button id="create-btn" type="button">새 방 만들기</button>
+          </div>
+        </form>
+      </section>
 
-      <ul id="log" class="log"></ul>
+      <!-- 대기실 -->
+      <section id="lobby" hidden>
+        <div class="card">
+          <div class="row spread">
+            <h2>방 <span id="room-code"></span></h2>
+            <span class="muted"><span id="status">연결 중…</span> <span id="rtt"></span></span>
+          </div>
+
+          <label for="invite">친구에게 보낼 링크</label>
+          <div class="row">
+            <input id="invite" readonly />
+            <button id="copy-btn" type="button">복사</button>
+          </div>
+
+          <h3>참가자 <span id="count" class="muted"></span></h3>
+          <ul id="players" class="players"></ul>
+
+          <button id="start-btn" type="button" disabled hidden>게임 시작 (다음 단계에서 열림)</button>
+          <p id="wait-host" class="muted" hidden>방장이 시작하기를 기다리는 중</p>
+        </div>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -4,7 +4,14 @@
 서버가 위치·충돌·감염·탈출을 모두 판정하는(server-authoritative) 실시간 게임 서버를 Java로 설계하고 측정하는 것이 목표입니다.
 
 - 설계 문서: [docs/design.md](docs/design.md)
-- 현재 단계: 1일 차 — 서버/화면 뼈대, WebSocket 에코, 배포 확인
+- 현재 단계: 2일 차 — 방 만들기, 링크로 입장, 대기실, 재접속, 방별 20틱 루프
+
+## 진행 상황
+
+| 날 | 내용 |
+|---|---|
+| 1일 차 | 서버·화면 뼈대, WebSocket 에코, Docker로 Render 배포 |
+| 2일 차 | `POST /api/rooms`로 방 만들기 → `/?room=코드` 링크 공유 → 닉네임 입장 → 대기실. 방마다 20틱 루프가 입력 큐를 처리(단일 작성자). 연결이 끊겨도 15초 동안 자리를 유지하고 새로고침하면 같은 플레이어로 재접속 |
 
 ## 구조
 
@@ -28,7 +35,8 @@ cd server && ./gradlew bootRun
 cd client && npm install && npm run dev
 ```
 
-브라우저에서 http://localhost:5173 을 열면 "연결됨"과 왕복 시간이 보이고, 입력한 문장이 그대로 돌아옵니다.
+브라우저에서 http://localhost:5173 을 열어 방을 만들고, 대기실의 링크를 다른 탭에 붙여 넣으면 2인 입장을 확인할 수 있습니다.
+(재접속 토큰을 탭마다 따로 저장하므로 같은 브라우저의 탭 두 개가 서로 다른 플레이어가 됩니다.)
 
 테스트:
 
@@ -43,13 +51,15 @@ cd server && ./gradlew test
 3. 설정
    - Language(Runtime): Docker (저장소 루트의 `Dockerfile` 사용)
    - Instance Type: Free
+   - Region: Singapore (한국과 가장 가까움)
    - Health Check Path: `/healthz`
-   - Auto-Deploy: On Commit (main에 push하면 다시 배포)
-4. 배포가 끝나면 `https://<서비스 이름>.onrender.com`을 열어 "연결됨"이 뜨는지 확인합니다.
+   - Auto-Deploy: After CI Checks Pass (GitHub Actions가 통과한 커밋만 배포)
+   - Build Filters → Ignored Paths: `docs/**`, `README.md` (칸 하나에 하나씩. 문서만 바뀐 커밋은 재배포하지 않음)
+4. 배포가 끝나면 `https://<서비스 이름>.onrender.com`을 열어 방을 만들고 "연결됨"이 뜨는지 확인합니다.
 
 알아 둘 점
 
-- 15분 동안 접속이 없으면 서버가 잠들고, 다음 접속 때 깨어나는 데 1분 가까이 걸릴 수 있습니다.
+- 15분 동안 들어오는 트래픽(HTTP 요청, WebSocket 메시지)이 없으면 서버가 잠들고, 다음 접속 때 깨어나는 데 1분 가까이 걸릴 수 있습니다.
 - 재배포하면 서버가 재시작되므로 진행 중인 게임은 사라집니다. 친구들과 게임 중일 때는 push하지 않습니다.
 - `PORT`는 Render가 넣어 주므로 따로 설정하지 않습니다.
 - WebSocket 연결이 403으로 막히면 환경 변수 `APP_WS_ALLOWED_ORIGINS=https://<서비스 이름>.onrender.com`을 추가합니다.

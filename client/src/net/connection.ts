@@ -1,0 +1,118 @@
+import { FATAL_ERRORS, type ClientMsg, type ServerMsg } from './protocol';
+import { wsUrl } from './socket';
+
+export type ConnectionStatus = 'connecting' | 'open' | 'reconnecting' | 'closed';
+
+export interface ConnectionEvents {
+  onMessage(msg: ServerMsg): void;
+  onStatus(status: ConnectionStatus, detail?: string): void;
+  onRtt(ms: number): void;
+}
+
+/** 서버가 연결이 끊긴 플레이어를 기다려 주는 시간(15초)보다 조금 짧게 재접속을 시도한다. */
+const RECONNECT_WINDOW_MS = 14_000;
+const PING_INTERVAL_MS = 2_000;
+
+// 재접속 토큰은 sessionStorage(탭마다 따로)에 둔다.
+// localStorage에 두면 같은 브라우저의 두 번째 탭이 첫 번째 탭의 플레이어로 재접속해 버려서,
+// 탭 두 개로 2인 테스트를 할 수 없고 첫 탭이 끊긴다. sessionStorage는 새로고침해도 남아 있어 재접속에는 충분하다.
+const tokenKey = (room: string) => `shutter-run:token:${room}`;
+
+/**
+ * 방 하나에 대한 WebSocket 연결. 예상치 못하게 끊기면 토큰을 들고 같은 플레이어로 다시 붙는다.
+ * 서버가 거절한 경우(방 없음, 가득 참 등)와 다른 탭이 자리를 가져간 경우에는 다시 붙지 않는다.
+ */
+export class GameConnection {
+  private ws: WebSocket | null = null;
+  private stopped = false;
+  private fatal = false;
+  private joined = false;
+  private disconnectedAt = 0;
+  private attempt = 0;
+  private pingTimer: number | undefined;
+
+  constructor(
+    private readonly room: string,
+    private readonly name: string,
+    private readonly events: ConnectionEvents,
+  ) {}
+
+  connect(): void {
+    this.events.onStatus(this.joined ? 'reconnecting' : 'connecting');
+    const ws = new WebSocket(wsUrl());
+    this.ws = ws;
+
+    ws.addEventListener('open', () => {
+      this.send({ t: 'join', room: this.room, name: this.name, token: sessionStorage.getItem(tokenKey(this.room)) });
+      this.ping();
+      this.pingTimer = window.setInterval(() => this.ping(), PING_INTERVAL_MS);
+    });
+
+    ws.addEventListener('message', (e: MessageEvent<string>) => {
+      let msg: ServerMsg;
+      try {
+        msg = JSON.parse(e.data) as ServerMsg;
+      } catch {
+        return;
+      }
+      if (msg.t === 'welcome') {
+        sessionStorage.setItem(tokenKey(this.room), msg.token);
+        this.joined = true;
+        this.attempt = 0;
+        this.disconnectedAt = 0;
+        this.events.onStatus('open');
+      } else if (msg.t === 'pong') {
+        this.events.onRtt(performance.now() - msg.c);
+        return;
+      } else if (msg.t === 'error' && FATAL_ERRORS.has(msg.code)) {
+        this.fatal = true;
+      }
+      this.events.onMessage(msg);
+    });
+
+    ws.addEventListener('close', (e) => {
+      window.clearInterval(this.pingTimer);
+      if (this.stopped || this.fatal) {
+        this.events.onStatus('closed');
+        return;
+      }
+      if (e.reason === 'replaced') {
+        this.events.onStatus('closed', '다른 탭에서 같은 자리로 다시 들어왔습니다');
+        return;
+      }
+      this.scheduleReconnect();
+    });
+  }
+
+  close(): void {
+    this.stopped = true;
+    this.ws?.close();
+  }
+
+  private scheduleReconnect(): void {
+    if (!this.joined) {
+      this.events.onStatus('closed', '서버에 연결하지 못했습니다');
+      return;
+    }
+    const now = performance.now();
+    if (this.disconnectedAt === 0) this.disconnectedAt = now;
+    if (now - this.disconnectedAt > RECONNECT_WINDOW_MS) {
+      this.events.onStatus('closed', '연결이 끊겼습니다. 새로고침하면 다시 들어갑니다');
+      return;
+    }
+    // 1초, 2초, 4초... 간격을 늘려 서버가 재시작 중일 때 요청을 몰아 보내지 않는다.
+    const delay = Math.min(4000, 1000 * 2 ** this.attempt++);
+    this.events.onStatus('reconnecting');
+    window.setTimeout(() => this.connect(), delay);
+  }
+
+  private ping(): void {
+    this.send({ t: 'ping', c: performance.now() });
+  }
+
+  private send(msg: ClientMsg): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(msg));
+    }
+  }
+}

@@ -19,12 +19,15 @@ import org.springframework.web.socket.server.standard.ServletServerContainerFact
 @EnableWebSocket
 public class WebSocketConfig implements WebSocketConfigurer {
 
+	private final GameWebSocketHandler gameHandler;
 	private final List<String> allowedOrigins;
 	private final int maxTextMessageBytes;
 
 	public WebSocketConfig(
+			GameWebSocketHandler gameHandler,
 			@Value("${app.ws.allowed-origins:}") List<String> allowedOrigins,
 			@Value("${app.ws.max-text-message-bytes:1024}") int maxTextMessageBytes) {
+		this.gameHandler = gameHandler;
 		this.allowedOrigins = allowedOrigins.stream().filter(s -> !s.isBlank()).toList();
 		this.maxTextMessageBytes = maxTextMessageBytes;
 	}
@@ -32,7 +35,7 @@ public class WebSocketConfig implements WebSocketConfigurer {
 	@Override
 	public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
 		// 허용 목록이 비어 있으면 같은 출처만 허용된다(Spring 기본 동작).
-		registry.addHandler(new EchoWebSocketHandler(), "/ws")
+		registry.addHandler(gameHandler, "/ws")
 				.setAllowedOriginPatterns(allowedOrigins.toArray(String[]::new));
 	}
 
