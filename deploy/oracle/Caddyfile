@@ -1,0 +1,7 @@
+# DOMAIN(예: shutter-run.duckdns.org)으로 들어온 요청을 게임 서버로 넘긴다.
+# Caddy가 Let's Encrypt 인증서를 자동으로 받고 갱신한다. WebSocket(/ws) 업그레이드도 그대로 전달된다.
+# X-Forwarded-Proto 등을 붙여 주므로 서버의 같은 출처 검사(https 페이지 → wss)가 통과한다.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:8080
+}

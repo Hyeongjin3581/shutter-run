@@ -1,0 +1,47 @@
+# Oracle Cloud 서버에서 셔터 런을 띄우는 설정.
+#   caddy : 80/443을 받아 HTTPS 인증서를 자동으로 발급·갱신하고 app으로 넘긴다(WebSocket 포함).
+#   app   : 게임 서버 이미지(GitHub Actions가 GHCR에 올린 것). 밖으로 포트를 열지 않고 caddy만 접근한다.
+#   redis : 플레이어 프로필(크레딧·보유 총) 저장. 디스크에 남기므로(appendonly) 재시작해도 유지된다.
+# 값은 같은 폴더의 .env에서 읽는다(.env.example 참고).
+services:
+  app:
+    image: ${IMAGE:?IMAGE를 .env에 넣어 주세요}
+    restart: unless-stopped
+    environment:
+      APP_STORE: ${APP_STORE:-redis}
+      REDIS_URL: redis://redis:6379
+      # Caddy가 앞에 있으므로 같은 출처 검사는 X-Forwarded-Proto로 통과한다. 혹시 막히면 https://도메인 을 넣는다.
+      APP_WS_ALLOWED_ORIGINS: ${APP_WS_ALLOWED_ORIGINS:-}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=50 -XX:+UseSerialGC}
+    expose:
+      - "8080"
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redis-data:/data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN:?DOMAIN을 .env에 넣어 주세요}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - app
+
+volumes:
+  redis-data:
+  caddy-data:
+  caddy-config:
