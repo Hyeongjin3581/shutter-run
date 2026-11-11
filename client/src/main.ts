@@ -34,6 +34,8 @@ const els = {
   hudTime: $<HTMLSpanElement>('#hud-time'),
   hudStatus: $<HTMLSpanElement>('#hud-status'),
   hudRtt: $<HTMLSpanElement>('#hud-rtt'),
+  hudWave: $<HTMLSpanElement>('#hud-wave'),
+  feed: $<HTMLUListElement>('#feed'),
   countdown: $<HTMLDivElement>('#countdown'),
   spectate: $<HTMLDivElement>('#spectate'),
 };
@@ -205,6 +207,14 @@ function handleMessage(msg: ServerMsg): void {
       buffer?.push(msg, performance.now());
       setPhase(msg.phase);
       break;
+    case 'event':
+      if (msg.kind === 'infected') {
+        const who = msg.player === myId ? '내가' : `${names.get(msg.player) ?? '누군가'}님이`;
+        pushFeed(`${who} 감염되었습니다`, 'bad');
+      } else if (msg.kind === 'wave') {
+        pushFeed(`웨이브 ${msg.wave} — 좀비 ${msg.count}마리`, 'wave');
+      }
+      break;
     case 'error':
       showNotice(msg.msg);
       break;
@@ -288,6 +298,16 @@ function sendInput(now: number, aim: number): void {
   }
 }
 
+/** 화면 왼쪽 위 알림. 4초 뒤 사라지고 최대 5줄만 남긴다. */
+function pushFeed(text: string, cls: string): void {
+  const li = document.createElement('li');
+  li.className = cls;
+  li.textContent = text;
+  els.feed.append(li);
+  while (els.feed.children.length > 5) els.feed.firstElementChild?.remove();
+  window.setTimeout(() => li.remove(), 4000);
+}
+
 function formatTime(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -299,16 +319,23 @@ function frame(now: number): void {
   const view = buffer.sample(now);
   if (!view) return;
 
-  const me = view.players.find((p) => p.id === myId);
-  // 관전자(게임 중에 들어온 사람)는 첫 번째 플레이어를 따라간다.
-  const focus = me ?? view.players[0] ?? { x: 24, y: 16 };
+  const meAny = view.players.find((p) => p.id === myId);
+  const me = meAny && meAny.s !== 'I' ? meAny : undefined;
+  // 관전자(게임 중에 들어온 사람, 감염된 사람)는 살아 있는 첫 번째 플레이어를 따라간다.
+  const alive = view.players.find((p) => p.s !== 'I');
+  const focus = me ?? alive ?? meAny ?? { x: 24, y: 16 };
   const cam = renderer.camera(focus.x, focus.y);
-  renderer.draw(cam, view.players, names, myId, rules.playerRadius);
+  renderer.draw(cam, view.players, view.zombies, names, myId, rules.playerRadius);
 
   els.countdown.hidden = view.time >= 0;
   els.countdown.textContent = view.time < 0 ? String(Math.ceil(-view.time)) : '';
   els.hudTime.textContent = formatTime(rules.roundSeconds - Math.max(0, view.time));
+  els.hudWave.textContent = view.wave > 0 ? `웨이브 ${view.wave} · 좀비 ${view.zombies.length}` : '';
   els.spectate.hidden = !!me;
+  if (!me) {
+    const watching = alive ? ` — ${names.get(alive.id) ?? ''}님을 보는 중` : '';
+    els.spectate.textContent = meAny ? `감염되었습니다${watching}` : `관전 중 — 다음 판부터 참여합니다`;
+  }
 
   input.enabled = !!me;
   if (me) {

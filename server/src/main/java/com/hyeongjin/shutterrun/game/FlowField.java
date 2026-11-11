@@ -1,0 +1,106 @@
+package com.hyeongjin.shutterrun.game;
+
+import java.util.Arrays;
+
+/**
+ * 흐름장(설계 문서 6.3). 살아 있는 인간들이 서 있는 타일을 모두 출발점으로 넣고 맵 전체에 BFS를 한 번 돌려
+ * "각 타일에서 가장 가까운 인간까지 몇 걸음인가"를 구한다. 좀비는 이 값이 줄어드는 이웃 칸으로 가기만 하면 된다.
+ *
+ * 비용: BFS 한 번 O(타일 수). 좀비가 50마리든 500마리든 같다. 좀비마다 A*를 돌리는 방식(좀비 수에 비례)과의 차이가
+ * 2주 차 측정 주제다.
+ *
+ * 이동은 8방향이고 대각선도 1걸음으로 센다. 대각선은 양옆 두 칸이 모두 비어 있을 때만 허용한다(벽 모서리를 뚫지 않게).
+ */
+public final class FlowField {
+
+	public static final int UNREACHABLE = Integer.MAX_VALUE;
+
+	/** 8방향 (dx, dy). 앞 4개는 상하좌우, 뒤 4개는 대각선 */
+	static final int[] DX = { 1, -1, 0, 0, 1, 1, -1, -1 };
+	static final int[] DY = { 0, 0, 1, -1, 1, -1, 1, -1 };
+
+	private final GameMap map;
+	private final int[] dist;
+	private final int[] queue;
+	private int[] lastSources = new int[0];
+	private int recomputeCount;
+
+	public FlowField(GameMap map) {
+		this.map = map;
+		this.dist = new int[map.width() * map.height()];
+		this.queue = new int[map.width() * map.height()];
+		Arrays.fill(dist, UNREACHABLE);
+	}
+
+	/**
+	 * 출발 타일 목록(타일 인덱스)이 지난번과 다를 때만 다시 계산한다.
+	 * 인간이 한 타일 안에서 움직이는 동안은 결과가 같으므로 재계산하지 않는다.
+	 *
+	 * @return 다시 계산했으면 true
+	 */
+	public boolean update(int[] sourceTiles) {
+		int[] sorted = sourceTiles.clone();
+		Arrays.sort(sorted);
+		if (Arrays.equals(sorted, lastSources)) {
+			return false;
+		}
+		lastSources = sorted;
+		compute(sorted);
+		recomputeCount++;
+		return true;
+	}
+
+	private void compute(int[] sources) {
+		Arrays.fill(dist, UNREACHABLE);
+		int w = map.width();
+		int headIdx = 0;
+		int tail = 0;
+		for (int s : sources) {
+			if (dist[s] != 0) {
+				dist[s] = 0;
+				queue[tail++] = s;
+			}
+		}
+		while (headIdx < tail) {
+			int cur = queue[headIdx++];
+			int cx = cur % w;
+			int cy = cur / w;
+			int nd = dist[cur] + 1;
+			for (int d = 0; d < 8; d++) {
+				int nx = cx + DX[d];
+				int ny = cy + DY[d];
+				if (!canStep(cx, cy, nx, ny)) {
+					continue;
+				}
+				int n = ny * w + nx;
+				if (dist[n] == UNREACHABLE) {
+					dist[n] = nd;
+					queue[tail++] = n;
+				}
+			}
+		}
+	}
+
+	/** (cx, cy)에서 이웃 (nx, ny)로 한 걸음 갈 수 있는가. 대각선은 양옆이 모두 비어 있어야 한다. */
+	public boolean canStep(int cx, int cy, int nx, int ny) {
+		if (map.isWall(nx, ny)) {
+			return false;
+		}
+		if (nx != cx && ny != cy) {
+			return !map.isWall(nx, cy) && !map.isWall(cx, ny);
+		}
+		return true;
+	}
+
+	public int distAt(int tx, int ty) {
+		if (tx < 0 || ty < 0 || tx >= map.width() || ty >= map.height()) {
+			return UNREACHABLE;
+		}
+		return dist[ty * map.width() + tx];
+	}
+
+	/** 측정용: 지금까지 다시 계산한 횟수 */
+	public int recomputeCount() {
+		return recomputeCount;
+	}
+}

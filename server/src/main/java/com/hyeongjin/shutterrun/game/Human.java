@@ -13,11 +13,21 @@ public final class Human {
 	double mx;
 	double my;
 	long lastSeq = -1;
+	boolean infected;
 
 	Human(int playerId, double x, double y) {
 		this.playerId = playerId;
 		this.x = x;
 		this.y = y;
+	}
+
+	/** 좀비가 쫓을 대상인가. 감염되면 탈락(MVP)이라 대상에서 빠진다. 5일 차에 "탈출함"도 여기서 빠진다. */
+	public boolean isTargetable() {
+		return !infected;
+	}
+
+	public boolean isInfected() {
+		return infected;
 	}
 
 	public int playerId() {

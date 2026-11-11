@@ -13,8 +13,10 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.hyeongjin.shutterrun.game.GameEvent;
 import com.hyeongjin.shutterrun.game.GameMap;
 import com.hyeongjin.shutterrun.game.Human;
+import com.hyeongjin.shutterrun.game.Zombie;
 import com.hyeongjin.shutterrun.game.Rules;
 import com.hyeongjin.shutterrun.game.World;
 import com.hyeongjin.shutterrun.protocol.MessageCodec;
@@ -130,13 +132,16 @@ public final class Room {
 			expireDisconnected();
 			updatePhase();
 			if (phase == RoomPhase.PLAYING) {
-				world.step();
+				world.step(roundTime());
 			}
 			if (lobbyDirty) {
 				broadcast(lobbyMessage());
 				lobbyDirty = false;
 			}
 			if (phase == RoomPhase.COUNTDOWN || phase == RoomPhase.PLAYING) {
+				for (GameEvent e : world.drainEvents()) {
+					broadcast(new ServerMessage.Event(currentTick, e.kind(), e.player(), e.by(), e.wave(), e.count()));
+				}
 				broadcast(snapshot());
 			}
 			publishViews();
@@ -261,14 +266,20 @@ public final class Room {
 		}
 		if (phase == RoomPhase.COUNTDOWN || phase == RoomPhase.PLAYING) {
 			boolean timeUp = currentTick - playStartTick >= ROUND_TICKS;
-			boolean nobodyLeft = world.humans().isEmpty();
+			// 모두 감염(또는 이탈)되면 좀비 승리로 끝난다.
+			boolean nobodyLeft = world.targetableHumanCount() == 0;
 			if (timeUp || nobodyLeft) {
 				endRound();
 			}
 		}
 	}
 
-	/** 3일 차: 결과 화면 없이 대기실로 돌아간다. 점수와 결과(RESULT)는 5일 차에 붙는다. */
+	/** 라운드 시작 후 초(카운트다운 중에는 음수) */
+	private double roundTime() {
+		return (currentTick - playStartTick) / (double) TICK_RATE;
+	}
+
+	/** 아직 결과 화면 없이 대기실로 돌아간다. 점수와 결과(RESULT)는 5일 차에 붙는다. */
 	private void endRound() {
 		world.clear();
 		phase = RoomPhase.LOBBY;
@@ -367,11 +378,16 @@ public final class Room {
 		List<ServerMessage.SnapPlayer> list = new ArrayList<>(world.humans().size());
 		for (Human h : world.humans()) {
 			Player p = players.get(h.playerId());
-			String state = p != null && p.isConnected() ? "A" : "D";
+			String state = h.isInfected() ? "I" : p != null && p.isConnected() ? "A" : "D";
 			list.add(new ServerMessage.SnapPlayer(h.playerId(), round2(h.x()), round2(h.y()), round2(h.aim()), state));
 		}
-		double time = (currentTick - playStartTick) / (double) TICK_RATE;
-		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(time), list);
+		List<Number> z = new ArrayList<>(world.zombies().size() * 3);
+		for (Zombie zombie : world.zombies()) {
+			z.add(zombie.id());
+			z.add(round2(zombie.x()));
+			z.add(round2(zombie.y()));
+		}
+		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(roundTime()), world.wave(), list, z);
 	}
 
 	/** 전송량을 줄이기 위해 소수 둘째 자리까지만 보낸다(설계 문서 5.2). */

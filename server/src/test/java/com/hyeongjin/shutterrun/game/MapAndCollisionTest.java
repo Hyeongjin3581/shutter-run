@@ -82,7 +82,7 @@ class MapAndCollisionTest {
 		world.setInput(1, 1, 1, 0, 0); // 오른쪽으로 계속
 
 		for (int i = 0; i < 100; i++) {
-			world.step();
+			world.step(0); // 0초: 웨이브·감염 판정 전
 		}
 
 		// (3,1)은 E(바닥), (4,1)은 벽 → x는 4 - r 근처에서 멈춘다.
@@ -97,7 +97,7 @@ class MapAndCollisionTest {
 		double x0 = h.x();
 		world.setInput(1, 1, Double.NaN, Double.POSITIVE_INFINITY, Double.NaN);
 
-		world.step();
+		world.step(0); // 0초: 웨이브·감염 판정 전
 
 		assertThat(h.x()).isEqualTo(x0);
 	}
@@ -109,7 +109,7 @@ class MapAndCollisionTest {
 		world.setInput(1, 5, 1, 0, 0);
 		world.setInput(1, 4, 0, 1, 0); // 늦게 온 오래된 입력
 
-		world.step();
+		world.step(0); // 0초: 웨이브·감염 판정 전
 
 		assertThat(h.x()).isGreaterThan(1.5);
 		assertThat(h.y()).isEqualTo(1.5);

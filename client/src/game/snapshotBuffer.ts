@@ -18,21 +18,35 @@ export interface ViewPlayer {
   s: string;
 }
 
+export interface ViewZombie {
+  id: number;
+  x: number;
+  y: number;
+  /** 이동 방향(라디안). 스프라이트 회전용. 직전 스냅숏과의 위치 차이로 구한다. */
+  a: number;
+}
+
 export interface ViewState {
   phase: Phase;
   time: number;
+  wave: number;
   players: ViewPlayer[];
+  zombies: ViewZombie[];
 }
 
 interface Entry {
   serverMs: number;
   snap: Snap;
+  /** z 배열을 id → [x, y]로 풀어 둔 것(보간할 때 같은 좀비를 찾기 위해) */
+  zombies: Map<number, [number, number]>;
 }
 
 export class SnapshotBuffer {
   private entries: Entry[] = [];
   /** 서버 시각 - 로컬 시각(ms). 스냅숏이 올 때마다 부드럽게 갱신한다. */
   private offset: number | null = null;
+  /** 좀비별 마지막 이동 방향. 멈춰 있을 때 방향이 0으로 튀지 않게 기억해 둔다. */
+  private readonly zombieAngles = new Map<number, number>();
 
   constructor(private readonly tickMs: number) {}
 
@@ -45,7 +59,20 @@ export class SnapshotBuffer {
     } else {
       this.offset += (sample - this.offset) * 0.05;
     }
-    this.entries.push({ serverMs, snap });
+    const zombies = new Map<number, [number, number]>();
+    for (let i = 0; i + 2 < snap.z.length; i += 3) zombies.set(snap.z[i], [snap.z[i + 1], snap.z[i + 2]]);
+
+    const prev = this.entries[this.entries.length - 1];
+    if (prev) {
+      for (const [id, [x, y]] of zombies) {
+        const p = prev.zombies.get(id);
+        if (p && (Math.abs(x - p[0]) > 1e-3 || Math.abs(y - p[1]) > 1e-3)) {
+          this.zombieAngles.set(id, Math.atan2(y - p[1], x - p[0]));
+        }
+      }
+    }
+
+    this.entries.push({ serverMs, snap, zombies });
     const oldest = serverMs - KEEP_MS;
     while (this.entries.length > 2 && this.entries[0].serverMs < oldest) this.entries.shift();
   }
@@ -53,6 +80,7 @@ export class SnapshotBuffer {
   clear(): void {
     this.entries = [];
     this.offset = null;
+    this.zombieAngles.clear();
   }
 
   /** 지금 그릴 상태. 스냅숏이 없으면 null */
@@ -64,29 +92,19 @@ export class SnapshotBuffer {
     const first = this.entries[0];
     const last = this.entries[n - 1];
     // 버퍼 범위를 벗어나면 끝 값을 그대로 쓴다. 앞으로 외삽하지 않는 이유: 벽을 뚫고 지나가 보이는 문제를 피하려고.
-    if (renderMs <= first.serverMs) return toView(first.snap);
-    if (renderMs >= last.serverMs) return toView(last.snap);
+    if (renderMs <= first.serverMs) return this.lerp(first, first, 0);
+    if (renderMs >= last.serverMs) return this.lerp(last, last, 0);
 
     let i = n - 2;
     while (i > 0 && this.entries[i].serverMs > renderMs) i--;
     const a = this.entries[i];
     const b = this.entries[i + 1];
-    const t = (renderMs - a.serverMs) / (b.serverMs - a.serverMs);
-    return lerpView(a.snap, b.snap, t);
+    return this.lerp(a, b, (renderMs - a.serverMs) / (b.serverMs - a.serverMs));
   }
-}
 
-function toView(s: Snap): ViewState {
-  return { phase: s.phase, time: s.time, players: s.p.map((p) => ({ ...p })) };
-}
-
-function lerpView(a: Snap, b: Snap, t: number): ViewState {
-  const prev = new Map<number, SnapPlayer>(a.p.map((p) => [p.id, p]));
-  return {
-    phase: a.phase,
-    time: a.time + (b.time - a.time) * t,
-    // b에 있는 플레이어 기준. a에 없으면(새로 생김) b 값을 그대로 쓴다.
-    players: b.p.map((pb) => {
+  private lerp(a: Entry, b: Entry, t: number): ViewState {
+    const prev = new Map<number, SnapPlayer>(a.snap.p.map((p) => [p.id, p]));
+    const players = b.snap.p.map((pb) => {
       const pa = prev.get(pb.id);
       if (!pa) return { ...pb };
       return {
@@ -96,8 +114,22 @@ function lerpView(a: Snap, b: Snap, t: number): ViewState {
         a: lerpAngle(pa.a, pb.a, t),
         s: pb.s,
       };
-    }),
-  };
+    });
+    const zombies: ViewZombie[] = [];
+    for (const [id, [bx, by]] of b.zombies) {
+      const pa = a.zombies.get(id);
+      const x = pa ? pa[0] + (bx - pa[0]) * t : bx;
+      const y = pa ? pa[1] + (by - pa[1]) * t : by;
+      zombies.push({ id, x, y, a: this.zombieAngles.get(id) ?? Math.PI / 2 });
+    }
+    return {
+      phase: a.snap.phase,
+      time: a.snap.time + (b.snap.time - a.snap.time) * t,
+      wave: b.snap.wave,
+      players,
+      zombies,
+    };
+  }
 }
 
 /** 각도는 -π와 π 경계를 넘을 때 반대쪽으로 크게 돌지 않도록 짧은 쪽으로 보간한다. */

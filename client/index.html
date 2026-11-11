@@ -53,11 +53,12 @@
         <div class="game-wrap">
           <canvas id="canvas"></canvas>
           <div class="hud">
-            <span id="hud-time"></span>
+            <span><span id="hud-time"></span> <span id="hud-wave" class="hud-sub"></span></span>
             <span><span id="hud-status"></span> <span id="hud-rtt"></span></span>
           </div>
+          <ul id="feed" class="feed"></ul>
           <div id="countdown" class="countdown" hidden></div>
-          <div id="spectate" class="banner" hidden>관전 중 — 다음 판부터 참여합니다</div>
+          <div id="spectate" class="banner" hidden></div>
         </div>
         <p class="muted help">이동: WASD 또는 방향키 · 조준: 마우스</p>
       </section>

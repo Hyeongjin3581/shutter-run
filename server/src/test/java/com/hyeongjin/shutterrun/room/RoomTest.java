@@ -239,6 +239,26 @@ class RoomTest {
 	}
 
 	@Test
+	void 가만히_있으면_좀비에게_감염되고_전원_감염이면_대기실로_돌아간다() {
+		FakeConnection a = join("a", "형진");
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS);
+
+		// 첫 웨이브(5초) 뒤 좀비가 시작 지점까지 걸어올 시간을 넉넉히 준다.
+		for (int i = 0; i < 60 * Room.TICK_RATE && room.phase() != RoomPhase.LOBBY; i++) {
+			room.tick();
+		}
+
+		assertThat(room.phase()).isEqualTo(RoomPhase.LOBBY);
+		JsonNode infected = a.received.stream()
+				.filter(m -> m.get("t").asString().equals("event") && m.get("kind").asString().equals("infected"))
+				.findFirst().orElseThrow();
+		assertThat(infected.get("player").asInt()).isEqualTo(a.last("welcome").get("you").asInt());
+		assertThat(a.received.stream().anyMatch(m -> m.get("t").asString().equals("snap")
+				&& m.get("z").size() > 0)).isTrue();
+	}
+
+	@Test
 	void 게임_중에_들어온_사람은_캐릭터_없이_관전한다() {
 		FakeConnection a = join("a", "형진");
 		room.offer(new Command.Start(a));

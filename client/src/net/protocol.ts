@@ -30,7 +30,7 @@ export interface Rules {
 
 export type Phase = 'LOBBY' | 'COUNTDOWN' | 'PLAYING' | 'RESULT';
 
-/** s: A(살아 있음), D(연결 끊김) */
+/** s: A(살아 있음), D(연결 끊김), I(감염) */
 export interface SnapPlayer {
   id: number;
   x: number;
@@ -44,13 +44,21 @@ export interface Snap {
   tick: number;
   phase: Phase;
   time: number;
+  wave: number;
   p: SnapPlayer[];
+  /** 좀비: [id, x, y, id, x, y, ...] */
+  z: number[];
 }
+
+export type GameEventMsg =
+  | { t: 'event'; tick: number; kind: 'infected'; player: number; by: number }
+  | { t: 'event'; tick: number; kind: 'wave'; wave: number; count: number };
 
 export type ServerMsg =
   | { t: 'welcome'; you: number; token: string; room: string; host: number; map: MapView; rules: Rules }
   | { t: 'lobby'; phase: Phase; host: number; players: LobbyPlayer[] }
   | Snap
+  | GameEventMsg
   | { t: 'error'; code: string; msg: string }
   | { t: 'pong'; c: number; s: number };
 
