@@ -28,26 +28,29 @@ const els = {
   waitHost: $<HTMLParagraphElement>('#wait-host'),
 };
 
-const NAME_KEY = 'shutter-run:name';
-
 let connection: GameConnection | null = null;
 let myId = 0;
 
-// ---------------------------------------------------------------- 저장소 (실패해도 동작하게)
+// ---------------------------------------------------------------- 닉네임
+// 닉네임은 들어올 때마다 본인이 직접 입력한다(미리 채우지 않음).
+// 브라우저에 저장된 이름을 미리 채우면, 같은 PC로 다른 사람이 들어오거나 탭을 여러 개 열 때 남의 이름으로 입장하게 된다.
+// 단, 이미 입장한 탭을 새로고침하는 경우에는 같은 사람이므로 그 탭에만(sessionStorage) 이름을 기억해 두고 바로 재접속한다.
 
-function loadName(): string {
+const tabNameKey = (room: string) => `shutter-run:name:${room}`;
+
+function loadTabName(room: string): string | null {
   try {
-    return localStorage.getItem(NAME_KEY) ?? '';
+    return sessionStorage.getItem(tabNameKey(room));
   } catch {
-    return '';
+    return null;
   }
 }
 
-function saveName(name: string): void {
+function saveTabName(room: string, name: string): void {
   try {
-    localStorage.setItem(NAME_KEY, name);
+    sessionStorage.setItem(tabNameKey(room), name);
   } catch {
-    // 개인정보 보호 모드 등에서는 저장하지 않고 넘어간다.
+    // 저장할 수 없으면 새로고침 때 닉네임을 다시 입력하게 된다.
   }
 }
 
@@ -76,7 +79,7 @@ function show(view: 'home' | 'lobby'): void {
 
 async function showHome(): Promise<void> {
   show('home');
-  els.name.value = loadName();
+  els.name.value = '';
   const room = roomFromUrl();
 
   els.joinBtn.hidden = true;
@@ -108,10 +111,10 @@ async function showHome(): Promise<void> {
 function readName(): string | null {
   const name = els.name.value.trim();
   if (!name) {
+    showNotice('닉네임을 입력해 주세요');
     els.name.focus();
     return null;
   }
-  saveName(name);
   return name;
 }
 
@@ -144,6 +147,7 @@ function enterRoom(room: string, name: string): void {
   showNotice(null);
   connection?.close();
   myId = 0;
+  saveTabName(room, name);
 
   els.roomCode.textContent = room;
   els.invite.value = inviteLink(room);
@@ -237,10 +241,10 @@ els.copyBtn.addEventListener('click', async () => {
 // ---------------------------------------------------------------- 시작
 
 const initialRoom = roomFromUrl();
-const savedName = loadName();
-// 새로고침한 경우(이 탭에 재접속 토큰이 있음)에는 처음 화면 없이 바로 대기실로 돌아간다.
-if (initialRoom && savedName && sessionStorage.getItem(`shutter-run:token:${initialRoom}`)) {
-  enterRoom(initialRoom, savedName);
+const tabName = initialRoom ? loadTabName(initialRoom) : null;
+// 이 탭에서 이미 입장했던 방을 새로고침한 경우(이름과 재접속 토큰이 이 탭에 있음)에는 처음 화면 없이 바로 대기실로 돌아간다.
+if (initialRoom && tabName && sessionStorage.getItem(`shutter-run:token:${initialRoom}`)) {
+  enterRoom(initialRoom, tabName);
 } else {
   void showHome();
 }
