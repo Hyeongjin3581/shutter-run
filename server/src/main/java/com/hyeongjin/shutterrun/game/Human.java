@@ -88,6 +88,11 @@ public final class Human {
 		return aim;
 	}
 
+	/** 마지막으로 반영한 입력 번호. 스냅숏에 실어 보내 클라이언트 예측이 어디까지 서버에 반영됐는지 알게 한다. */
+	public long lastSeq() {
+		return lastSeq;
+	}
+
 	public int hp() {
 		return hp;
 	}

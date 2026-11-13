@@ -67,9 +67,10 @@ public sealed interface ServerMessage {
 	/**
 	 * s: A(살아 있음), D(연결 끊김), I(탈락), E(탈출). hp: 남은 체력, g: 들고 있는 총.
 	 * m: 탄창 안의 탄, r: 예비 탄(-1이면 무한), rl: 재장전 중이면 1.
+	 * q: 이 위치까지 반영한 그 플레이어의 마지막 입력 번호(-1이면 아직 없음). 클라이언트는 자기 q보다 뒤의 입력만 다시 계산한다(예측 보정).
 	 * 좌표는 소수 둘째 자리까지(0.01타일 ≈ 0.3px).
 	 */
-	record SnapPlayer(int id, double x, double y, double a, String s, int hp, String g, int m, int r, int rl) {
+	record SnapPlayer(int id, double x, double y, double a, String s, int hp, String g, int m, int r, int rl, long q) {
 	}
 
 	/**

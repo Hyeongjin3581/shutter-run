@@ -572,7 +572,7 @@ public final class Room {
 			Player p = players.get(h.playerId());
 			String state = h.isEscaped() ? "E" : h.isDead() ? "I" : p != null && p.isConnected() ? "A" : "D";
 			list.add(new ServerMessage.SnapPlayer(h.playerId(), round2(h.x()), round2(h.y()), round2(h.aim()), state,
-					h.hp(), h.gun().name(), h.magazine(), h.reserveAmmo(), h.isReloading() ? 1 : 0));
+					h.hp(), h.gun().name(), h.magazine(), h.reserveAmmo(), h.isReloading() ? 1 : 0, h.lastSeq()));
 		}
 		List<Number> z = new ArrayList<>(world.zombies().size() * 4);
 		for (Zombie zombie : world.zombies()) {

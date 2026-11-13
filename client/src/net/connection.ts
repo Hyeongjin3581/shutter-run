@@ -126,8 +126,11 @@ export class GameConnection {
   }
 
   /** 입력. 위치가 아니라 누르고 있는 방향과 방아쇠 상태만 보낸다(위치·명중은 서버가 계산). */
-  input(mx: number, my: number, aim: number, fire: boolean): void {
-    this.send({ t: 'in', seq: ++this.inputSeq, mx, my, aim, fire });
+  /** 입력 보내기. 보낸 입력 번호를 돌려준다(예측기가 서버 응답 q와 맞춰 보는 데 씀). */
+  input(mx: number, my: number, aim: number, fire: boolean): number {
+    const seq = ++this.inputSeq;
+    this.send({ t: 'in', seq, mx, my, aim, fire });
+    return seq;
   }
 
   /** 총 고르기(없으면 서버가 크레딧으로 구매) */

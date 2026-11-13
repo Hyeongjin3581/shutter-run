@@ -64,5 +64,8 @@ jobs:
 
       - run: npm ci
 
+      - name: 테스트(예측·보간)
+        run: npm test
+
       - name: 타입 체크 + 빌드
         run: npm run build

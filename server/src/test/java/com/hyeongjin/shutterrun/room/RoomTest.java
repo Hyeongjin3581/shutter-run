@@ -239,6 +239,21 @@ class RoomTest {
 	}
 
 	@Test
+	void 스냅숏에_서버가_반영한_마지막_입력_번호가_실린다() {
+		FakeConnection a = join("a", "형진");
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS);
+		assertThat(a.last("snap").get("p").get(0).get("q").asLong()).isEqualTo(-1); // 아직 입력 없음
+
+		room.offer(new Command.Input(a, 7, 0, -1, 0, false));
+		room.offer(new Command.Input(a, 8, 0, -1, 0, false));
+		room.offer(new Command.Input(a, 6, 0, 1, 0, false)); // 늦게 온 오래된 입력은 무시
+		room.tick();
+
+		assertThat(a.last("snap").get("p").get(0).get("q").asLong()).isEqualTo(8);
+	}
+
+	@Test
 	void 라운드_시간이_끝나면_대기실로_돌아간다() {
 		FakeConnection a = join("a", "형진");
 		room.offer(new Command.Start(a));

@@ -76,6 +76,8 @@ export interface SnapPlayer {
   r: number;
   /** 재장전 중이면 1 */
   rl: number;
+  /** 서버가 이 위치까지 반영한 이 플레이어의 마지막 입력 번호(-1이면 아직 없음). 내 캐릭터 예측 보정에 쓴다. */
+  q: number;
 }
 
 export interface Snap {

@@ -1,4 +1,5 @@
 import { InputController } from './game/input';
+import { Predictor, WallGrid } from './game/predictor';
 import { SnapshotBuffer } from './game/snapshotBuffer';
 import { ApiError, createRoom, getCodex, getRoom, type Codex, type CodexZombie } from './net/api';
 import { GameConnection, type ConnectionStatus } from './net/connection';
@@ -12,6 +13,8 @@ import {
   type ResultPlayer,
   type Rules,
   type ServerMsg,
+  type Snap,
+  type SnapPlayer,
 } from './net/protocol';
 import { Renderer } from './render/renderer';
 
@@ -83,6 +86,11 @@ const renderer = new Renderer(els.canvas);
 const input = new InputController(els.canvas);
 let rules: Rules | null = null;
 let buffer: SnapshotBuffer | null = null;
+/** 내 캐릭터 예측기(키를 누른 즉시 움직여 보이게). 판정은 서버가 하고, 스냅숏이 오면 서버 위치로 보정한다. */
+let predictor: Predictor | null = null;
+/** 가장 최근 스냅숏의 내 상태(보간 전 원본). 조작 가능 여부·HUD 숫자는 100ms 늦은 보간 값 대신 이것을 쓴다. */
+let serverMe: SnapPlayer | null = null;
+let snapPhase: Phase = 'LOBBY';
 let phase: Phase = 'LOBBY';
 let difficulty: DifficultyId = 'NORMAL';
 let hostId = 0;
@@ -369,7 +377,7 @@ function enterRoom(room: string, name: string): void {
     onStatus: handleStatus,
     onRtt: (ms) => {
       els.rtt.textContent = `· 왕복 ${Math.round(ms)}ms`;
-      els.hudRtt.textContent = `왕복 ${Math.round(ms)}ms`;
+      els.hudRtt.textContent = `왕복 ${Math.round(ms)}ms` + (buffer ? ` · 보간 ${Math.round(buffer.delayMs)}ms` : '');
     },
   });
   connection.connect();
@@ -385,6 +393,9 @@ function handleMessage(msg: ServerMsg): void {
       els.roomKind.textContent = msg.solo ? '싱글플레이' : '방';
       renderer.setMap(msg.map);
       buffer = new SnapshotBuffer(1000 / msg.rules.tickRate);
+      // 재접속하면 서버가 입력 번호를 처음부터 다시 받으므로 예측도 새로 시작한다.
+      predictor = new Predictor(new WallGrid(msg.map), msg.rules.playerRadius);
+      serverMe = null;
       renderGuns();
       renderDifficulty();
       break;
@@ -403,6 +414,7 @@ function handleMessage(msg: ServerMsg): void {
       break;
     case 'snap':
       buffer?.push(msg, performance.now());
+      onSnapForPrediction(msg);
       setPhase(msg.phase);
       break;
     case 'event':
@@ -468,6 +480,8 @@ function setPhase(next: Phase): void {
   if (next === phase && !(next !== 'LOBBY' && els.game.hidden)) return;
   const prev = phase;
   phase = next;
+  // 대기실·결과 화면에서는 스냅숏이 오지 않으므로 여기서 예측을 멈춘다(다음 판 스냅숏에서 새 위치로 다시 시작).
+  if (phase === 'LOBBY' || phase === 'RESULT') predictor?.deactivate();
   if (phase === 'LOBBY') {
     input.enabled = false;
     buffer?.clear();
@@ -620,21 +634,39 @@ window.addEventListener('resize', () => {
   if (!els.game.hidden) renderer.resize();
 });
 
-// 입력 전송 규칙: 방향이나 방아쇠가 바뀌면 바로, 조준만 바뀌면 50ms(1틱)에 한 번, 아무 변화가 없어도 200ms마다 한 번.
-// 마우스를 움직일 때마다 보내면 초당 수백 개가 되므로 틱 간격에 맞춰 줄인다.
+// 입력 전송 규칙: 서버 틱과 같은 50ms마다 하나씩 보낸다(번호 seq를 붙여서).
+// 내 캐릭터 예측은 "입력 하나 = 서버 한 틱 이동"으로 계산하므로, 서버와 같은 간격으로 보내야 예측과 서버 위치가 잘 맞는다.
 // 연사는 "방아쇠를 당기고 있다"는 상태만 보내고, 실제 발사 간격은 서버가 총마다 지킨다.
-const lastSent = { mx: 0, my: 0, aim: 0, fire: false, at: 0 };
+let inputAcc = 0;
+let lastFrameAt = 0;
+let currentAim = 0;
 
-function sendInput(now: number, aim: number): void {
-  const { mx, my } = input.direction();
-  const fire = input.firing();
-  const since = now - lastSent.at;
-  const changed = mx !== lastSent.mx || my !== lastSent.my || fire !== lastSent.fire;
-  const aimChanged = Math.abs(Math.atan2(Math.sin(aim - lastSent.aim), Math.cos(aim - lastSent.aim))) > 0.05;
-  if (changed || (aimChanged && since >= 50) || since >= 200) {
-    connection?.input(mx, my, aim, fire);
-    Object.assign(lastSent, { mx, my, aim, fire, at: now });
+/** 스냅숏마다: 내 상태를 기억하고, 예측을 시작·보정·중단한다. */
+function onSnapForPrediction(snap: Snap): void {
+  snapPhase = snap.phase;
+  serverMe = snap.p.find((p) => p.id === myId) ?? null;
+  if (!predictor) return;
+  const controllable =
+    !!serverMe && (serverMe.s === 'A' || serverMe.s === 'D') && (snap.phase === 'COUNTDOWN' || snap.phase === 'PLAYING');
+  if (!controllable || !serverMe) {
+    predictor.deactivate();
+  } else if (!predictor.active) {
+    predictor.reset(serverMe.x, serverMe.y);
+    currentAim = serverMe.a;
+  } else {
+    predictor.reconcile(serverMe.x, serverMe.y, serverMe.q);
   }
+}
+
+/** 50ms마다 한 번: 입력을 보내고 같은 입력으로 내 캐릭터를 한 틱 미리 움직인다. */
+function inputTick(): void {
+  if (!predictor?.active || !connection || !rules || !serverMe) return;
+  const { mx, my } = input.direction();
+  const seq = connection.input(mx, my, currentAim, input.firing());
+  // 카운트다운 중에는 서버가 움직이지 않으므로 예측도 제자리. 미니건 등 총에 따라 속도가 다르다.
+  const gun = rules.guns.find((g) => g.id === serverMe!.g);
+  const step = snapPhase === 'PLAYING' ? (rules.playerSpeed * (gun?.move ?? 1)) / rules.tickRate : 0;
+  predictor.apply(seq, mx, my, step);
 }
 
 /** 화면 왼쪽 위 알림. 4초 뒤 사라지고 최대 5줄만 남긴다. */
@@ -654,18 +686,35 @@ function formatTime(seconds: number): string {
 
 function frame(now: number): void {
   requestAnimationFrame(frame);
+  const dt = lastFrameAt ? now - lastFrameAt : 0;
+  lastFrameAt = now;
   if (els.game.hidden || !buffer || !rules) return;
   const view = buffer.sample(now);
   if (!view) return;
 
-  const mineAny = view.players.find((p) => p.id === myId);
-  // 내가 조종할 수 있는 상태: 살아 있고 탈출하지 않음
-  const mine = mineAny && (mineAny.s === 'A' || mineAny.s === 'D') ? mineAny : undefined;
+  // 입력은 50ms 간격으로 보낸다. 탭이 백그라운드였다 돌아와 시간이 크게 밀렸으면 몰아서 보내지 않고 버린다.
+  const tickMs = 1000 / rules.tickRate;
+  inputAcc += dt;
+  if (inputAcc > tickMs * 4) inputAcc = tickMs;
+  while (inputAcc >= tickMs) {
+    inputAcc -= tickMs;
+    inputTick();
+  }
+  predictor?.decay(dt);
+  const predicted = predictor?.active ? predictor.renderPos(inputAcc / tickMs) : null;
+
+  // 나는 예측 위치로, 다른 사람과 좀비는 보간한 서버 위치로 그린다.
+  const players = predicted
+    ? view.players.map((p) => (p.id === myId ? { ...p, x: predicted.x, y: predicted.y, a: currentAim } : p))
+    : view.players;
+  const mineAny = players.find((p) => p.id === myId);
+  // 내가 조종할 수 있는 상태: 살아 있고 탈출하지 않음(최신 스냅숏 기준)
+  const controllable = !!predicted && !!serverMe;
   // 관전자(게임 중에 들어온 사람, 탈락·탈출한 사람)는 남아 있는 첫 번째 플레이어를 따라간다.
-  const alive = view.players.find((p) => p.s === 'A' || p.s === 'D');
-  const focus = mine ?? alive ?? mineAny ?? { x: 24, y: 16 };
+  const alive = players.find((p) => p.s === 'A' || p.s === 'D');
+  const focus = predicted ?? alive ?? mineAny ?? { x: 24, y: 16 };
   const cam = renderer.camera(focus.x, focus.y);
-  renderer.draw(cam, view.players, view.zombies, names, myId, rules.playerRadius, view.exit, now);
+  renderer.draw(cam, players, view.zombies, names, myId, rules.playerRadius, view.exit, now);
 
   els.countdown.hidden = view.time >= 0;
   els.countdown.textContent = view.time < 0 ? String(Math.ceil(-view.time)) : '';
@@ -675,33 +724,30 @@ function frame(now: number): void {
     ? `탈출 ${formatTime(rules.roundSeconds - t)}`
     : `셔터 ${formatTime(rules.exitOpenAt - t)}`;
   els.hudWave.textContent = view.wave > 0 ? `웨이브 ${view.wave} · 좀비 ${view.zombies.length}` : '';
-  els.hudHp.textContent = mineAny ? '♥'.repeat(Math.max(0, mineAny.hp)) + '♡'.repeat(rules.playerHp - Math.max(0, mineAny.hp)) : '';
+  // 체력·탄약은 보간을 기다리지 않고 가장 최근 스냅숏 값을 바로 보여 준다.
+  const meNow = serverMe ?? mineAny;
+  els.hudHp.textContent = meNow ? '♥'.repeat(Math.max(0, meNow.hp)) + '♡'.repeat(rules.playerHp - Math.max(0, meNow.hp)) : '';
   // 탄약: 탄창 / 예비 탄(무한이면 ∞). 재장전 중이면 표시
-  if (mine) {
-    const reserve = mine.r < 0 ? '∞' : `${mine.r}`;
-    const empty = mine.m === 0 && mine.r === 0;
-    els.hudAmmo.textContent = mine.rl ? `재장전 중… / ${reserve}` : empty ? '탄약 없음 — 다른 총으로 바꾸세요' : `${mine.m} / ${reserve}`;
-    els.hudAmmo.className = `ammo${mine.m === 0 ? ' empty' : ''}`;
+  if (controllable && serverMe) {
+    const reserve = serverMe.r < 0 ? '∞' : `${serverMe.r}`;
+    const empty = serverMe.m === 0 && serverMe.r === 0;
+    els.hudAmmo.textContent = serverMe.rl ? `재장전 중… / ${reserve}` : empty ? '탄약 없음 — 다른 총으로 바꾸세요' : `${serverMe.m} / ${reserve}`;
+    els.hudAmmo.className = `ammo${serverMe.m === 0 ? ' empty' : ''}`;
   } else {
     els.hudAmmo.textContent = '';
   }
-  els.spectate.hidden = !!mine || phase === 'RESULT';
-  if (!mine) {
+  els.spectate.hidden = controllable || phase === 'RESULT';
+  if (!controllable) {
     const watching = alive ? ` — ${names.get(alive.id) ?? ''}님을 보는 중` : '';
     const state = mineAny?.s === 'E' ? '탈출했습니다' : mineAny ? '탈락했습니다' : '관전 중 — 다음 판부터 참여합니다';
     els.spectate.textContent = state + (mineAny ? watching : '');
   }
 
-  input.enabled = !!mine && phase !== 'RESULT';
-  if (mine) {
-    // 조준: 마우스가 가리키는 월드 좌표와 내 캐릭터 사이의 각도
-    const aim = input.mouse
-      ? (() => {
-          const w = renderer.screenToWorld(cam, input.mouse.x, input.mouse.y);
-          return Math.atan2(w.y - mine.y, w.x - mine.x);
-        })()
-      : mine.a;
-    sendInput(now, aim);
+  input.enabled = controllable && phase !== 'RESULT';
+  if (predicted && input.mouse) {
+    // 조준: 마우스가 가리키는 월드 좌표와 (예측한) 내 캐릭터 사이의 각도. 다음 입력에 실어 보낸다.
+    const w = renderer.screenToWorld(cam, input.mouse.x, input.mouse.y);
+    currentAim = Math.atan2(w.y - predicted.y, w.x - predicted.x);
   }
 }
 requestAnimationFrame(frame);
