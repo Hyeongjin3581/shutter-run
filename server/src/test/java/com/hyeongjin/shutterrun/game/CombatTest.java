@@ -55,6 +55,43 @@ class CombatTest {
 	}
 
 	@Test
+	void 소총은_줄지어_선_좀비를_모두_관통한다() {
+		World w = worldWithShooter(Gun.RIFLE);
+		Zombie a = w.placeZombie(4.5, 2.5, 0);
+		Zombie b = w.placeZombie(7.5, 2.5, 0);
+		Zombie c = w.placeZombie(10.5, 2.5, 0);
+
+		w.step(T);
+
+		assertThat(w.zombies()).doesNotContain(a, b, c); // 한 발에 셋 다
+		List<GameEvent> events = w.drainEvents();
+		assertThat(events.stream().filter(e -> e.kind().equals("shot")).count()).isEqualTo(1);
+		assertThat(events.stream().filter(e -> e.kind().equals("killed")).count()).isEqualTo(3);
+		assertThat(events.stream().filter(e -> e.kind().equals("hit")).count()).isEqualTo(2); // 첫 좀비는 shot에 실림
+	}
+
+	@Test
+	void 관통하지_않는_총은_첫_좀비에서_멈춘다() {
+		World w = worldWithShooter(Gun.SMG);
+		Zombie a = w.placeZombie(3.5, 2.5, 0);
+		Zombie b = w.placeZombie(5.5, 2.5, 0);
+
+		w.step(T);
+
+		assertThat(a.hp()).isEqualTo(ZombieType.NORMAL.hp() - Gun.SMG.damage());
+		assertThat(b.hp()).isEqualTo(ZombieType.NORMAL.hp());
+	}
+
+	@Test
+	void 예비_탄은_권총만_무한이고_나머지는_탄창_8개_분량이다() {
+		assertThat(Gun.PISTOL.reserve()).isEqualTo(Gun.INFINITE);
+		assertThat(Gun.RIFLE.magazine()).isEqualTo(8);
+		for (Gun g : List.of(Gun.SMG, Gun.RIFLE, Gun.MINIGUN)) {
+			assertThat(g.reserve()).isEqualTo(g.magazine() * 8);
+		}
+	}
+
+	@Test
 	void 연사_간격보다_빨리_쏠_수_없다() {
 		World w = worldWithShooter(Gun.PISTOL);
 
@@ -131,18 +168,19 @@ class CombatTest {
 
 	@Test
 	void 탄창을_다_쓰면_재장전_시간_동안_쏘지_못하고_예비_탄에서_채운다() {
-		World w = worldWithShooter(Gun.RIFLE); // 탄창 5, 예비 40, 재장전 2초, 연사 0.45초
+		World w = worldWithShooter(Gun.RIFLE); // 탄창 8, 예비 64, 재장전 2초, 연사 0.25초
 		Human h = w.human(1);
+		int mag = Gun.RIFLE.magazine();
 
-		long first = holdTrigger(w, T, 5 * Gun.RIFLE.interval());
-		assertThat(first).isEqualTo(Gun.RIFLE.magazine());
+		long first = holdTrigger(w, T, mag * Gun.RIFLE.interval());
+		assertThat(first).isEqualTo(mag);
 		assertThat(h.magazine()).isZero();
 		assertThat(h.isReloading()).isTrue();
 
-		// 마지막(5번째) 탄을 쏜 순간부터 재장전이 시작된다.
-		double lastShot = T + 4 * Gun.RIFLE.interval();
+		// 마지막 탄을 쏜 순간부터 재장전이 시작된다.
+		double lastShot = T + (mag - 1) * Gun.RIFLE.interval();
 		double reloadEnd = lastShot + Gun.RIFLE.reloadSeconds();
-		double from = T + 5 * Gun.RIFLE.interval();
+		double from = T + mag * Gun.RIFLE.interval();
 		long during = holdTrigger(w, from, reloadEnd - from - 0.1);
 		assertThat(during).isZero();
 

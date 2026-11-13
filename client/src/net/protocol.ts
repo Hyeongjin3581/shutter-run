@@ -131,6 +131,7 @@ export interface GameEventMsg {
   tick: number;
   kind:
     | 'shot'
+    | 'hit'
     | 'killed'
     | 'hurt'
     | 'died'

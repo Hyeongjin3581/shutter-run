@@ -15,7 +15,7 @@ public final class Rules {
 
 	public static final int COUNTDOWN_SECONDS = 3;
 	public static final int ROUND_SECONDS = 240;
-	public static final int RESULT_SECONDS = 8;
+	public static final int RESULT_SECONDS = 4;
 	/** 시작 직후 이 시간 동안은 피해를 입지 않는다. */
 	public static final double SPAWN_PROTECTION_SECONDS = 3.0;
 

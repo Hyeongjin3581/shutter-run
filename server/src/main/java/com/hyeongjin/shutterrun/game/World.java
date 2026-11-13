@@ -24,6 +24,11 @@ public final class World {
 
 	/** 좀비끼리 겹침을 풀어 주는 힘의 세기. 클수록 좀비가 덜 뭉친다. */
 	private static final double SEPARATION_WEIGHT = 1.5;
+	/**
+	 * 시각 비교 여유(초). 연사 간격(예: 소총 0.25초 = 5틱)이 틱의 정확한 배수일 때, 0.05를 더해 가며 만든 시각이
+	 * 부동소수점 오차로 아주 조금 모자라 한 틱 늦게 쏘는 일을 막는다.
+	 */
+	private static final double TIME_EPS = 1e-6;
 	/** 레이캐스트 한 걸음(타일). 좀비 반지름(0.35)보다 충분히 작아야 사이로 빠져나가지 않는다. */
 	private static final double RAY_STEP = 0.1;
 
@@ -61,6 +66,8 @@ public final class World {
 	private int nextZombieId = 1;
 	private int nextItemId = 1;
 	private final double[] dir = new double[2];
+	/** 한 발에 맞은 좀비(관통이면 여러 마리). 매 발 비워서 다시 쓴다. */
+	private final List<Zombie> hits = new ArrayList<>();
 
 	public World(GameMap map) {
 		this(map, new Random());
@@ -571,7 +578,8 @@ public final class World {
 	 *
 	 * 방아쇠를 당기고 있고 연사 간격이 지났고 탄창에 탄이 있으면 한 발 쏜다.
 	 * 레이캐스트: 조준 방향으로 RAY_STEP씩 나아가며 고정 벽에 막히거나 사거리가 끝날 때까지,
-	 * 주변 칸(공간 격자)의 좀비 중 원 안에 들어온 첫 좀비를 맞힌다. 관통은 없다. 바리케이드는 통과한다.
+	 * 주변 칸(공간 격자)의 좀비 중 원 안에 들어온 첫 좀비를 맞힌다. 바리케이드는 통과한다.
+	 * 관통 총(소총)은 첫 좀비에서 멈추지 않고 벽·사거리 끝까지 줄지어 선 좀비를 모두(한 마리에 한 번씩) 맞힌다.
 	 * 플레이어에게 반동은 없고, 맞은 좀비만 넉백·잠깐 멈춤을 받는다.
 	 */
 	private void fire(double time) {
@@ -580,14 +588,14 @@ public final class World {
 			if (!h.isTargetable()) {
 				continue;
 			}
-			if (h.reloadUntil > 0 && time >= h.reloadUntil) {
+			if (h.reloadUntil > 0 && time + TIME_EPS >= h.reloadUntil) {
 				finishReload(h);
 			}
 			if (h.reloadRequested) {
 				h.reloadRequested = false;
 				startReload(h, time);
 			}
-			if (!h.fire || time < h.nextFireAt || h.reloadUntil > 0) {
+			if (!h.fire || time + TIME_EPS < h.nextFireAt || h.reloadUntil > 0) {
 				continue;
 			}
 			Gun gun = h.gun;
@@ -605,7 +613,7 @@ public final class World {
 			double dx = Math.cos(angle);
 			double dy = Math.sin(angle);
 
-			Zombie hit = null;
+			hits.clear();
 			double ex = h.x;
 			double ey = h.y;
 			for (double d = RAY_STEP; d <= gun.range(); d += RAY_STEP) {
@@ -616,14 +624,21 @@ public final class World {
 				}
 				ex = px;
 				ey = py;
-				hit = zombieAt(px, py);
-				if (hit != null) {
-					break;
+				Zombie z = zombieAt(px, py);
+				if (z != null && !hits.contains(z)) {
+					hits.add(z);
+					if (!gun.pierce()) {
+						break;
+					}
 				}
 			}
 			emit(GameEvent.shot(h.playerId, round2(h.x), round2(h.y), round2(ex), round2(ey),
-					hit == null ? null : hit.id));
-			if (hit != null) {
+					hits.isEmpty() ? null : hits.get(0).id));
+			for (int k = 0; k < hits.size(); k++) {
+				Zombie hit = hits.get(k);
+				if (k > 0) {
+					emit(GameEvent.hit(hit.id));
+				}
 				hit.hp -= gun.damage();
 				double kv = Rules.knockbackSpeed(gun.knockback()) * hit.type.knockbackTaken();
 				hit.kvx += dx * kv;
@@ -667,7 +682,7 @@ public final class World {
 		h.reloadUntil = 0;
 	}
 
-	/** (x, y)가 몸 안에 들어 있는 살아 있는 좀비. 주변 3×3 칸만 본다. */
+	/** (x, y)가 몸 안에 들어 있는 살아 있는 좀비. 주변 3×3 칸만 본다. 관통탄이 이미 맞힌 좀비는 건너뛴다. */
 	private Zombie zombieAt(double x, double y) {
 		int cx = (int) Math.floor(x);
 		int cy = (int) Math.floor(y);
@@ -676,7 +691,7 @@ public final class World {
 			for (int gx = cx - 1; gx <= cx + 1; gx++) {
 				for (int j = grid.first(gx, gy); j != SpatialGrid.NONE; j = grid.next(j)) {
 					Zombie z = zombies.get(j);
-					if (!z.dead && (z.x - x) * (z.x - x) + (z.y - y) * (z.y - y) <= r2) {
+					if (!z.dead && !hits.contains(z) && (z.x - x) * (z.x - x) + (z.y - y) * (z.y - y) <= r2) {
 						return z;
 					}
 				}

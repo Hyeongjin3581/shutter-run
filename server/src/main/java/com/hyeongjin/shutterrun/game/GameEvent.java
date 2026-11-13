@@ -5,7 +5,7 @@ package com.hyeongjin.shutterrun.game;
  * World가 쌓아 두고 Room이 틱마다 꺼내서 보낸다(크레딧 지급 같은 후처리도 Room이 이 이벤트를 보고 한다).
  *
  * kind별로 쓰는 필드:
- * shot(player, x1,y1 → x2,y2, zombie=맞은 좀비 또는 null), killed(player=죽인 사람, zombie, type=좀비 종류),
+ * shot(player, x1,y1 → x2,y2, zombie=처음 맞은 좀비 또는 null), hit(zombie = 관통탄이 추가로 맞힌 좀비), killed(player=죽인 사람, zombie, type=좀비 종류),
  * hurt(player, hp), died(player, zombie=마지막으로 공격한 좀비), escaped(player), revived(player, by=살린 사람),
  * exploded(zombie, x1,y1 = 폭발 위치), scream(zombie, x1,y1), wave(wave, count), exitOpened(count=열린 후보 번호),
  * pickup(player, type=아이템 종류), built(player, x1,y1=타일), broken(x1,y1=타일)
@@ -15,6 +15,11 @@ public record GameEvent(String kind, Integer player, Integer zombie, Integer hp,
 
 	public static GameEvent shot(int playerId, double x1, double y1, double x2, double y2, Integer zombieId) {
 		return new GameEvent("shot", playerId, zombieId, null, null, null, x1, y1, x2, y2, null, null);
+	}
+
+	/** 관통탄(소총)이 첫 좀비 뒤에서 추가로 맞힌 좀비. 화면이 맞은 좀비를 번쩍이게 한다. */
+	public static GameEvent hit(int zombieId) {
+		return new GameEvent("hit", null, zombieId, null, null, null, null, null, null, null, null, null);
 	}
 
 	public static GameEvent killed(int playerId, int zombieId, ZombieType type) {

@@ -580,6 +580,9 @@ function handleEvent(e: GameEventMsg): void {
       renderer.addShot(e.x1!, e.y1!, e.x2!, e.y2!, now);
       if (e.zombie !== undefined) renderer.markHit(e.zombie, now);
       break;
+    case 'hit': // 관통탄(소총)이 첫 좀비 뒤에서 추가로 맞힌 좀비
+      renderer.markHit(e.zombie!, now);
+      break;
     case 'killed': {
       renderer.addKill(e.zombie!);
       const z = codex?.zombies.find((c) => c.id === e.type);

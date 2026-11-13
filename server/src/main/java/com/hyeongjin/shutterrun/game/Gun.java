@@ -14,18 +14,21 @@ package com.hyeongjin.shutterrun.game;
  * @param spread        탄 퍼짐(라디안, ±)
  * @param knockback     맞은 좀비가 밀려나는 거리(타일)
  * @param magazine      탄창 크기
- * @param reserve       예비 탄(탄창 밖)의 최대치. 주웠을 때 이만큼 채워진다. INFINITE면 무한
+ * @param reserve       예비 탄(탄창 밖)의 최대치. 주웠을 때 이만큼 채워진다. 권총은 무한(INFINITE), 나머지는 탄창 × 8
  * @param reloadSeconds 재장전 시간(초)
+ * @param pierce        관통: 맞은 좀비에서 멈추지 않고 사거리·벽까지 줄지어 선 좀비를 모두 맞힌다
  */
 public enum Gun {
 
-	PISTOL("권총", 2, 0.35, 10, 0, 0.8, 12, Gun.INFINITE, 1.0),
-	SMG("기관단총", 3, 0.12, 9, Math.toRadians(5), 0.4, 30, 210, 1.5),
-	RIFLE("소총", 6, 0.25, 14, 0, 1.2, 5, 40, 2.0),
-	MINIGUN("미니건", 3, 0.07, 10, Math.toRadians(8), 0.3, 100, 400, 3.0);
+	PISTOL("권총", 2, 0.35, 10, 0, 0.8, 12, Gun.INFINITE, 1.0, false),
+	SMG("기관단총", 3, 0.12, 9, Math.toRadians(5), 0.4, 30, 30 * Gun.RESERVE_MAGAZINES, 1.5, false),
+	RIFLE("소총", 6, 0.25, 14, 0, 1.2, 8, 8 * Gun.RESERVE_MAGAZINES, 2.0, true),
+	MINIGUN("미니건", 3, 0.07, 10, Math.toRadians(8), 0.3, 100, 100 * Gun.RESERVE_MAGAZINES, 3.0, false);
 
 	/** 예비 탄이 무한함을 뜻하는 값 */
 	public static final int INFINITE = -1;
+	/** 권총 말고는 예비 탄을 탄창 몇 개 분량 들고 있는가 */
+	public static final int RESERVE_MAGAZINES = 8;
 
 	private final String label;
 	private final int damage;
@@ -36,9 +39,10 @@ public enum Gun {
 	private final int magazine;
 	private final int reserve;
 	private final double reloadSeconds;
+	private final boolean pierce;
 
 	Gun(String label, int damage, double interval, double range, double spread, double knockback, int magazine,
-			int reserve, double reloadSeconds) {
+			int reserve, double reloadSeconds, boolean pierce) {
 		this.label = label;
 		this.damage = damage;
 		this.interval = interval;
@@ -48,6 +52,11 @@ public enum Gun {
 		this.magazine = magazine;
 		this.reserve = reserve;
 		this.reloadSeconds = reloadSeconds;
+		this.pierce = pierce;
+	}
+
+	public boolean pierce() {
+		return pierce;
 	}
 
 	public String label() {
