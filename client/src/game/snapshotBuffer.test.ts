@@ -5,7 +5,7 @@ import { SnapshotBuffer } from './snapshotBuffer';
 const TICK_MS = 50;
 
 function snap(tick: number): Snap {
-  return { t: 'snap', tick, phase: 'PLAYING', time: tick / 20, wave: 0, exit: false, p: [], z: [] };
+  return { t: 'snap', tick, phase: 'PLAYING', time: tick / 20, wave: 0, exit: false, ex: -1, p: [], z: [], it: [], b: [], sp: [] };
 }
 
 /** tick 1..count 스냅숏을 arrival(tick)ms에 도착시킨다. */

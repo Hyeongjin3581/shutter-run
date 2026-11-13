@@ -17,7 +17,7 @@ public final class TileCollider {
 	}
 
 	/** (x, y)에서 (dx, dy)만큼 움직인 결과. 반환값은 [x, y] */
-	public static double[] move(GameMap map, double x, double y, double r, double dx, double dy) {
+	public static double[] move(Solid map, double x, double y, double r, double dx, double dy) {
 		double nx = x + dx;
 		if (dx != 0 && overlapsWall(map, nx, y, r)) {
 			nx = dx > 0
@@ -34,7 +34,7 @@ public final class TileCollider {
 	}
 
 	/** 중심 (x, y), 반지름 r인 정사각형이 벽 타일과 겹치는가 */
-	public static boolean overlapsWall(GameMap map, double x, double y, double r) {
+	public static boolean overlapsWall(Solid map, double x, double y, double r) {
 		int x0 = (int) Math.floor(x - r);
 		int x1 = (int) Math.floor(x + r);
 		int y0 = (int) Math.floor(y - r);

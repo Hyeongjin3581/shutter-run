@@ -5,7 +5,7 @@
  * 서버 스냅숏이 오면 거기 적힌 q(서버가 반영한 마지막 입력 번호)까지는 서버 위치를 믿고, q 뒤의 입력만 다시 계산한다.
  * 어긋난 만큼은 그림 위치에서 짧게 미끄러지듯 따라가게 해서(시각 보정) 캐릭터가 순간이동해 보이지 않게 한다.
  *
- * 서버 쪽 코드: TileCollider.move / overlapsWall, World.setInput(정규화), World.moveHumans(속도 × 총 배율 × DT).
+ * 서버 쪽 코드: TileCollider.move / overlapsWall, World.setInput(정규화), World.moveHumans(속도 × DT, 바리케이드도 벽).
  * 같은 double 연산 순서를 따르므로 같은 입력이면 같은 결과가 나온다(차이는 스냅숏의 소수 둘째 자리 반올림뿐).
  */
 
@@ -23,21 +23,36 @@ export interface WallMap {
   rows: string[];
 }
 
-/** 맵 문자열에서 벽('#')만 뽑은 격자. 맵 밖은 벽으로 본다(서버 GameMap.isWall과 같음). */
+/**
+ * 맵 문자열의 벽('#') + 스냅숏으로 받은 바리케이드 격자. 맵 밖은 벽으로 본다(서버 Terrain.isWall과 같음).
+ */
 export class WallGrid {
   private readonly walls: Uint8Array;
+  private readonly barricades: Uint8Array;
 
   constructor(readonly map: WallMap) {
     this.walls = new Uint8Array(map.w * map.h);
+    this.barricades = new Uint8Array(map.w * map.h);
     for (let y = 0; y < map.h; y++) {
       const row = map.rows[y] ?? '';
       for (let x = 0; x < map.w; x++) if (row[x] === '#') this.walls[y * map.w + x] = 1;
     }
   }
 
+  /** 스냅숏의 b([tx, ty, 체력%, ...])로 바리케이드를 다시 채운다. */
+  setBarricades(flat: number[]): void {
+    this.barricades.fill(0);
+    for (let i = 0; i + 2 < flat.length; i += 3) {
+      const tx = flat[i];
+      const ty = flat[i + 1];
+      if (tx >= 0 && ty >= 0 && tx < this.map.w && ty < this.map.h) this.barricades[ty * this.map.w + tx] = 1;
+    }
+  }
+
   isWall(tx: number, ty: number): boolean {
     if (tx < 0 || ty < 0 || tx >= this.map.w || ty >= this.map.h) return true;
-    return this.walls[ty * this.map.w + tx] === 1;
+    const i = ty * this.map.w + tx;
+    return this.walls[i] === 1 || this.barricades[i] === 1;
   }
 }
 

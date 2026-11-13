@@ -4,32 +4,30 @@ package com.hyeongjin.shutterrun.game;
  * 총 종류. 좀비 체력은 6이고 피해량으로 처치 발수를 맞춘다.
  * 권총 3발(피해 2) · 기관단총 2발(3) · 소총 1발(6) · 미니건 2발(3). 정수로 다루려고 체력을 6으로 두었다.
  *
+ * 권총은 처음부터 들고, 나머지 총은 좀비가 떨어뜨린 것을 주워서 얻는다(ItemType). 주운 총은 그 판에서 탈락하기 전까지 쓴다.
  * 판정은 모두 서버가 한다. 클라이언트는 "방아쇠를 당기고 있다 + 조준 각도"만 보낸다.
  * 연사 간격·탄 퍼짐의 난수·명중·넉백·탄약 차감·재장전 시간을 서버가 계산하므로 조작할 수 없다.
  *
- * @param price          크레딧 가격(권총은 기본 지급)
- * @param damage         한 발 피해
- * @param interval       발사 간격(초)
- * @param range          사거리(타일)
- * @param spread         탄 퍼짐(라디안, ±)
- * @param knockback      맞은 좀비가 밀려나는 거리(타일)
- * @param magazine       탄창 크기
- * @param reserve        한 판에 들고 시작하는 예비 탄(탄창 밖). INFINITE면 무한
- * @param reloadSeconds  재장전 시간(초)
- * @param moveMultiplier 들고 있을 때 이동속도 배율
+ * @param damage        한 발 피해
+ * @param interval      발사 간격(초)
+ * @param range         사거리(타일)
+ * @param spread        탄 퍼짐(라디안, ±)
+ * @param knockback     맞은 좀비가 밀려나는 거리(타일)
+ * @param magazine      탄창 크기
+ * @param reserve       예비 탄(탄창 밖)의 최대치. 주웠을 때 이만큼 채워진다. INFINITE면 무한
+ * @param reloadSeconds 재장전 시간(초)
  */
 public enum Gun {
 
-	PISTOL("권총", 0, 2, 0.35, 10, 0, 0.8, 12, Gun.INFINITE, 1.0, 1.0),
-	SMG("기관단총", 250, 3, 0.12, 9, Math.toRadians(5), 0.4, 30, 210, 1.5, 1.0),
-	RIFLE("소총", 500, 6, 0.45, 14, 0, 1.2, 5, 40, 2.0, 1.0),
-	MINIGUN("미니건", 800, 3, 0.07, 10, Math.toRadians(8), 0.3, 100, 400, 3.0, 0.5);
+	PISTOL("권총", 2, 0.35, 10, 0, 0.8, 12, Gun.INFINITE, 1.0),
+	SMG("기관단총", 3, 0.12, 9, Math.toRadians(5), 0.4, 30, 210, 1.5),
+	RIFLE("소총", 6, 0.25, 14, 0, 1.2, 5, 40, 2.0),
+	MINIGUN("미니건", 3, 0.07, 10, Math.toRadians(8), 0.3, 100, 400, 3.0);
 
 	/** 예비 탄이 무한함을 뜻하는 값 */
 	public static final int INFINITE = -1;
 
 	private final String label;
-	private final int price;
 	private final int damage;
 	private final double interval;
 	private final double range;
@@ -38,12 +36,10 @@ public enum Gun {
 	private final int magazine;
 	private final int reserve;
 	private final double reloadSeconds;
-	private final double moveMultiplier;
 
-	Gun(String label, int price, int damage, double interval, double range, double spread, double knockback,
-			int magazine, int reserve, double reloadSeconds, double moveMultiplier) {
+	Gun(String label, int damage, double interval, double range, double spread, double knockback, int magazine,
+			int reserve, double reloadSeconds) {
 		this.label = label;
-		this.price = price;
 		this.damage = damage;
 		this.interval = interval;
 		this.range = range;
@@ -52,15 +48,10 @@ public enum Gun {
 		this.magazine = magazine;
 		this.reserve = reserve;
 		this.reloadSeconds = reloadSeconds;
-		this.moveMultiplier = moveMultiplier;
 	}
 
 	public String label() {
 		return label;
-	}
-
-	public int price() {
-		return price;
 	}
 
 	public int damage() {
@@ -93,10 +84,6 @@ public enum Gun {
 
 	public double reloadSeconds() {
 		return reloadSeconds;
-	}
-
-	public double moveMultiplier() {
-		return moveMultiplier;
 	}
 
 	/** 모르는 이름이면 null */

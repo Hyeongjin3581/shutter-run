@@ -27,7 +27,7 @@ class CombatTest {
 	private World worldWithShooter(Gun gun) {
 		World w = new World(HALL, new Random(1));
 		Human h = w.spawn(1); // (1.5, 2.5)
-		w.equip(1, gun);
+		w.giveGun(1, gun);
 		w.setInput(1, 1, 0, 0, 0, true); // 오른쪽(각도 0)으로 방아쇠
 		assertThat(h.gun()).isEqualTo(gun);
 		return w;
@@ -37,7 +37,8 @@ class CombatTest {
 	@CsvSource({ "PISTOL, 3", "SMG, 2", "RIFLE, 1", "MINIGUN, 2" })
 	void 총마다_좀비를_죽이는_데_필요한_발수가_다르다(Gun gun, int shots) {
 		World w = worldWithShooter(gun);
-		Zombie z = w.placeZombie(6.5, 2.5, 0);
+		// 가까이 둔다: 탄이 퍼지는 총(미니건 ±8°)도 빗나가지 않는 거리(발수만 확인)
+		Zombie z = w.placeZombie(3.0, 2.5, 0);
 
 		int fired = 0;
 		double t = T;
@@ -194,22 +195,33 @@ class CombatTest {
 	}
 
 	@Test
-	void 미니건을_들면_이동속도가_절반이다() {
+	void 어떤_총을_들어도_이동속도는_같다() {
 		World normal = new World(HALL, new Random(1));
 		Human a = normal.spawn(1);
-		World slow = new World(HALL, new Random(1));
-		Human b = slow.spawn(1);
-		slow.equip(1, Gun.MINIGUN);
+		World heavy = new World(HALL, new Random(1));
+		Human b = heavy.spawn(1);
+		heavy.giveGun(1, Gun.MINIGUN);
 		normal.setInput(1, 1, 1, 0, 0, false);
-		slow.setInput(1, 1, 1, 0, 0, false);
+		heavy.setInput(1, 1, 1, 0, 0, false);
 		double x0 = a.x();
 
 		for (int i = 0; i < 10; i++) {
 			normal.step(i * Rules.DT);
-			slow.step(i * Rules.DT);
+			heavy.step(i * Rules.DT);
 		}
 
-		assertThat(b.x() - x0).isCloseTo((a.x() - x0) * Gun.MINIGUN.moveMultiplier(), within(1e-9));
+		assertThat(b.x() - x0).isCloseTo(a.x() - x0, within(1e-9));
+		assertThat(a.x() - x0).isCloseTo(Rules.PLAYER_SPEED * 10 * Rules.DT, within(1e-9));
+	}
+
+	@Test
+	void 없는_총으로는_바꿀_수_없다() {
+		World w = new World(HALL, new Random(1));
+		Human h = w.spawn(1);
+
+		assertThat(w.equip(1, Gun.RIFLE)).isFalse();
+		assertThat(h.gun()).isEqualTo(Gun.PISTOL);
+		assertThat(h.ownedMask()).isEqualTo(1);
 	}
 
 	// ---------------------------------------------------------------- 난이도
@@ -235,38 +247,36 @@ class CombatTest {
 		assertThat(Difficulty.VERY_HARD.waveInterval()).isLessThan(Difficulty.HARD.waveInterval());
 	}
 
-	@Test
-	void 매우_어려움에서는_일부_좀비가_인간_근처_매복_위치에서_나온다() {
+	@ParameterizedTest(name = "{0}: 좀비는 화면 밖 무작위 위치에서 나온다")
+	@CsvSource({ "NORMAL", "VERY_HARD" })
+	void 좀비는_사람_화면_밖_무작위_위치에서_나온다(Difficulty d) {
 		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
 		World w = new World(warehouse, new Random(7));
-		w.spawn(1);
-		w.setDifficulty(Difficulty.VERY_HARD);
-		java.util.Set<String> zTiles = new java.util.HashSet<>();
-		warehouse.zombieSpawns().forEach(t -> zTiles.add(t.x() + "," + t.y()));
+		Human h = w.spawn(1);
+		w.setDifficulty(d);
 
-		// 새로 생긴 좀비를 생긴 틱에 바로 본다(한 틱 이동량 0.2타일 미만이라 같은 타일에 있다).
-		Human h = w.humans().iterator().next();
+		// 새로 생긴 좀비를 생긴 틱에 바로 본다. 사람은 제자리에 있다.
 		int seen = 0;
-		int ambush = 0;
-		int spawned = 0;
-		for (double t = 0; t <= Difficulty.VERY_HARD.firstWaveAt() + Rules.WAVE_SPAWN_SECONDS; t += Rules.DT) {
+		java.util.Set<String> tiles = new java.util.HashSet<>();
+		for (double t = 0; t <= d.firstWaveAt() + d.waveInterval() + Rules.WAVE_SPAWN_SECONDS; t += Rules.DT) {
 			w.step(t);
 			for (Zombie z : w.zombies()) {
 				if (z.id() <= seen) {
 					continue;
 				}
-				spawned++;
-				if (!zTiles.contains((int) Math.floor(z.x()) + "," + (int) Math.floor(z.y()))) {
-					ambush++;
-					// 매복 위치도 인간 바로 옆은 아니다(길로 8걸음 이상)
-					assertThat(Math.hypot(z.x() - h.x(), z.y() - h.y())).isGreaterThan(5);
-				}
+				// 화면(카메라 범위) 밖이고, 길로 정해진 걸음 수 이상 떨어져 있다
+				boolean outside = Math.abs(z.x() - h.x()) > Rules.VIEW_HALF_WIDTH - 0.5
+						|| Math.abs(z.y() - h.y()) > Rules.VIEW_HALF_HEIGHT - 0.5;
+				assertThat(outside).as("zombie %d at %.1f,%.1f", z.id(), z.x(), z.y()).isTrue();
+				tiles.add((int) Math.floor(z.x()) + "," + (int) Math.floor(z.y()));
 			}
 			seen = w.zombies().stream().mapToInt(Zombie::id).max().orElse(seen);
+			w.zombies().removeIf(z -> true); // 출현 위치만 본다(사람에게 오지 않게)
 		}
 
-		assertThat(spawned).isPositive();
-		assertThat(ambush).isPositive().isLessThan(spawned);
+		assertThat(seen).isPositive();
+		// 정해진 출현 지점(Z 6곳)보다 훨씬 다양한 곳에서 나온다
+		assertThat(tiles.size()).isGreaterThan(warehouse.zombieSpawns().size());
 	}
 
 	// ---------------------------------------------------------------- 특수좀비
@@ -335,15 +345,18 @@ class CombatTest {
 		assertThat(ZombieType.pick(1, 1.0, 0.0)).isEqualTo(ZombieType.NORMAL);
 		assertThat(ZombieType.pick(2, 1.0, 0.0)).isEqualTo(ZombieType.RUNNER);
 		assertThat(ZombieType.pick(2, 1.0, 0.99)).isEqualTo(ZombieType.NORMAL);
-		// 4웨이브부터 러너(0.15)·부머(0.08)·탱커(0.05) 순으로 확률 구간이 쌓인다
-		assertThat(ZombieType.pick(4, 1.0, 0.16)).isIn(ZombieType.TANK, ZombieType.BOOMER);
+		// 확률 구간은 enum 순서(러너 0.12 → 탱커 0.04 → 부머 0.06 → …)로 쌓인다
+		assertThat(ZombieType.pick(4, 1.0, 0.13)).isEqualTo(ZombieType.TANK);
+		assertThat(ZombieType.pick(4, 1.0, 0.17)).isEqualTo(ZombieType.BOOMER);
+		assertThat(ZombieType.pick(2, 1.0, 0.13)).isEqualTo(ZombieType.SPITTER); // 2웨이브: 러너 다음은 스피터
 		// 매우 어려움(배율 2)에서는 특수좀비 비율이 두 배
 		assertThat(ZombieType.pick(4, 2.0, 0.5)).isNotEqualTo(ZombieType.NORMAL);
 	}
 
 	@Test
-	void 셔터는_2분_30초에_열리고_마지막_웨이브가_2배로_나온다() {
-		World w = new World(HALL, new Random(1));
+	void 셔터는_2분_30초에_열리고_그_뒤로는_좀비가_점점_많이_나온다() {
+		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
+		World w = new World(warehouse, new Random(3));
 		w.spawn(1);
 
 		w.step(Rules.EXIT_OPEN_AT - Rules.DT);
@@ -351,11 +364,46 @@ class CombatTest {
 		w.drainEvents();
 
 		w.step(Rules.EXIT_OPEN_AT);
-		List<GameEvent> events = w.drainEvents();
 		assertThat(w.isExitOpen()).isTrue();
-		assertThat(events).contains(GameEvent.exitOpened());
-		GameEvent wave = events.stream().filter(e -> e.kind().equals("wave")).findFirst().orElseThrow();
-		assertThat(wave.count()).isEqualTo(Rules.waveSize(wave.wave(), 1) * 2);
+		assertThat(w.drainEvents()).contains(GameEvent.exitOpened(w.exitIndex()));
+
+		// 열린 직후 20초와 마지막 20초에 새로 나온 좀비 수를 센다(나온 좀비는 바로 지워서 상한에 걸리지 않게)
+		int early = countSpawned(w, Rules.EXIT_OPEN_AT + Rules.DT, Rules.EXIT_OPEN_AT + 20);
+		int late = countSpawned(w, Rules.ROUND_SECONDS - 20, Rules.ROUND_SECONDS);
+		assertThat(early).isPositive();
+		assertThat(late).isGreaterThan(early * 2);
+		assertThat(w.drainEvents()).noneMatch(e -> e.kind().equals("wave")); // 웨이브 알림 대신 연속 출현
+	}
+
+	private static int countSpawned(World w, double from, double to) {
+		int count = 0;
+		for (double t = from; t < to; t += Rules.DT) {
+			w.step(t);
+			count += w.zombies().size();
+			w.zombies().clear();
+		}
+		return count;
+	}
+
+	@Test
+	void 탈출구는_후보_중_이번_판에_정해진_한_곳만_열린다() {
+		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
+		assertThat(warehouse.exitZones()).hasSize(4);
+		World w = new World(warehouse, new Random(1));
+		Human h = w.spawn(1);
+		w.setExitIndex(0);
+		GameMap.ExitZone other = warehouse.exitZones().get(1);
+		h.x = other.cx();
+		h.y = other.cy();
+
+		w.step(Rules.EXIT_OPEN_AT);
+		assertThat(h.isEscaped()).isFalse(); // 다른 후보 위에 있으면 탈출이 아니다
+
+		GameMap.ExitZone open = warehouse.exitZones().get(0);
+		h.x = open.cx();
+		h.y = open.cy();
+		w.step(Rules.EXIT_OPEN_AT + Rules.DT);
+		assertThat(h.isEscaped()).isTrue();
 	}
 
 	@Test

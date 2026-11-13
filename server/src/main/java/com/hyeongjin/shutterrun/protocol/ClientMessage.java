@@ -16,11 +16,13 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 		@JsonSubTypes.Type(value = ClientMessage.Weapon.class, name = "gun"),
 		@JsonSubTypes.Type(value = ClientMessage.Reload.class, name = "reload"),
 		@JsonSubTypes.Type(value = ClientMessage.SetDifficulty.class, name = "difficulty"),
+		@JsonSubTypes.Type(value = ClientMessage.SelectMap.class, name = "map"),
+		@JsonSubTypes.Type(value = ClientMessage.Build.class, name = "build"),
 })
 public sealed interface ClientMessage {
 
 	/**
-	 * 방 입장. token: 재접속용(방 안에서만 의미), profile: 크레딧·보유 총을 찾는 프로필 토큰(브라우저 localStorage).
+	 * 방 입장. token: 재접속용(방 안에서만 의미), profile: 크레딧 기록을 찾는 프로필 토큰(브라우저 localStorage).
 	 */
 	record Join(String room, String name, String token, String profile) implements ClientMessage {
 	}
@@ -40,7 +42,7 @@ public sealed interface ClientMessage {
 	record Input(long seq, double mx, double my, double aim, boolean fire) implements ClientMessage {
 	}
 
-	/** 총 고르기. 보유한 총이면 바꿔 들고, 없으면 크레딧으로 사서 든다. */
+	/** 총 바꾸기(1~4 키). 이번 판에 주운 총만 들 수 있다. */
 	record Weapon(String gun) implements ClientMessage {
 	}
 
@@ -50,5 +52,13 @@ public sealed interface ClientMessage {
 
 	/** 난이도 고르기(방장, 대기실에서만) */
 	record SetDifficulty(String level) implements ClientMessage {
+	}
+
+	/** 맵 고르기(방장, 대기실에서만). map: 맵 id */
+	record SelectMap(String map) implements ClientMessage {
+	}
+
+	/** 바라보는 칸에 바리케이드 세우기(F 키) */
+	record Build() implements ClientMessage {
 	}
 }

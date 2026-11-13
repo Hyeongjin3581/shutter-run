@@ -133,7 +133,7 @@ export class GameConnection {
     return seq;
   }
 
-  /** 총 고르기(없으면 서버가 크레딧으로 구매) */
+  /** 총 바꾸기(이번 판에 주운 총만) */
   selectGun(gun: GunId): void {
     this.send({ t: 'gun', gun });
   }
@@ -145,6 +145,16 @@ export class GameConnection {
   /** 난이도(방장만, 대기실에서) */
   setDifficulty(level: DifficultyId): void {
     this.send({ t: 'difficulty', level });
+  }
+
+  /** 맵 고르기(방장, 대기실) */
+  selectMap(map: string): void {
+    this.send({ t: 'map', map });
+  }
+
+  /** 바라보는 칸에 바리케이드 세우기 */
+  build(): void {
+    this.send({ t: 'build' });
   }
 
   private scheduleReconnect(): void {

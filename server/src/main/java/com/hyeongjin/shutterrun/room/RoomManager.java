@@ -1,5 +1,7 @@
 package com.hyeongjin.shutterrun.room;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -36,7 +38,7 @@ public class RoomManager {
 	private final MessageCodec codec;
 	private final ProfileService profiles;
 	private final int maxRooms;
-	private final GameMap map;
+	private final List<GameMap> maps;
 	private final ScheduledExecutorService ticker;
 	private final Map<String, Entry> rooms = new ConcurrentHashMap<>();
 
@@ -50,13 +52,14 @@ public class RoomManager {
 	}
 
 	public RoomManager(MessageCodec codec, ProfileService profiles, @Value("${app.rooms.max:10}") int maxRooms,
-			@Value("${app.map:maps/warehouse.json}") String mapResource) {
+			@Value("${app.maps:maps/warehouse.json,maps/subway.json}") String mapResources) {
 		this.codec = codec;
 		this.profiles = profiles;
 		this.maxRooms = maxRooms;
 		// 맵은 서버가 뜰 때 한 번 읽고 검증한다. 잘못된 맵이면 여기서 예외가 나서 서버가 뜨지 않는다.
-		// GameMap은 불변이라 모든 방이 같은 객체를 공유한다.
-		this.map = MapLoader.loadResource(mapResource);
+		// GameMap은 불변이라 모든 방이 같은 객체를 공유한다. 첫 번째 맵이 방의 기본 맵이다.
+		this.maps = Arrays.stream(mapResources.split(",")).map(String::trim).filter(s -> !s.isEmpty())
+				.map(MapLoader::loadResource).toList();
 		int threads = Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors()));
 		this.ticker = Executors.newScheduledThreadPool(threads, namedDaemonThreads("room-tick-"));
 	}
@@ -79,7 +82,7 @@ public class RoomManager {
 			code = RoomCodes.generate();
 		} while (rooms.containsKey(code));
 
-		Room room = new Room(code, solo, codec, map, profiles, this::onRoomClosed);
+		Room room = new Room(code, solo, codec, maps, profiles, this::onRoomClosed);
 		Entry entry = new Entry(room);
 		rooms.put(code, entry);
 		entry.future = ticker.scheduleAtFixedRate(room::tick, Room.TICK_MILLIS, Room.TICK_MILLIS, TimeUnit.MILLISECONDS);
@@ -98,9 +101,9 @@ public class RoomManager {
 		return rooms.size();
 	}
 
-	/** 도감용: 서버가 쓰는 맵 */
-	public GameMap map() {
-		return map;
+	/** 도감용: 고를 수 있는 맵 */
+	public List<GameMap> maps() {
+		return maps;
 	}
 
 	/** Room.close()에서 불린다(틱 스레드). 자기 자신의 반복 실행을 취소하는 것은 안전하다. */

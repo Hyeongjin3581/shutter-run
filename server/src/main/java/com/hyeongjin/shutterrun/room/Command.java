@@ -28,7 +28,7 @@ public sealed interface Command {
 	record Input(ClientConnection conn, long seq, double mx, double my, double aim, boolean fire) implements Command {
 	}
 
-	/** 총 고르기(없으면 구매). gun이 null이면 모르는 총 이름 */
+	/** 총 바꾸기(이번 판에 주운 총만). gun이 null이면 모르는 총 이름 */
 	record Weapon(ClientConnection conn, Gun gun) implements Command {
 	}
 
@@ -38,5 +38,13 @@ public sealed interface Command {
 
 	/** 난이도 바꾸기(방장, 대기실). level이 null이면 모르는 이름 */
 	record SetDifficulty(ClientConnection conn, Difficulty level) implements Command {
+	}
+
+	/** 맵 바꾸기(방장, 대기실). mapId가 없는 맵이면 무시 */
+	record SelectMap(ClientConnection conn, String mapId) implements Command {
+	}
+
+	/** 바리케이드 세우기 */
+	record Build(ClientConnection conn) implements Command {
 	}
 }

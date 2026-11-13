@@ -3,6 +3,10 @@
 
 export type GunId = 'PISTOL' | 'SMG' | 'RIFLE' | 'MINIGUN';
 export type DifficultyId = 'NORMAL' | 'HARD' | 'VERY_HARD';
+export type ItemId = 'SMG' | 'RIFLE' | 'MINIGUN' | 'MEDKIT' | 'AMMO' | 'BARRICADE';
+
+/** 서버 Gun enum 순서. 스냅숏의 o(가진 총 비트)를 풀 때 쓴다. */
+export const GUN_ORDER: GunId[] = ['PISTOL', 'SMG', 'RIFLE', 'MINIGUN'];
 
 export type ClientMsg =
   | { t: 'join'; room: string; name: string; token: string | null; profile: string | null }
@@ -11,12 +15,16 @@ export type ClientMsg =
   | { t: 'in'; seq: number; mx: number; my: number; aim: number; fire: boolean }
   | { t: 'gun'; gun: GunId }
   | { t: 'reload' }
-  | { t: 'difficulty'; level: DifficultyId };
+  | { t: 'difficulty'; level: DifficultyId }
+  | { t: 'map'; map: string }
+  | { t: 'build' };
 
+/** color: 플레이어 색 번호(0~7). 방 안에서 겹치지 않는다. */
 export interface LobbyPlayer {
   id: number;
   name: string;
   conn: boolean;
+  color: number;
 }
 
 export interface MapView {
@@ -25,12 +33,13 @@ export interface MapView {
   w: number;
   h: number;
   rows: string[];
+  /** 탈출구 후보 [x, y, w, h]. 셔터가 열릴 때 이 중 하나(snap.ex)가 공개된다. */
+  exits: [number, number, number, number][];
 }
 
 export interface GunInfo {
   id: GunId;
   label: string;
-  price: number;
   damage: number;
   interval: number;
   range: number;
@@ -38,8 +47,14 @@ export interface GunInfo {
   /** -1이면 예비 탄 무한 */
   reserve: number;
   reload: number;
-  /** 들고 있을 때 이동속도 배율 */
-  move: number;
+}
+
+export interface ItemInfo {
+  id: ItemId;
+  label: string;
+  description: string;
+  /** 일반 좀비 한 마리가 떨어뜨릴 확률 */
+  chance: number;
 }
 
 export interface DifficultyInfo {
@@ -55,13 +70,18 @@ export interface Rules {
   playerHp: number;
   zombieHp: number;
   exitOpenAt: number;
+  reviveRadius: number;
+  reviveSeconds: number;
+  maxBarricades: number;
   guns: GunInfo[];
+  /** 서버 ItemType 순서 = 스냅숏 it의 아이템 코드 */
+  items: ItemInfo[];
   difficulties: DifficultyInfo[];
 }
 
 export type Phase = 'LOBBY' | 'COUNTDOWN' | 'PLAYING' | 'RESULT';
 
-/** s: A(살아 있음), D(연결 끊김), I(탈락), E(탈출) */
+/** s: A(살아 있음), D(연결 끊김), I(쓰러짐 — 동료가 살릴 수 있음), E(탈출) */
 export interface SnapPlayer {
   id: number;
   x: number;
@@ -78,6 +98,12 @@ export interface SnapPlayer {
   rl: number;
   /** 서버가 이 위치까지 반영한 이 플레이어의 마지막 입력 번호(-1이면 아직 없음). 내 캐릭터 예측 보정에 쓴다. */
   q: number;
+  /** 가진 총 비트(bit i = GUN_ORDER[i]) */
+  o: number;
+  /** 들고 있는 바리케이드 수 */
+  w: number;
+  /** 쓰러진 사람의 소생 진행(0~100) */
+  rv: number;
 }
 
 export interface Snap {
@@ -87,15 +113,36 @@ export interface Snap {
   time: number;
   wave: number;
   exit: boolean;
+  /** 열린 탈출구 후보 번호(열리기 전 -1) */
+  ex: number;
   p: SnapPlayer[];
-  /** 좀비: [id, x, y, 종류, id, x, y, 종류, ...] (종류: 0 일반, 1 러너, 2 탱커, 3 부머) */
+  /** 좀비: [id, x, y, 종류, 상태, ...] (상태 비트: 1 비명으로 빨라짐, 2 돌진 준비, 4 돌진 중) */
   z: number[];
+  /** 아이템: [id, x, y, 종류, ...] (종류 = rules.items 순서) */
+  it: number[];
+  /** 바리케이드: [tx, ty, 체력%, ...] */
+  b: number[];
+  /** 스피터 침: [x, y, ...] */
+  sp: number[];
 }
 
 export interface GameEventMsg {
   t: 'event';
   tick: number;
-  kind: 'shot' | 'killed' | 'hurt' | 'died' | 'escaped' | 'exploded' | 'wave' | 'exitOpened';
+  kind:
+    | 'shot'
+    | 'killed'
+    | 'hurt'
+    | 'died'
+    | 'escaped'
+    | 'revived'
+    | 'exploded'
+    | 'scream'
+    | 'wave'
+    | 'exitOpened'
+    | 'pickup'
+    | 'built'
+    | 'broken';
   type?: string;
   player?: number;
   zombie?: number;
@@ -106,6 +153,8 @@ export interface GameEventMsg {
   y1?: number;
   x2?: number;
   y2?: number;
+  /** revived: 살려 준 사람 */
+  by?: number;
 }
 
 export interface ResultPlayer {
@@ -125,11 +174,11 @@ export type ServerMsg =
       room: string;
       solo: boolean;
       host: number;
-      map: MapView;
+      maps: MapView[];
       rules: Rules;
     }
-  | { t: 'lobby'; phase: Phase; host: number; difficulty: DifficultyId; players: LobbyPlayer[] }
-  | { t: 'me'; credits: number; owned: GunId[]; gun: GunId }
+  | { t: 'lobby'; phase: Phase; host: number; difficulty: DifficultyId; map: string; players: LobbyPlayer[] }
+  | { t: 'me'; credits: number }
   | Snap
   | GameEventMsg
   | { t: 'result'; winner: 'HUMANS' | 'ZOMBIES'; players: ResultPlayer[] }

@@ -10,6 +10,7 @@ import java.util.Arrays;
  * 2주 차 측정 주제다.
  *
  * 이동은 8방향이고 대각선도 1걸음으로 센다. 대각선은 양옆 두 칸이 모두 비어 있을 때만 허용한다(벽 모서리를 뚫지 않게).
+ * 벽 판정은 Solid로 받는다. 바리케이드까지 벽으로 보는 흐름장과, 고정 벽만 보는 흐름장을 같은 코드로 만든다.
  */
 public final class FlowField {
 
@@ -20,31 +21,43 @@ public final class FlowField {
 	static final int[] DY = { 0, 0, 1, -1, 1, -1, 1, -1 };
 
 	private final GameMap map;
+	private final Solid solid;
 	private final int[] dist;
 	private final int[] queue;
 	private int[] lastSources = new int[0];
+	private int lastVersion = Integer.MIN_VALUE;
 	private int recomputeCount;
 
 	public FlowField(GameMap map) {
+		this(map, map);
+	}
+
+	public FlowField(GameMap map, Solid solid) {
 		this.map = map;
+		this.solid = solid;
 		this.dist = new int[map.width() * map.height()];
 		this.queue = new int[map.width() * map.height()];
 		Arrays.fill(dist, UNREACHABLE);
 	}
 
 	/**
-	 * 출발 타일 목록(타일 인덱스)이 지난번과 다를 때만 다시 계산한다.
+	 * 출발 타일 목록(타일 인덱스)이나 지형 버전이 지난번과 다를 때만 다시 계산한다.
 	 * 인간이 한 타일 안에서 움직이는 동안은 결과가 같으므로 재계산하지 않는다.
 	 *
 	 * @return 다시 계산했으면 true
 	 */
 	public boolean update(int[] sourceTiles) {
+		return update(sourceTiles, 0);
+	}
+
+	public boolean update(int[] sourceTiles, int terrainVersion) {
 		int[] sorted = sourceTiles.clone();
 		Arrays.sort(sorted);
-		if (Arrays.equals(sorted, lastSources)) {
+		if (Arrays.equals(sorted, lastSources) && terrainVersion == lastVersion) {
 			return false;
 		}
 		lastSources = sorted;
+		lastVersion = terrainVersion;
 		compute(sorted);
 		recomputeCount++;
 		return true;
@@ -83,11 +96,11 @@ public final class FlowField {
 
 	/** (cx, cy)에서 이웃 (nx, ny)로 한 걸음 갈 수 있는가. 대각선은 양옆이 모두 비어 있어야 한다. */
 	public boolean canStep(int cx, int cy, int nx, int ny) {
-		if (map.isWall(nx, ny)) {
+		if (solid.isWall(nx, ny)) {
 			return false;
 		}
 		if (nx != cx && ny != cy) {
-			return !map.isWall(nx, cy) && !map.isWall(cx, ny);
+			return !solid.isWall(nx, cy) && !solid.isWall(cx, ny);
 		}
 		return true;
 	}

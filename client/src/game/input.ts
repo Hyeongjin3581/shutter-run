@@ -25,12 +25,15 @@ export class InputController {
   onGunKey: (index: number) => void = () => {};
   /** R 키(재장전) */
   onReload: () => void = () => {};
+  /** F 키(바리케이드 세우기) */
+  onBuild: () => void = () => {};
 
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
       if (isTyping(e.target)) return;
       if (e.code in GUN_KEYS && !e.repeat) this.onGunKey(GUN_KEYS[e.code]);
       if (e.code === 'KeyR' && !e.repeat && this.enabled) this.onReload();
+      if (e.code === 'KeyF' && !e.repeat && this.enabled) this.onBuild();
       if (!this.enabled) return;
       if (GAME_KEYS.has(e.code)) e.preventDefault(); // 방향키·스페이스로 페이지가 스크롤되지 않게
       this.pressed.add(e.code);

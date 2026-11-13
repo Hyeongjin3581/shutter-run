@@ -19,8 +19,35 @@ public final class Rules {
 	/** 시작 직후 이 시간 동안은 피해를 입지 않는다. */
 	public static final double SPAWN_PROTECTION_SECONDS = 3.0;
 
-	/** 탈출 셔터가 열리는 시각. 이때 마지막 웨이브가 평소의 2배로 나온다. */
+	/**
+	 * 탈출 셔터가 열리는 시각. 이때 맵의 탈출구 후보 중 이번 판에 정해진 한 곳이 공개된다.
+	 * 열린 뒤에는 웨이브 대신 좀비가 끊임없이 나오고, 시간이 지날수록 점점 많아진다(탈출 러시).
+	 */
 	public static final double EXIT_OPEN_AT = 150.0;
+	/** 탈출 러시: 초당 출현 수 = (RUSH_BASE + RUSH_GROWTH × 열린 뒤 지난 초) × 인원 배율 × 난이도 배율 */
+	public static final double RUSH_BASE = 0.4;
+	public static final double RUSH_GROWTH = 0.05;
+
+	/** 소생: 쓰러진 동료 곁(이 거리 안)에 이 시간 동안 머물면 살아난다. 떠나면 처음부터 다시. */
+	public static final double REVIVE_RADIUS = 1.2;
+	public static final double REVIVE_SECONDS = 5.0;
+	/** 소생하면 이 체력으로 일어나고, 잠깐 무적이다. */
+	public static final int REVIVE_HP = 2;
+	public static final double REVIVE_INVULNERABLE_SECONDS = 2.0;
+
+	/** 아이템: 이 거리 안에 들어오면 줍는다. 바닥에 이 시간 동안 남는다. */
+	public static final double PICKUP_RADIUS = 0.7;
+	public static final double ITEM_LIFETIME = 40.0;
+	public static final int MAX_ITEMS = 60;
+
+	/** 바리케이드: 체력(좀비 1마리가 이 초 동안 때리면 부서짐), 들 수 있는 최대 개수, 설치 거리 */
+	public static final double BARRICADE_HP = 6.0;
+	public static final int MAX_BARRICADES_HELD = 20;
+	public static final double BARRICADE_PLACE_DISTANCE = 1.1;
+
+	/** 출현 위치: 사람 화면에 보이는 범위(카메라 가로 20타일 기준, 여유 포함) 안에는 좀비를 만들지 않는다. */
+	public static final double VIEW_HALF_WIDTH = 11;
+	public static final double VIEW_HALF_HEIGHT = 8;
 
 	public static final double ZOMBIE_RADIUS = 0.35;
 	public static final int ZOMBIE_HP = 6;
@@ -38,10 +65,10 @@ public final class Rules {
 	public static final double WAVE_INTERVAL = 20.0;
 	/** 한 웨이브를 이 시간에 걸쳐 나눠서 내보낸다(한꺼번에 튀어나오지 않게). */
 	public static final double WAVE_SPAWN_SECONDS = 2.0;
-	/** 출현 지점에서 이 거리 안에 인간이 있으면 그 지점은 건너뛴다(눈앞에서 갑자기 생기지 않게). */
+	/** 예비 출현 지점(Z)에서 이 거리 안에 인간이 있으면 그 지점은 건너뛴다(눈앞에서 갑자기 생기지 않게). */
 	public static final double SPAWN_SAFE_DISTANCE = 6.0;
 
-	/** 크레딧: 좀비를 마지막으로 맞혀 죽인 사람이 받는다. */
+	/** 크레딧(기록용 점수): 좀비를 마지막으로 맞혀 죽인 사람이 받는다. */
 	public static final int CREDITS_PER_KILL = 10;
 	public static final int CREDITS_ESCAPE_BONUS = 50;
 

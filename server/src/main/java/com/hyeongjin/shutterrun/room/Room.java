@@ -21,7 +21,11 @@ import com.hyeongjin.shutterrun.game.GameEvent;
 import com.hyeongjin.shutterrun.game.GameMap;
 import com.hyeongjin.shutterrun.game.Gun;
 import com.hyeongjin.shutterrun.game.Human;
+import com.hyeongjin.shutterrun.game.Item;
+import com.hyeongjin.shutterrun.game.ItemType;
 import com.hyeongjin.shutterrun.game.Rules;
+import com.hyeongjin.shutterrun.game.Spit;
+import com.hyeongjin.shutterrun.game.Terrain;
 import com.hyeongjin.shutterrun.game.World;
 import com.hyeongjin.shutterrun.game.Zombie;
 import com.hyeongjin.shutterrun.game.ZombieType;
@@ -63,7 +67,8 @@ public final class Room {
 	private final ProfileService profiles;
 	private final Consumer<Room> onClose;
 	private final Queue<Command> inbox = new ConcurrentLinkedQueue<>();
-	private final ServerMessage.MapView mapView;
+	private final List<GameMap> maps;
+	private final List<ServerMessage.MapView> mapViews;
 	private final ServerMessage.RulesView rulesView;
 
 	// 다른 스레드에서 읽는 값 (쓰기는 틱 스레드 또는 close 한 번)
@@ -74,7 +79,8 @@ public final class Room {
 
 	// 틱 스레드 전용 상태
 	private final Map<Integer, Player> players = new LinkedHashMap<>(); // 입장 순서 유지 → 방장 승계 순서
-	private final World world;
+	/** 지금 고른 맵의 게임 상태. 방장이 대기실에서 맵을 바꾸면 새로 만든다. */
+	private World world;
 	private RoomPhase phase = RoomPhase.LOBBY;
 	private Difficulty difficulty = Difficulty.NORMAL;
 	private long playStartTick; // PLAYING이 시작되는(카운트다운이 끝나는) 틱
@@ -87,10 +93,16 @@ public final class Room {
 	private final Set<Player> profileDirty = new HashSet<>();
 
 	public Room(String id, MessageCodec codec, GameMap map, ProfileService profiles, Consumer<Room> onClose) {
-		this(id, false, codec, map, profiles, onClose);
+		this(id, false, codec, List.of(map), profiles, onClose);
 	}
 
 	public Room(String id, boolean solo, MessageCodec codec, GameMap map, ProfileService profiles,
+			Consumer<Room> onClose) {
+		this(id, solo, codec, List.of(map), profiles, onClose);
+	}
+
+	/** maps: 고를 수 있는 맵(첫 번째가 기본) */
+	public Room(String id, boolean solo, MessageCodec codec, List<GameMap> maps, ProfileService profiles,
 			Consumer<Room> onClose) {
 		this.id = id;
 		this.solo = solo;
@@ -98,13 +110,18 @@ public final class Room {
 		this.codec = codec;
 		this.profiles = profiles;
 		this.onClose = onClose;
-		this.world = new World(map);
-		this.mapView = new ServerMessage.MapView(map.id(), map.name(), map.width(), map.height(), map.rows());
+		this.maps = List.copyOf(maps);
+		this.world = new World(this.maps.get(0));
+		this.mapViews = this.maps.stream().map(Room::mapView).toList();
 		this.rulesView = new ServerMessage.RulesView(TICK_RATE, Rules.PLAYER_RADIUS, Rules.PLAYER_SPEED,
-				Rules.ROUND_SECONDS, Rules.PLAYER_HP, Rules.ZOMBIE_HP, Rules.EXIT_OPEN_AT,
+				Rules.ROUND_SECONDS, Rules.PLAYER_HP, Rules.ZOMBIE_HP, Rules.EXIT_OPEN_AT, Rules.REVIVE_RADIUS,
+				Rules.REVIVE_SECONDS, Rules.MAX_BARRICADES_HELD,
 				Arrays.stream(Gun.values())
-						.map(g -> new ServerMessage.GunView(g.name(), g.label(), g.price(), g.damage(), g.interval(),
-								g.range(), g.magazine(), g.reserve(), g.reloadSeconds(), g.moveMultiplier()))
+						.map(g -> new ServerMessage.GunView(g.name(), g.label(), g.damage(), g.interval(), g.range(),
+								g.magazine(), g.reserve(), g.reloadSeconds()))
+						.toList(),
+				Arrays.stream(ItemType.values())
+						.map(t -> new ServerMessage.ItemView(t.name(), t.label(), t.description(), t.chance()))
 						.toList(),
 				Arrays.stream(Difficulty.values())
 						.map(d -> new ServerMessage.DifficultyView(d.name(), d.label()))
@@ -189,7 +206,7 @@ public final class Room {
 			if (phase == RoomPhase.COUNTDOWN || phase == RoomPhase.PLAYING) {
 				for (GameEvent e : events) {
 					broadcast(new ServerMessage.Event(currentTick, e.kind(), e.player(), e.zombie(), e.hp(), e.wave(),
-							e.count(), e.x1(), e.y1(), e.x2(), e.y2(), e.type()));
+							e.count(), e.x1(), e.y1(), e.x2(), e.y2(), e.type(), e.by()));
 				}
 				broadcast(snapshot());
 			}
@@ -225,6 +242,8 @@ public final class Room {
 					}
 				}
 				case Command.SetDifficulty d -> handleDifficulty(d);
+				case Command.SelectMap m -> handleMap(m);
+				case Command.Build b -> handleBuild(b);
 			}
 		}
 	}
@@ -270,7 +289,7 @@ public final class Room {
 
 		List<String> taken = players.values().stream().map(p -> p.name).toList();
 		Player player = new Player(nextPlayerId++, Nicknames.uniquify(name.get(), taken),
-				UUID.randomUUID().toString(), conn, profile);
+				UUID.randomUUID().toString(), freeColor(), conn, profile);
 		players.put(player.id, player);
 		if (hostId == 0) {
 			hostId = player.id;
@@ -309,7 +328,7 @@ public final class Room {
 		if (phase != RoomPhase.LOBBY) {
 			return;
 		}
-		// 지금 접속 중인 사람만 캐릭터를 만든다. 들고 들어가는 총은 마지막으로 고른 총. 탄약은 모든 총이 가득 찬 상태로 시작.
+		// 지금 접속 중인 사람만 캐릭터를 만든다. 모두 권총만 들고 시작하고, 다른 총은 좀비가 떨어뜨린 것을 줍는다.
 		world.clear();
 		world.setDifficulty(difficulty);
 		for (Player each : players.values()) {
@@ -317,7 +336,6 @@ public final class Room {
 			each.earned = 0;
 			if (each.isConnected()) {
 				world.spawn(each.id);
-				world.equip(each.id, each.owned.contains(each.selected) ? each.selected : Gun.PISTOL);
 			}
 		}
 		phase = RoomPhase.COUNTDOWN;
@@ -333,36 +351,59 @@ public final class Room {
 		}
 	}
 
-	/**
-	 * 총 고르기. 보유한 총이면 바꿔 들고, 없으면 크레딧이 충분할 때 사서 바로 든다.
-	 * 대기실에서도 살 수 있다(다음 판에 들고 들어간다). 탈락한 상태에서는 살 수는 있지만 이번 판에 들 수는 없다.
-	 */
+	/** 총 바꾸기. 이번 판에 주운 총만 들 수 있다(가진 총은 스냅숏의 o로 화면에 보인다). */
 	private void handleWeapon(Command.Weapon w) {
 		Player p = findByConn(w.conn());
 		if (p == null) {
 			return;
 		}
 		Gun gun = w.gun();
-		if (gun == null) {
-			send(p.conn, new ServerMessage.ErrorMessage("UNKNOWN_GUN", "없는 총입니다"));
+		Human h = world.human(p.id);
+		if (gun == null || h == null || !h.isTargetable()) {
 			return;
 		}
-		if (!p.owned.contains(gun)) {
-			if (p.credits < gun.price()) {
-				send(p.conn, new ServerMessage.ErrorMessage("NOT_ENOUGH_CREDITS",
-						gun.label() + "은(는) " + gun.price() + " 크레딧이 필요합니다 (보유 " + p.credits + ")"));
-				return;
-			}
-			p.credits -= gun.price();
-			p.owned.add(gun);
-			profileDirty.add(p);
+		if (!world.equip(p.id, gun)) {
+			send(p.conn, new ServerMessage.ErrorMessage("GUN_NOT_OWNED",
+					gun.label() + "은(는) 아직 없습니다 — 좀비가 떨어뜨린 것을 주우세요"));
 		}
-		p.selected = gun;
+	}
+
+	/** 바리케이드 세우기. 못 세우면 이유를 알려 준다. */
+	private void handleBuild(Command.Build b) {
+		Player p = findByConn(b.conn());
+		if (p == null || phase != RoomPhase.PLAYING) {
+			return;
+		}
 		Human h = world.human(p.id);
-		if (h != null && h.isTargetable()) {
-			world.equip(p.id, gun);
+		if (h == null || !h.isTargetable()) {
+			return;
 		}
-		send(p.conn, me(p));
+		if (h.barricades() <= 0) {
+			send(p.conn, new ServerMessage.ErrorMessage("NO_BARRICADE", "바리케이드가 없습니다 — 좀비가 떨어뜨린 것을 주우세요"));
+		} else if (!world.placeBarricade(p.id)) {
+			send(p.conn, new ServerMessage.ErrorMessage("BUILD_BLOCKED", "그 자리에는 세울 수 없습니다"));
+		}
+	}
+
+	/** 맵은 방장만, 대기실에서만 바꿀 수 있다. 바꾸면 그 맵으로 게임 상태를 새로 만든다. */
+	private void handleMap(Command.SelectMap m) {
+		Player p = findByConn(m.conn());
+		if (p == null) {
+			return;
+		}
+		if (p.id != hostId) {
+			send(p.conn, new ServerMessage.ErrorMessage("NOT_HOST", "방장만 맵을 바꿀 수 있습니다"));
+			return;
+		}
+		if (phase != RoomPhase.LOBBY) {
+			return;
+		}
+		for (GameMap map : maps) {
+			if (map.id().equals(m.mapId()) && map != world.map()) {
+				world = new World(map);
+				lobbyDirty = true;
+			}
+		}
 	}
 
 	/** 난이도는 방장만, 대기실에서만 바꿀 수 있다. */
@@ -382,7 +423,7 @@ public final class Room {
 		lobbyDirty = true;
 	}
 
-	/** 이번 틱 게임 이벤트의 후처리: 크레딧 지급, 탈락 시 총 잃기. 바뀐 프로필은 틱 끝에 한 번에 저장 큐로 보낸다. */
+	/** 이번 틱 게임 이벤트의 후처리: 크레딧(기록) 지급. 바뀐 프로필은 틱 끝에 한 번에 저장 큐로 보낸다. */
 	private void applyEvents(List<GameEvent> events) {
 		for (GameEvent e : events) {
 			Player p = e.player() == null ? null : players.get(e.player());
@@ -401,10 +442,6 @@ public final class Room {
 				case "escaped" -> {
 					p.credits += Rules.CREDITS_ESCAPE_BONUS;
 					p.earned += Rules.CREDITS_ESCAPE_BONUS;
-					profileDirty.add(p);
-				}
-				case "died" -> {
-					p.loseGuns();
 					profileDirty.add(p);
 				}
 				default -> {
@@ -551,19 +588,35 @@ public final class Room {
 	// ---------------------------------------------------------------- 메시지 만들기·보내기
 
 	private ServerMessage.Welcome welcome(Player p) {
-		return new ServerMessage.Welcome(p.id, p.token, p.profileToken, id, solo, hostId, mapView, rulesView);
+		return new ServerMessage.Welcome(p.id, p.token, p.profileToken, id, solo, hostId, mapViews, rulesView);
+	}
+
+	static ServerMessage.MapView mapView(GameMap map) {
+		List<int[]> exits = map.exitZones().stream().map(z -> new int[] { z.x(), z.y(), z.w(), z.h() }).toList();
+		return new ServerMessage.MapView(map.id(), map.name(), map.width(), map.height(), map.rows(), exits);
 	}
 
 	private ServerMessage.Me me(Player p) {
-		return new ServerMessage.Me(p.credits, p.ownedNames(), p.selected.name());
+		return new ServerMessage.Me(p.credits);
+	}
+
+	/** 방에 있는 사람이 쓰지 않는 가장 작은 색 번호 */
+	private int freeColor() {
+		for (int c = 0; c < MAX_PLAYERS; c++) {
+			final int color = c;
+			if (players.values().stream().noneMatch(p -> p.color == color)) {
+				return c;
+			}
+		}
+		return 0;
 	}
 
 	private ServerMessage.Lobby lobbyMessage() {
 		List<ServerMessage.LobbyPlayer> list = new ArrayList<>(players.size());
 		for (Player p : players.values()) {
-			list.add(new ServerMessage.LobbyPlayer(p.id, p.name, p.isConnected()));
+			list.add(new ServerMessage.LobbyPlayer(p.id, p.name, p.isConnected(), p.color));
 		}
-		return new ServerMessage.Lobby(phase.name(), hostId, difficulty.name(), list);
+		return new ServerMessage.Lobby(phase.name(), hostId, difficulty.name(), world.map().id(), list);
 	}
 
 	private ServerMessage.Snapshot snapshot() {
@@ -571,18 +624,42 @@ public final class Room {
 		for (Human h : world.humans()) {
 			Player p = players.get(h.playerId());
 			String state = h.isEscaped() ? "E" : h.isDead() ? "I" : p != null && p.isConnected() ? "A" : "D";
+			int revive = h.isDead() ? (int) Math.round(h.reviveProgress() / Rules.REVIVE_SECONDS * 100) : 0;
 			list.add(new ServerMessage.SnapPlayer(h.playerId(), round2(h.x()), round2(h.y()), round2(h.aim()), state,
-					h.hp(), h.gun().name(), h.magazine(), h.reserveAmmo(), h.isReloading() ? 1 : 0, h.lastSeq()));
+					h.hp(), h.gun().name(), h.magazine(), h.reserveAmmo(), h.isReloading() ? 1 : 0, h.lastSeq(),
+					h.ownedMask(), h.barricades(), revive));
 		}
-		List<Number> z = new ArrayList<>(world.zombies().size() * 4);
+		double time = roundTime();
+		List<Number> z = new ArrayList<>(world.zombies().size() * 5);
 		for (Zombie zombie : world.zombies()) {
 			z.add(zombie.id());
 			z.add(round2(zombie.x()));
 			z.add(round2(zombie.y()));
 			z.add(zombie.type().ordinal());
+			z.add(zombie.flags(time));
 		}
-		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(roundTime()), world.wave(),
-				world.isExitOpen(), list, z);
+		List<Number> it = new ArrayList<>(world.items().size() * 4);
+		for (Item item : world.items()) {
+			it.add(item.id());
+			it.add(item.x());
+			it.add(item.y());
+			it.add(item.type().ordinal());
+		}
+		Terrain terrain = world.terrain();
+		int w = world.map().width();
+		List<Integer> b = new ArrayList<>(terrain.barricades().size() * 3);
+		for (int index : terrain.barricades()) {
+			b.add(index % w);
+			b.add(index / w);
+			b.add((int) Math.ceil(terrain.barricadeHealth(index) * 100));
+		}
+		List<Double> sp = new ArrayList<>(world.spits().size() * 2);
+		for (Spit s : world.spits()) {
+			sp.add(round2(s.x()));
+			sp.add(round2(s.y()));
+		}
+		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(time), world.wave(), world.isExitOpen(),
+				world.isExitOpen() ? world.exitIndex() : -1, list, z, it, b, sp);
 	}
 
 	/** 전송량을 줄이기 위해 소수 둘째 자리까지만 보낸다(설계 문서 5.2). */

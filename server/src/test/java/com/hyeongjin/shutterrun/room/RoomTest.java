@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 import com.hyeongjin.shutterrun.game.GameMap;
 import com.hyeongjin.shutterrun.game.Gun;
 import com.hyeongjin.shutterrun.game.Human;
+import com.hyeongjin.shutterrun.game.ItemType;
 import com.hyeongjin.shutterrun.game.Rules;
 import com.hyeongjin.shutterrun.game.World;
 import com.hyeongjin.shutterrun.game.MapLoader;
@@ -180,7 +181,7 @@ class RoomTest {
 	void welcome에_맵과_규칙이_들어_있다() {
 		FakeConnection a = join("a", "형진");
 
-		JsonNode map = a.last("welcome").get("map");
+		JsonNode map = a.last("welcome").get("maps").get(0);
 		assertThat(map.get("w").asInt()).isEqualTo(MAP.width());
 		assertThat(map.get("rows").size()).isEqualTo(MAP.height());
 		assertThat(a.last("welcome").get("rules").get("tickRate").asInt()).isEqualTo(20);
@@ -296,14 +297,17 @@ class RoomTest {
 	}
 
 	@Test
-	void 입장하면_내_크레딧과_보유_총을_받는다() {
+	void 입장하면_내_크레딧_기록과_맵_규칙을_받는다() {
 		FakeConnection a = join("a", "형진");
 
 		JsonNode me = a.last("me");
 		assertThat(me.get("credits").asInt()).isZero();
-		assertThat(me.get("owned").get(0).asString()).isEqualTo("PISTOL");
-		assertThat(a.last("welcome").get("profile").asString()).isNotBlank();
-		assertThat(a.last("welcome").get("rules").get("guns").size()).isEqualTo(Gun.values().length);
+		JsonNode welcome = a.last("welcome");
+		assertThat(welcome.get("profile").asString()).isNotBlank();
+		assertThat(welcome.get("rules").get("guns").size()).isEqualTo(Gun.values().length);
+		assertThat(welcome.get("rules").get("items").size()).isEqualTo(ItemType.values().length);
+		assertThat(welcome.get("maps").get(0).get("exits").size()).isEqualTo(4);
+		assertThat(a.last("lobby").get("map").asString()).isEqualTo("warehouse");
 	}
 
 	@Test
@@ -311,7 +315,7 @@ class RoomTest {
 		FakeConnection a = startSolo();
 		World world = room.worldForTest();
 		Human h = world.humans().iterator().next();
-		world.equip(h.playerId(), Gun.RIFLE);
+		world.giveGun(h.playerId(), Gun.RIFLE);
 		world.placeZombie(h.x() + 3, h.y(), 0);
 		room.offer(new Command.Input(a, 1, 0, 0, 0, true)); // 오른쪽으로 발사
 
@@ -324,43 +328,76 @@ class RoomTest {
 	}
 
 	@Test
-	void 크레딧이_모자라면_총을_살_수_없다() {
-		FakeConnection a = join("a", "형진");
+	void 총은_살_수_없고_주운_총만_들_수_있다() {
+		FakeConnection a = startSolo();
 
 		room.offer(new Command.Weapon(a, Gun.SMG));
 		room.tick();
+		assertThat(a.last("error").get("code").asString()).isEqualTo("GUN_NOT_OWNED");
+		assertThat(a.last("snap").get("p").get(0).get("g").asString()).isEqualTo("PISTOL");
 
-		assertThat(a.last("error").get("code").asString()).isEqualTo("NOT_ENOUGH_CREDITS");
-		assertThat(a.last("me").get("gun").asString()).isEqualTo("PISTOL");
+		Human h = room.worldForTest().humans().iterator().next();
+		room.worldForTest().placeItem(ItemType.SMG, h.x(), h.y());
+		room.tick();
+		JsonNode me = a.last("snap").get("p").get(0);
+		assertThat(me.get("g").asString()).isEqualTo("SMG"); // 주우면 바로 든다
+		assertThat(me.get("o").asInt()).isEqualTo(0b11); // 권총 + 기관단총
+
+		room.offer(new Command.Weapon(a, Gun.PISTOL));
+		room.tick();
+		assertThat(a.last("snap").get("p").get(0).get("g").asString()).isEqualTo("PISTOL");
 	}
 
 	@Test
-	void 크레딧이_있으면_총을_사서_바로_들고_탈락하면_산_총을_잃는다() {
-		FakeConnection a = new FakeConnection("a");
-		room.offer(new Command.Join(a, "형진", null, new ProfileData(UUID.randomUUID().toString(), 500,
-				java.util.EnumSet.of(Gun.PISTOL))));
-		room.tick();
+	void 바리케이드가_없으면_세울_수_없다고_알려_준다() {
+		FakeConnection a = startSolo();
 
-		room.offer(new Command.Weapon(a, Gun.SMG));
+		room.offer(new Command.Build(a));
 		room.tick();
-		JsonNode me = a.last("me");
-		assertThat(me.get("credits").asInt()).isEqualTo(500 - Gun.SMG.price());
-		assertThat(me.get("gun").asString()).isEqualTo("SMG");
+		assertThat(a.last("error").get("code").asString()).isEqualTo("NO_BARRICADE");
+
+		Human h = room.worldForTest().humans().iterator().next();
+		room.worldForTest().giveBarricades(h.playerId(), 2);
+		room.offer(new Command.Input(a, 1, 0, 0, -Math.PI / 2, false)); // 위를 본다(시작 지점 위는 비어 있음)
+		room.offer(new Command.Build(a));
+		room.tick();
+		JsonNode snap = a.last("snap");
+		assertThat(snap.get("b").size()).isEqualTo(3); // [tx, ty, 체력%]
+		assertThat(snap.get("b").get(2).asInt()).isEqualTo(100);
+		assertThat(snap.get("p").get(0).get("w").asInt()).isEqualTo(1);
+	}
+
+	@Test
+	void 맵은_방장만_대기실에서_바꿀_수_있다() {
+		GameMap subway = MapLoader.loadResource("maps/subway.json");
+		room = new Room("MAPS22", false, new MessageCodec(), List.of(MAP, subway), profiles, closedRooms::add);
+		FakeConnection a = join("a", "형진");
+		FakeConnection b = join("b", "민수");
+		assertThat(a.last("welcome").get("maps").size()).isEqualTo(2);
+
+		room.offer(new Command.SelectMap(b, "subway"));
+		room.tick();
+		assertThat(b.last("error").get("code").asString()).isEqualTo("NOT_HOST");
+
+		room.offer(new Command.SelectMap(a, "subway"));
+		room.tick();
+		assertThat(b.last("lobby").get("map").asString()).isEqualTo("subway");
 
 		room.offer(new Command.Start(a));
 		ticks(1 + Room.COUNTDOWN_TICKS);
-		assertThat(a.last("snap").get("p").get(0).get("g").asString()).isEqualTo("SMG"); // 산 총을 들고 시작
+		assertThat(room.worldForTest().map().id()).isEqualTo("subway");
+	}
 
-		Human h = room.worldForTest().humans().iterator().next();
-		room.worldForTest().placeZombie(h.x(), h.y(), 0);
-		for (int i = 0; i < 10 * Room.TICK_RATE && room.phase() == RoomPhase.PLAYING; i++) {
-			room.tick();
-		}
+	@Test
+	void 플레이어마다_겹치지_않는_색을_받는다() {
+		join("a", "형진");
+		join("b", "민수");
+		FakeConnection c = join("c", "지수");
 
-		JsonNode after = a.last("me");
-		assertThat(after.get("owned").size()).isEqualTo(1);
-		assertThat(after.get("gun").asString()).isEqualTo("PISTOL");
-		assertThat(after.get("credits").asInt()).isEqualTo(500 - Gun.SMG.price()); // 크레딧은 남는다
+		JsonNode players = c.last("lobby").get("players");
+		assertThat(players.get(0).get("color").asInt()).isZero();
+		assertThat(players.get(1).get("color").asInt()).isEqualTo(1);
+		assertThat(players.get(2).get("color").asInt()).isEqualTo(2);
 	}
 
 	@Test
@@ -397,7 +434,7 @@ class RoomTest {
 
 	@Test
 	void 같은_프로필로_두_명이_들어오면_뒤에_온_사람은_새_프로필을_받는다() {
-		ProfileData shared = new ProfileData(UUID.randomUUID().toString(), 100, java.util.EnumSet.of(Gun.PISTOL));
+		ProfileData shared = new ProfileData(UUID.randomUUID().toString(), 100);
 		FakeConnection a = new FakeConnection("a");
 		FakeConnection b = new FakeConnection("b");
 		room.offer(new Command.Join(a, "형진", null, shared));

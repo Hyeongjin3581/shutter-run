@@ -31,7 +31,7 @@
               맵 도감<small>탈출할 장소 살펴보기</small>
             </button>
             <button id="zombies-btn" type="button" class="menu-btn secondary">
-              특수좀비 도감<small>러너 · 탱커 · 부머</small>
+              도감<small>특수좀비 6종 · 총 · 드롭 아이템</small>
             </button>
           </div>
         </form>
@@ -67,12 +67,17 @@
           <h3>참가자 <span id="count" class="muted"></span></h3>
           <ul id="players" class="players"></ul>
 
+          <h3>맵</h3>
+          <div id="map-select" class="difficulty"></div>
+          <p id="map-desc" class="muted small"></p>
+
           <h3>난이도</h3>
           <div id="difficulty" class="difficulty"></div>
 
-          <h3>내 장비 <span id="lobby-credits" class="muted"></span></h3>
-          <div id="lobby-guns" class="guns"></div>
-          <p class="muted small">좀비를 처치하면 크레딧을 얻습니다. 산 총은 탈락할 때까지 계속 쓸 수 있습니다.</p>
+          <p class="muted small">
+            모두 권총만 들고 시작합니다. 좀비가 가끔 떨어뜨리는 총·구급상자·탄창·바리케이드를 주워서 버티세요.
+            쓰러진 동료 곁에 5초 서 있으면 살릴 수 있습니다. <span id="lobby-credits"></span>
+          </p>
 
           <button id="start-btn" type="button" hidden>게임 시작</button>
           <p id="wait-host" class="muted" hidden>방장이 시작하기를 기다리는 중</p>
@@ -97,6 +102,7 @@
             <div class="vitals">
               <span id="hud-hp" class="hp"></span>
               <span id="hud-ammo" class="ammo"></span>
+              <span id="hud-walls" class="credits"></span>
               <span id="hud-credits" class="credits"></span>
             </div>
             <div id="game-guns" class="guns"></div>
@@ -112,7 +118,7 @@
             <p class="muted small">잠시 뒤 대기실로 돌아갑니다</p>
           </div>
         </div>
-        <p class="muted help">이동: WASD · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) 또는 스페이스 · 재장전: R · 총 고르기·구매: 1 2 3 4</p>
+        <p class="muted help">이동: WASD · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) 또는 스페이스 · 재장전: R · 총 바꾸기: 1 2 3 4 · 바리케이드: F · 동료 살리기: 쓰러진 동료 곁에 5초</p>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>

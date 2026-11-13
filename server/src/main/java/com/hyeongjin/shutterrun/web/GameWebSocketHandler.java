@@ -104,6 +104,18 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 					room.offer(new Command.SetDifficulty(state.conn, Difficulty.parse(d.level())));
 				}
 			}
+			case ClientMessage.SelectMap m -> {
+				Room room = state.room;
+				if (room != null) {
+					room.offer(new Command.SelectMap(state.conn, m.map()));
+				}
+			}
+			case ClientMessage.Build b -> {
+				Room room = state.room;
+				if (room != null) {
+					room.offer(new Command.Build(state.conn));
+				}
+			}
 			case ClientMessage.Ping ping -> {
 				Room room = state.room;
 				double serverTime = room == null ? 0 : room.serverTimeSeconds();

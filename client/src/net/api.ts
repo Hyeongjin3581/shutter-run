@@ -1,4 +1,4 @@
-import type { GunInfo } from './protocol';
+import type { GunId, ItemId } from './protocol';
 
 export interface RoomInfo {
   roomId: string;
@@ -20,6 +20,8 @@ export interface CodexZombie {
   knockbackTaken: number;
   credits: number;
   firstWave: number;
+  /** 아이템 드롭 확률 배율 */
+  dropFactor: number;
 }
 
 export interface CodexMap {
@@ -30,13 +32,36 @@ export interface CodexMap {
   h: number;
   rows: string[];
   zombieSpawns: number;
-  exits: number;
+  /** 탈출구 후보 [x, y, w, h] */
+  exits: [number, number, number, number][];
+}
+
+export interface CodexGun {
+  id: GunId;
+  label: string;
+  damage: number;
+  interval: number;
+  range: number;
+  magazine: number;
+  reserve: number;
+  reload: number;
+  /** 일반 좀비 한 마리가 이 총을 떨어뜨릴 확률(권총 0 = 기본 지급) */
+  drop: number;
+}
+
+export interface CodexItem {
+  id: ItemId;
+  code: number;
+  label: string;
+  description: string;
+  chance: number;
 }
 
 export interface Codex {
   zombies: CodexZombie[];
   maps: CodexMap[];
-  guns: GunInfo[];
+  guns: CodexGun[];
+  items: CodexItem[];
 }
 
 export class ApiError extends Error {

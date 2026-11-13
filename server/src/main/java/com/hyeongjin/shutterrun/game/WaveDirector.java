@@ -4,19 +4,26 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * 좀비 웨이브(설계 문서 2.3, 2.6). 난이도에 따라 시작 시각·간격·크기·속도·출현 위치가 달라진다.
+ * 좀비 출현(설계 문서 2.3, 2.6). 난이도에 따라 시작 시각·간격·크기·속도·출현 거리가 달라진다.
+ *
+ * 셔터가 열리기 전(웨이브):
  * - 웨이브 k의 좀비 수 = (2 + 2k + 살아 있는 인간 수) × 난이도 배율
  * - 한꺼번에 튀어나오지 않게 2초(40틱)에 나눠서 내보낸다.
- * - 출현 지점(Z)은 돌아가며 쓰되, 근처(6타일)에 인간이 있는 지점은 건너뛴다.
- * - 어려움 이상에서는 일부 좀비가 Z 대신 "매복 위치"(인간에게서 길로 8~14걸음 떨어진 바닥)에서 나온다.
- * - 탈출 셔터가 열릴 때는 평소의 2배인 "마지막 웨이브"가 나온다.
- * - 2웨이브부터 특수좀비(러너·탱커·부머)가 확률적으로 섞인다(ZombieType.pick).
+ *
+ * 셔터가 열린 뒤(탈출 러시): 웨이브 대신 좀비가 끊임없이 나온다. 초당 출현 수가 시간에 비례해 늘어나서
+ * 처음에는 여유가 있지만 늦게 탈출할수록 점점 많아진다. 웨이브 번호(속도·특수좀비 비율)는 같은 간격으로 계속 오른다.
+ *
+ * 출현 위치: 맵의 아무 바닥 칸을 무작위로 고른다. 단,
+ * - 누군가의 화면(카메라 범위) 안이면 안 된다 — 눈앞에서 갑자기 생기지 않게.
+ * - 가장 가까운 사람에게서 길로 difficulty.spawnMinSteps 걸음 이상 떨어져야 한다(어려울수록 가깝다).
+ * - 벽·바리케이드·탈출구 칸이 아니고 사람에게 갈 수 있는 칸이어야 한다.
+ * 조건에 맞는 칸을 못 찾으면 맵의 예비 출현 지점(Z) 중 화면 밖인 곳을 쓴다.
  */
 final class WaveDirector {
 
-	static final int AMBUSH_MIN_STEPS = 8;
-	static final int AMBUSH_MAX_STEPS = 14;
-	private static final int AMBUSH_TRIES = 30;
+	private static final int SPAWN_TRIES = 40;
+	/** 탈출 러시 중 한 틱에 내보내는 최대 수 */
+	private static final int RUSH_MAX_PER_TICK = 6;
 
 	private final Difficulty difficulty;
 	private final Random random;
@@ -25,6 +32,9 @@ final class WaveDirector {
 	private int perTick;
 	private int spawnCursor;
 	private double nextWaveAt;
+	private boolean rush;
+	private double rushStartedAt;
+	private double rushAccumulator;
 
 	WaveDirector(Difficulty difficulty, Random random) {
 		this.difficulty = difficulty;
@@ -36,70 +46,96 @@ final class WaveDirector {
 		return wave;
 	}
 
+	boolean isRush() {
+		return rush;
+	}
+
+	/** 셔터가 열렸다: 이제부터 웨이브 대신 점점 늘어나는 연속 출현 */
+	void startRush(double time) {
+		rush = true;
+		rushStartedAt = time;
+		rushAccumulator = 0;
+	}
+
+	/** 탈출 러시의 초당 출현 수 */
+	double rushRate(double time, int humans) {
+		double t = Math.max(0, time - rushStartedAt);
+		return (Rules.RUSH_BASE + Rules.RUSH_GROWTH * t) * (1 + 0.3 * (Math.max(1, humans) - 1))
+				* difficulty.sizeFactor();
+	}
+
 	void update(double time, World world) {
 		if (time >= nextWaveAt) {
 			nextWaveAt += difficulty.waveInterval();
-			startWave(world, 1);
+			if (rush) {
+				wave++; // 러시 중에도 좀비는 점점 빨라지고 특수좀비가 늘어난다
+			} else {
+				startWave(world);
+			}
 		}
-		for (int i = 0; i < perTick && pending > 0; i++) {
+		int limit = perTick;
+		if (rush) {
+			rushAccumulator += rushRate(time, world.targetableHumanCount()) * Rules.DT;
+			int n = (int) rushAccumulator;
+			rushAccumulator -= n;
+			pending += n;
+			limit = Math.max(perTick, RUSH_MAX_PER_TICK);
+		}
+		for (int i = 0; i < limit && pending > 0; i++) {
 			if (world.zombies().size() >= difficulty.maxZombies()) {
 				pending = 0; // 상한에 닿으면 남은 좀비는 버린다
 				return;
 			}
-			// 보통 난이도(확률 0)에서는 난수를 쓰지 않아 3~4일 차와 같은 결과가 나온다.
-			boolean ambush = difficulty.ambushChance() > 0 && random.nextDouble() < difficulty.ambushChance();
-			double[] at = ambush ? pickAmbush(world) : null;
+			double[] at = pickSpawn(world);
 			if (at == null) {
-				GameMap.Tile tile = pickSpawn(world);
-				if (tile == null) {
-					return; // 모든 출현 지점 근처에 인간이 있으면 다음 틱에 다시 시도
-				}
-				at = new double[] { tile.cx(), tile.cy() };
+				return; // 알맞은 자리가 없으면 다음 틱에 다시 시도
 			}
-			ZombieType type = wave >= 2 ? ZombieType.pick(wave, difficulty.specialFactor(), random.nextDouble())
+			int w = Math.max(1, wave);
+			ZombieType type = w >= 2 ? ZombieType.pick(w, difficulty.specialFactor(), random.nextDouble())
 					: ZombieType.NORMAL;
-			world.spawnZombie(at[0], at[1], (Rules.zombieSpeed(wave) + difficulty.speedBonus()) * type.speedFactor(),
-					type);
+			world.spawnZombie(at[0], at[1], (Rules.zombieSpeed(w) + difficulty.speedBonus()) * type.speedFactor(), type);
 			pending--;
 		}
 	}
 
-	/** 탈출 셔터가 열릴 때의 마지막 웨이브: 평소의 2배 */
-	void startFinalWave(World world) {
-		startWave(world, 2);
-	}
-
-	private void startWave(World world, int multiplier) {
+	private void startWave(World world) {
 		wave++;
-		int base = Rules.waveSize(wave, world.targetableHumanCount()) * multiplier;
+		int base = Rules.waveSize(wave, world.targetableHumanCount());
 		int count = (int) Math.round(base * difficulty.sizeFactor());
 		pending += count;
 		perTick = Math.max(1, (int) Math.ceil(pending / (Rules.WAVE_SPAWN_SECONDS * Rules.TICK_RATE)));
 		world.emit(GameEvent.wave(wave, count));
 	}
 
-	private GameMap.Tile pickSpawn(World world) {
-		List<GameMap.Tile> spawns = world.map().zombieSpawns();
+	/** 출현 위치(타일 중심). 못 찾으면 null */
+	private double[] pickSpawn(World world) {
+		GameMap map = world.map();
+		Terrain terrain = world.terrain();
+		for (int i = 0; i < SPAWN_TRIES; i++) {
+			int tx = 1 + random.nextInt(map.width() - 2);
+			int ty = 1 + random.nextInt(map.height() - 2);
+			if (terrain.isWall(tx, ty) || map.isExitTile(tx, ty)) {
+				continue;
+			}
+			int d = world.spawnDistance(tx, ty);
+			if (d == FlowField.UNREACHABLE || d < difficulty.spawnMinSteps()) {
+				continue;
+			}
+			if (world.visibleToAnyHuman(tx + 0.5, ty + 0.5)) {
+				continue;
+			}
+			return new double[] { tx + 0.5, ty + 0.5 };
+		}
+		// 예비: 정해 둔 출현 지점(Z) 중 화면 밖이고 가깝지 않은 곳
+		List<GameMap.Tile> spawns = map.zombieSpawns();
 		for (int tries = 0; tries < spawns.size(); tries++) {
 			GameMap.Tile t = spawns.get(spawnCursor);
 			spawnCursor = (spawnCursor + 1) % spawns.size();
 			Human near = world.nearestTargetableHuman(t.cx(), t.cy());
-			if (near == null || Math.hypot(near.x - t.cx(), near.y - t.cy()) >= Rules.SPAWN_SAFE_DISTANCE) {
-				return t;
-			}
-		}
-		return null;
-	}
-
-	/** 흐름장 거리(가장 가까운 인간까지 걸음 수)가 8~14인 바닥 칸을 무작위로 찾는다. 못 찾으면 null(Z에서 나온다). */
-	private double[] pickAmbush(World world) {
-		GameMap map = world.map();
-		for (int i = 0; i < AMBUSH_TRIES; i++) {
-			int tx = 1 + random.nextInt(map.width() - 2);
-			int ty = 1 + random.nextInt(map.height() - 2);
-			int d = world.flowDistance(tx, ty);
-			if (d >= AMBUSH_MIN_STEPS && d <= AMBUSH_MAX_STEPS) {
-				return new double[] { tx + 0.5, ty + 0.5 };
+			boolean farEnough = near == null
+					|| Math.hypot(near.x - t.cx(), near.y - t.cy()) >= Rules.SPAWN_SAFE_DISTANCE;
+			if (farEnough && !world.visibleToAnyHuman(t.cx(), t.cy()) && !terrain.isWall(t.x(), t.y())) {
+				return new double[] { t.cx(), t.cy() };
 			}
 		}
 		return null;

@@ -494,3 +494,41 @@ button.ghost {
   background: #5a4718;
   color: #f2d28a;
 }
+
+/* 플레이어 색 점(대기실) */
+.color-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 8px;
+  flex: none;
+}
+
+/* 도감: 드롭 아이템 */
+.loot h3 {
+  margin-top: 24px;
+}
+.item-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+.item-card {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+.item-card canvas {
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+.item-card p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #b8bfcc;
+}

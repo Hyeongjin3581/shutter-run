@@ -1,19 +1,15 @@
 package com.hyeongjin.shutterrun.profile;
 
 import java.time.Duration;
-import java.util.Arrays;
-import java.util.EnumSet;
 import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Collectors;
 
 import org.springframework.data.redis.core.StringRedisTemplate;
 
-import com.hyeongjin.shutterrun.game.Gun;
-
 /**
  * Redis 저장소. 프로필 하나를 해시 하나로 저장한다.
- * key = shutter-run:profile:{token}, field = credits, owned("PISTOL,SMG")
+ * key = shutter-run:profile:{token}, field = credits
+ * (예전 버전이 남긴 owned 필드는 읽지 않는다. 총은 이제 판마다 주워서 쓴다.)
  * 30일 동안 접속이 없으면 자동으로 지워지도록 TTL을 건다(저장할 때마다 다시 30일).
  */
 public class RedisProfileStore implements ProfileStore {
@@ -33,24 +29,13 @@ public class RedisProfileStore implements ProfileStore {
 		if (hash.isEmpty()) {
 			return Optional.empty();
 		}
-		int credits = parseInt(hash.get("credits"));
-		EnumSet<Gun> owned = EnumSet.of(Gun.PISTOL);
-		Object ownedRaw = hash.get("owned");
-		if (ownedRaw != null) {
-			Arrays.stream(ownedRaw.toString().split(","))
-					.map(Gun::parse)
-					.filter(g -> g != null)
-					.forEach(owned::add);
-		}
-		return Optional.of(new ProfileData(token, credits, owned));
+		return Optional.of(new ProfileData(token, parseInt(hash.get("credits"))));
 	}
 
 	@Override
 	public void save(ProfileData profile) {
 		String key = KEY_PREFIX + profile.token();
-		redis.opsForHash().putAll(key, Map.of(
-				"credits", Integer.toString(profile.credits()),
-				"owned", profile.owned().stream().map(Gun::name).collect(Collectors.joining(","))));
+		redis.opsForHash().putAll(key, Map.of("credits", Integer.toString(profile.credits())));
 		redis.expire(key, TTL);
 	}
 

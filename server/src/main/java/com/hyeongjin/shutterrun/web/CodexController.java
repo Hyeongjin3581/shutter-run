@@ -6,13 +6,13 @@ import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.hyeongjin.shutterrun.game.GameMap;
 import com.hyeongjin.shutterrun.game.Gun;
+import com.hyeongjin.shutterrun.game.ItemType;
 import com.hyeongjin.shutterrun.game.ZombieType;
 import com.hyeongjin.shutterrun.room.RoomManager;
 
 /**
- * 도감(맵·특수좀비·총). 메인 화면에서 방에 들어가기 전에 보여 주므로 REST로 제공한다.
+ * 도감(맵·특수좀비·총·아이템). 메인 화면에서 방에 들어가기 전에 보여 주므로 REST로 제공한다.
  * 값은 서버의 실제 규칙(enum, 맵 파일)에서 바로 만든다. 도감 내용과 실제 게임 수치가 어긋나지 않게 하기 위해서다.
  */
 @RestController
@@ -24,34 +24,47 @@ public class CodexController {
 		this.roomManager = roomManager;
 	}
 
-	public record Codex(List<ZombieEntry> zombies, List<MapEntry> maps, List<GunEntry> guns) {
+	public record Codex(List<ZombieEntry> zombies, List<MapEntry> maps, List<GunEntry> guns, List<ItemEntry> items) {
 	}
 
 	public record ZombieEntry(String id, int code, String label, String description, int hp, double speed,
-			int damage, double knockbackTaken, int credits, int firstWave) {
+			int damage, double knockbackTaken, int credits, int firstWave, double dropFactor) {
 	}
 
+	/** exits: 탈출구 후보 [x, y, w, h]. 판마다 이 중 한 곳이 셔터가 열릴 때 공개된다. */
 	public record MapEntry(String id, String name, String description, int w, int h, List<String> rows,
-			int zombieSpawns, int exits) {
+			int zombieSpawns, List<int[]> exits) {
 	}
 
-	public record GunEntry(String id, String label, int price, int damage, double interval, double range,
-			int magazine, int reserve, double reload, double move) {
+	/** drop: 일반 좀비 한 마리가 이 총을 떨어뜨릴 확률(권총은 0 = 기본 지급) */
+	public record GunEntry(String id, String label, int damage, double interval, double range, int magazine,
+			int reserve, double reload, double drop) {
+	}
+
+	public record ItemEntry(String id, int code, String label, String description, double chance) {
 	}
 
 	@GetMapping("/api/codex")
 	public Codex codex() {
 		List<ZombieEntry> zombies = Arrays.stream(ZombieType.values())
 				.map(t -> new ZombieEntry(t.name(), t.ordinal(), t.label(), t.description(), t.hp(), t.speedFactor(),
-						t.damage(), t.knockbackTaken(), t.credits(), t.firstWave()))
+						t.damage(), t.knockbackTaken(), t.credits(), t.firstWave(), t.dropFactor()))
 				.toList();
-		GameMap m = roomManager.map();
-		List<MapEntry> maps = List.of(new MapEntry(m.id(), m.name(), m.description(), m.width(), m.height(), m.rows(),
-				m.zombieSpawns().size(), m.exits().size()));
+		List<MapEntry> maps = roomManager.maps().stream()
+				.map(m -> new MapEntry(m.id(), m.name(), m.description(), m.width(), m.height(), m.rows(),
+						m.zombieSpawns().size(),
+						m.exitZones().stream().map(z -> new int[] { z.x(), z.y(), z.w(), z.h() }).toList()))
+				.toList();
 		List<GunEntry> guns = Arrays.stream(Gun.values())
-				.map(g -> new GunEntry(g.name(), g.label(), g.price(), g.damage(), g.interval(), g.range(),
-						g.magazine(), g.reserve(), g.reloadSeconds(), g.moveMultiplier()))
+				.map(g -> {
+					ItemType item = ItemType.of(g);
+					return new GunEntry(g.name(), g.label(), g.damage(), g.interval(), g.range(), g.magazine(),
+							g.reserve(), g.reloadSeconds(), item == null ? 0 : item.chance());
+				})
 				.toList();
-		return new Codex(zombies, maps, guns);
+		List<ItemEntry> items = Arrays.stream(ItemType.values())
+				.map(t -> new ItemEntry(t.name(), t.ordinal(), t.label(), t.description(), t.chance()))
+				.toList();
+		return new Codex(zombies, maps, guns, items);
 	}
 }

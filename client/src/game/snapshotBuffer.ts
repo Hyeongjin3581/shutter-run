@@ -31,6 +31,10 @@ export interface ViewPlayer {
   m: number;
   r: number;
   rl: number;
+  /** 가진 총 비트, 바리케이드 수, 소생 진행(0~100) */
+  o: number;
+  w: number;
+  rv: number;
 }
 
 export interface ViewZombie {
@@ -39,7 +43,17 @@ export interface ViewZombie {
   y: number;
   /** 이동 방향(라디안). 스프라이트 회전용. 직전 스냅숏과의 위치 차이로 구한다. */
   a: number;
-  /** 0 일반, 1 러너, 2 탱커, 3 부머 */
+  /** 서버 ZombieType 순서(0 일반, 1 러너, 2 탱커, 3 부머, 4 스피터, 5 비명, 6 돌격) */
+  type: number;
+  /** 상태 비트: 1 비명으로 빨라짐, 2 돌진 준비, 4 돌진 중 */
+  f: number;
+}
+
+export interface ViewItem {
+  id: number;
+  x: number;
+  y: number;
+  /** rules.items 순서 */
   type: number;
 }
 
@@ -48,15 +62,23 @@ export interface ViewState {
   time: number;
   wave: number;
   exit: boolean;
+  /** 열린 탈출구 후보 번호(-1 닫힘) */
+  ex: number;
   players: ViewPlayer[];
   zombies: ViewZombie[];
+  /** 아이템·바리케이드·침은 위치를 보간하지 않고 둘 중 나중 스냅숏 값을 그대로 쓴다. */
+  items: ViewItem[];
+  /** [tx, ty, 체력%, ...] */
+  barricades: number[];
+  /** [x, y, ...] */
+  spits: number[];
 }
 
 interface Entry {
   serverMs: number;
   snap: Snap;
-  /** z 배열을 id → [x, y, 종류]로 풀어 둔 것(보간할 때 같은 좀비를 찾기 위해) */
-  zombies: Map<number, [number, number, number]>;
+  /** z 배열을 id → [x, y, 종류, 상태]로 풀어 둔 것(보간할 때 같은 좀비를 찾기 위해) */
+  zombies: Map<number, [number, number, number, number]>;
 }
 
 export class SnapshotBuffer {
@@ -94,8 +116,10 @@ export class SnapshotBuffer {
       const target = Math.min(MAX_DELAY_MS, this.tickMs + this.jitter + DELAY_MARGIN_MS);
       this.delay += (target - this.delay) * (target > this.delay ? 0.3 : 0.02);
     }
-    const zombies = new Map<number, [number, number, number]>();
-    for (let i = 0; i + 3 < snap.z.length; i += 4) zombies.set(snap.z[i], [snap.z[i + 1], snap.z[i + 2], snap.z[i + 3]]);
+    const zombies = new Map<number, [number, number, number, number]>();
+    for (let i = 0; i + 4 < snap.z.length; i += 5) {
+      zombies.set(snap.z[i], [snap.z[i + 1], snap.z[i + 2], snap.z[i + 3], snap.z[i + 4]]);
+    }
 
     const prev = this.entries[this.entries.length - 1];
     if (prev) {
@@ -110,6 +134,11 @@ export class SnapshotBuffer {
     this.entries.push({ serverMs, snap, zombies });
     const oldest = serverMs - KEEP_MS;
     while (this.entries.length > 2 && this.entries[0].serverMs < oldest) this.entries.shift();
+  }
+
+  /** 가장 최근 스냅숏의 플레이어(보간 전). 효과를 그릴 위치를 찾을 때 쓴다. */
+  latestPlayer(id: number): SnapPlayer | undefined {
+    return this.entries[this.entries.length - 1]?.snap.p.find((p) => p.id === id);
   }
 
   clear(): void {
@@ -155,22 +184,32 @@ export class SnapshotBuffer {
         m: pb.m,
         r: pb.r,
         rl: pb.rl,
+        o: pb.o,
+        w: pb.w,
+        rv: pb.rv,
       };
     });
     const zombies: ViewZombie[] = [];
-    for (const [id, [bx, by, type]] of b.zombies) {
+    for (const [id, [bx, by, type, f]] of b.zombies) {
       const pa = a.zombies.get(id);
       const x = pa ? pa[0] + (bx - pa[0]) * t : bx;
       const y = pa ? pa[1] + (by - pa[1]) * t : by;
-      zombies.push({ id, x, y, a: this.zombieAngles.get(id) ?? Math.PI / 2, type });
+      zombies.push({ id, x, y, a: this.zombieAngles.get(id) ?? Math.PI / 2, type, f });
     }
+    const items: ViewItem[] = [];
+    const it = b.snap.it ?? [];
+    for (let i = 0; i + 3 < it.length; i += 4) items.push({ id: it[i], x: it[i + 1], y: it[i + 2], type: it[i + 3] });
     return {
       phase: a.snap.phase,
       time: a.snap.time + (b.snap.time - a.snap.time) * t,
       wave: b.snap.wave,
       exit: b.snap.exit,
+      ex: b.snap.ex ?? -1,
       players,
       zombies,
+      items,
+      barricades: b.snap.b ?? [],
+      spits: b.snap.sp ?? [],
     };
   }
 }

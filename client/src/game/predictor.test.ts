@@ -115,4 +115,17 @@ describe('Predictor', () => {
     for (let seq = 1; seq <= 500; seq++) p.apply(seq, 0, 0, STEP);
     expect(p.pendingCount).toBe(100);
   });
+
+  it('바리케이드도 벽처럼 막는다', () => {
+    const g = new WallGrid({ w: 8, h: 6, rows: ['########', '#......#', '#......#', '#......#', '#......#', '########'] });
+    g.setBarricades([3, 2, 100]);
+    const p = new Predictor(g, R);
+    p.reset(2.5, 2.5);
+    p.apply(1, 1, 0, STEP);
+    p.apply(2, 1, 0, STEP);
+    expect(p.x).toBeCloseTo(3 - R, 5);
+    g.setBarricades([]);
+    p.apply(3, 1, 0, STEP);
+    expect(p.x).toBeGreaterThan(3 - R + 0.1);
+  });
 });

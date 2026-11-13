@@ -5,19 +5,33 @@ package com.hyeongjin.shutterrun.game;
  * 1. 내 타일의 8방향 이웃 중 거리 값이 가장 작은(그리고 갈 수 있는) 칸을 고른다.
  * 2. 그 칸의 중심 쪽으로 간다.
  * 3. 가장 가까운 인간이 같은 타일이거나 바로 옆 타일이면 흐름장 대신 그 인간을 직접 향한다(마지막 접근을 매끄럽게).
- * 4. 인간에게 갈 수 없는 칸이면 멈춰 있는다.
+ *
+ * 바리케이드: 흐름장을 두 개 둔다.
+ * - field: 바리케이드도 벽으로 본다. 돌아갈 길이 있으면 좀비는 바리케이드를 피해 돌아간다.
+ * - bashField: 고정 벽만 본다. 바리케이드로 완전히 막혀 field로는 갈 수 없을 때 이것을 따라가며, 막히면 바리케이드를 때린다.
+ * 둘 다 사람 위치가 바뀌거나 바리케이드가 생기고 없어질 때만 다시 계산하므로 비용은 BFS 두 번이다.
  */
 public final class FlowFieldSteering implements ZombieSteering {
 
+	private final Terrain terrain;
 	private final FlowField field;
+	private final FlowField bashField;
 	private int[] sources = new int[0];
 
-	public FlowFieldSteering(GameMap map) {
-		this.field = new FlowField(map);
+	public FlowFieldSteering(Terrain terrain) {
+		this.terrain = terrain;
+		this.field = new FlowField(terrain.map(), terrain);
+		this.bashField = new FlowField(terrain.map(), terrain.map());
 	}
 
+	/** 바리케이드까지 벽으로 본 흐름장 */
 	public FlowField field() {
 		return field;
+	}
+
+	/** 고정 벽만 본 흐름장. 출현 위치를 고를 때도 쓴다(바리케이드로 막혀 있어도 언젠가 부수고 올 수 있으므로). */
+	public FlowField bashField() {
+		return bashField;
 	}
 
 	@Override
@@ -38,7 +52,8 @@ public final class FlowFieldSteering implements ZombieSteering {
 				sources[i++] = (int) Math.floor(h.y) * w + (int) Math.floor(h.x);
 			}
 		}
-		field.update(sources);
+		field.update(sources, terrain.version());
+		bashField.update(sources, 0);
 	}
 
 	@Override
@@ -47,9 +62,14 @@ public final class FlowFieldSteering implements ZombieSteering {
 		out[1] = 0;
 		int tx = (int) Math.floor(z.x);
 		int ty = (int) Math.floor(z.y);
-		int here = field.distAt(tx, ty);
+		FlowField f = field;
+		int here = f.distAt(tx, ty);
 		if (here == FlowField.UNREACHABLE) {
-			return;
+			f = bashField;
+			here = f.distAt(tx, ty);
+			if (here == FlowField.UNREACHABLE) {
+				return;
+			}
 		}
 
 		if (here <= 1) {
@@ -66,10 +86,10 @@ public final class FlowFieldSteering implements ZombieSteering {
 		for (int d = 0; d < 8; d++) {
 			int nx = tx + FlowField.DX[d];
 			int ny = ty + FlowField.DY[d];
-			if (!field.canStep(tx, ty, nx, ny)) {
+			if (!f.canStep(tx, ty, nx, ny)) {
 				continue;
 			}
-			int nd = field.distAt(nx, ny);
+			int nd = f.distAt(nx, ny);
 			if (nd < best) {
 				best = nd;
 				bx = nx;

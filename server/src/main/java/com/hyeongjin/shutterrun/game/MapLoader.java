@@ -76,29 +76,78 @@ public final class MapLoader {
 			throw new InvalidMapException("map needs at least one S, Z and E");
 		}
 
+		List<GameMap.ExitZone> zones = exitZones(exits, w, h);
 		GameMap map = new GameMap(f.id(), f.name(), f.description() == null ? "" : f.description(), w, h, f.rows(),
-				walls, humans, zombies, exits);
+				walls, humans, zombies, exits, zones);
+		// 판마다 어느 후보가 열릴지 모르므로, 모든 시작 지점에서 모든 후보에 갈 수 있어야 한다.
 		for (GameMap.Tile s : humans) {
-			if (!canReachExit(map, s)) {
-				throw new InvalidMapException("exit unreachable from spawn " + s);
+			for (GameMap.ExitZone zone : zones) {
+				if (!canReach(map, s, zone)) {
+					throw new InvalidMapException("exit " + zone + " unreachable from spawn " + s);
+				}
 			}
 		}
 		return map;
 	}
 
-	/** 시작 지점에서 상하좌우로만 움직여 탈출 지점에 갈 수 있는지(BFS) */
-	private static boolean canReachExit(GameMap map, GameMap.Tile start) {
+	/**
+	 * E 타일을 상하좌우로 이어진 덩어리로 묶어 탈출구 후보를 만든다. 덩어리는 꽉 찬 직사각형이어야 한다
+	 * (화면에서 셔터 하나로 그리고, "어느 후보가 열렸는가"를 번호 하나로 보내기 위해서).
+	 */
+	static List<GameMap.ExitZone> exitZones(List<GameMap.Tile> exits, int w, int h) {
+		boolean[] isExit = new boolean[w * h];
+		for (GameMap.Tile t : exits) {
+			isExit[t.y() * w + t.x()] = true;
+		}
+		boolean[] seen = new boolean[w * h];
+		List<GameMap.ExitZone> zones = new ArrayList<>();
+		for (GameMap.Tile start : exits) {
+			if (seen[start.y() * w + start.x()]) {
+				continue;
+			}
+			int minX = start.x(), maxX = start.x(), minY = start.y(), maxY = start.y(), count = 0;
+			ArrayDeque<GameMap.Tile> queue = new ArrayDeque<>();
+			queue.add(start);
+			seen[start.y() * w + start.x()] = true;
+			while (!queue.isEmpty()) {
+				GameMap.Tile t = queue.poll();
+				count++;
+				minX = Math.min(minX, t.x());
+				maxX = Math.max(maxX, t.x());
+				minY = Math.min(minY, t.y());
+				maxY = Math.max(maxY, t.y());
+				for (int[] d : DIRS) {
+					int nx = t.x() + d[0];
+					int ny = t.y() + d[1];
+					if (nx >= 0 && ny >= 0 && nx < w && ny < h && isExit[ny * w + nx] && !seen[ny * w + nx]) {
+						seen[ny * w + nx] = true;
+						queue.add(new GameMap.Tile(nx, ny));
+					}
+				}
+			}
+			GameMap.ExitZone zone = new GameMap.ExitZone(minX, minY, maxX - minX + 1, maxY - minY + 1);
+			if (zone.w() * zone.h() != count) {
+				throw new InvalidMapException("exit tiles must form rectangles: " + zone);
+			}
+			zones.add(zone);
+		}
+		return zones;
+	}
+
+	private static final int[][] DIRS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+
+	/** 시작 지점에서 상하좌우로만 움직여 탈출구 후보에 갈 수 있는지(BFS) */
+	private static boolean canReach(GameMap map, GameMap.Tile start, GameMap.ExitZone zone) {
 		boolean[] seen = new boolean[map.width() * map.height()];
 		ArrayDeque<GameMap.Tile> queue = new ArrayDeque<>();
 		queue.add(start);
 		seen[start.y() * map.width() + start.x()] = true;
-		int[][] dirs = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
 		while (!queue.isEmpty()) {
 			GameMap.Tile t = queue.poll();
-			if (map.exits().contains(t)) {
+			if (zone.contains(t.x(), t.y())) {
 				return true;
 			}
-			for (int[] d : dirs) {
+			for (int[] d : DIRS) {
 				int nx = t.x() + d[0];
 				int ny = t.y() + d[1];
 				if (!map.isWall(nx, ny) && !seen[ny * map.width() + nx]) {

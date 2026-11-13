@@ -28,16 +28,58 @@ public final class Human {
 	double reloadUntil;
 	boolean reloadRequested;
 
+	/** 이번 판에 가진 총(Gun.ordinal). 권총은 항상 있고 나머지는 주워서 얻는다. 탈락하면 권총만 남는다. */
+	final boolean[] owned = new boolean[Gun.values().length];
+	/** 들고 있는 바리케이드 수 */
+	int barricades;
+
 	boolean dead;
 	boolean escaped;
+	/** 쓰러진 뒤 동료가 곁에 머문 시간(초). REVIVE_SECONDS가 되면 살아난다. */
+	double reviveProgress;
 
 	Human(int playerId, double x, double y) {
 		this.playerId = playerId;
 		this.x = x;
 		this.y = y;
+		owned[Gun.PISTOL.ordinal()] = true;
 		for (Gun g : Gun.values()) {
 			refill(g);
 		}
+	}
+
+	/** 탈락하면 주운 총을 모두 잃고 권총만 남는다. 바리케이드도 잃는다. */
+	void loseItems() {
+		java.util.Arrays.fill(owned, false);
+		owned[Gun.PISTOL.ordinal()] = true;
+		gun = Gun.PISTOL;
+		reloadUntil = 0;
+		reloadRequested = false;
+		barricades = 0;
+		refill(Gun.PISTOL);
+	}
+
+	public boolean owns(Gun g) {
+		return owned[g.ordinal()];
+	}
+
+	/** 가진 총 비트 묶음(bit i = Gun.values()[i]). 스냅숏용 */
+	public int ownedMask() {
+		int mask = 0;
+		for (int i = 0; i < owned.length; i++) {
+			if (owned[i]) {
+				mask |= 1 << i;
+			}
+		}
+		return mask;
+	}
+
+	public int barricades() {
+		return barricades;
+	}
+
+	public double reviveProgress() {
+		return reviveProgress;
 	}
 
 	/** 그 총의 탄창과 예비 탄을 가득 채운다(판 시작, 판 중간에 새로 산 총). */

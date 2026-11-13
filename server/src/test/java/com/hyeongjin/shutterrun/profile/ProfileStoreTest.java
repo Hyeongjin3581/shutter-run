@@ -24,7 +24,6 @@ class ProfileStoreTest {
 
 		assertThat(a.token()).isNotEqualTo(b.token());
 		assertThat(a.credits()).isZero();
-		assertThat(a.owned()).containsExactly(Gun.PISTOL);
 	}
 
 	@Test
@@ -33,12 +32,11 @@ class ProfileStoreTest {
 		ProfileService service = new ProfileService(store);
 		String token = UUID.randomUUID().toString();
 
-		service.saveAsync(new ProfileData(token, 120, EnumSet.of(Gun.SMG)));
+		service.saveAsync(new ProfileData(token, 120));
 		service.shutdown();
 
 		ProfileData loaded = new ProfileService(store).loadOrCreate(token);
 		assertThat(loaded.credits()).isEqualTo(120);
-		assertThat(loaded.owned()).containsExactlyInAnyOrder(Gun.PISTOL, Gun.SMG); // 권총은 항상 보유
 	}
 
 	@Test
@@ -75,11 +73,10 @@ class ProfileStoreTest {
 			RedisProfileStore store = new RedisProfileStore(template);
 			String token = UUID.randomUUID().toString();
 
-			store.save(new ProfileData(token, 340, EnumSet.of(Gun.RIFLE)));
+			store.save(new ProfileData(token, 340));
 
 			ProfileData loaded = store.find(token).orElseThrow();
 			assertThat(loaded.credits()).isEqualTo(340);
-			assertThat(loaded.owned()).containsExactlyInAnyOrder(Gun.PISTOL, Gun.RIFLE);
 			assertThat(template.getExpire(RedisProfileStore.KEY_PREFIX + token)).isPositive();
 			assertThat(store.find(UUID.randomUUID().toString())).isEmpty();
 		} finally {
