@@ -276,7 +276,44 @@ class CombatTest {
 
 		w.step(d.firstWaveAt());
 		GameEvent wave = w.drainEvents().stream().filter(e -> e.kind().equals("wave")).findFirst().orElseThrow();
-		assertThat(wave.count()).isEqualTo((int) Math.round(Rules.waveSize(1, 1) * d.sizeFactor()));
+		assertThat(wave.count()).isEqualTo(d.perWave()); // 혼자: 1웨이브 = 증가량 × 1
+	}
+
+	@ParameterizedTest(name = "{0}: 웨이브 k의 크기 = 증가량 × k × 인원")
+	@CsvSource({ "NORMAL, 3", "HARD, 4", "VERY_HARD, 5" })
+	void 웨이브_크기는_난이도_증가량_곱하기_웨이브_곱하기_인원이다(Difficulty d, int perWave) {
+		assertThat(d.perWave()).isEqualTo(perWave);
+		assertThat(Rules.waveSize(1, d.perWave(), 1)).isEqualTo(perWave);
+		assertThat(Rules.waveSize(3, d.perWave(), 1)).isEqualTo(perWave * 3);
+		assertThat(Rules.waveSize(3, d.perWave(), 4)).isEqualTo(perWave * 3 * 4); // 멀티 = 싱글 × 인원
+	}
+
+	@ParameterizedTest(name = "{0}: 일반 {1}마리마다 특수좀비 1마리")
+	@CsvSource({ "NORMAL, 6", "HARD, 5", "VERY_HARD, 4" })
+	void 특수좀비는_난이도별_비율로_섞인다(Difficulty d, int every) {
+		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
+		World w = new World(warehouse, new Random(3));
+		w.spawn(1);
+		w.setDifficulty(d);
+		int normal = 0;
+		int special = 0;
+		int seen = 0;
+		for (double t = 0; t < 200; t += Rules.DT) {
+			w.step(t);
+			for (Zombie z : w.zombies()) {
+				if (z.id() > seen && w.wave() >= 2) {
+					if (z.type() == ZombieType.NORMAL) {
+						normal++;
+					} else {
+						special++;
+					}
+				}
+			}
+			seen = w.zombies().stream().mapToInt(Zombie::id).max().orElse(seen);
+			w.zombies().clear(); // 나온 것만 센다
+		}
+		assertThat(special).isPositive();
+		assertThat((double) normal / special).isCloseTo(every, org.assertj.core.data.Offset.offset(0.5));
 	}
 
 	@Test
@@ -379,16 +416,18 @@ class CombatTest {
 	}
 
 	@Test
-	void 특수좀비는_정해진_웨이브부터_섞인다() {
-		assertThat(ZombieType.pick(1, 1.0, 0.0)).isEqualTo(ZombieType.NORMAL);
-		assertThat(ZombieType.pick(2, 1.0, 0.0)).isEqualTo(ZombieType.RUNNER);
-		assertThat(ZombieType.pick(2, 1.0, 0.99)).isEqualTo(ZombieType.NORMAL);
-		// 확률 구간은 enum 순서(러너 0.12 → 탱커 0.04 → 부머 0.06 → …)로 쌓인다
-		assertThat(ZombieType.pick(4, 1.0, 0.13)).isEqualTo(ZombieType.TANK);
-		assertThat(ZombieType.pick(4, 1.0, 0.17)).isEqualTo(ZombieType.BOOMER);
-		assertThat(ZombieType.pick(2, 1.0, 0.13)).isEqualTo(ZombieType.SPITTER); // 2웨이브: 러너 다음은 스피터
-		// 매우 어려움(배율 2)에서는 특수좀비 비율이 두 배
-		assertThat(ZombieType.pick(4, 2.0, 0.5)).isNotEqualTo(ZombieType.NORMAL);
+	void 특수좀비_종류는_등장_웨이브가_된_것_중에서_고른다() {
+		assertThat(ZombieType.pickSpecial(1, 0.0)).isEqualTo(ZombieType.NORMAL); // 1웨이브엔 특수좀비 없음
+		// 2웨이브: 러너(0.12)와 스피터(0.06)만 → 러너 2/3, 스피터 1/3
+		assertThat(ZombieType.pickSpecial(2, 0.0)).isEqualTo(ZombieType.RUNNER);
+		assertThat(ZombieType.pickSpecial(2, 0.7)).isEqualTo(ZombieType.SPITTER);
+		assertThat(ZombieType.pickSpecial(2, 0.999)).isEqualTo(ZombieType.SPITTER);
+		// 4웨이브부터 여섯 종 모두
+		java.util.Set<ZombieType> seen = java.util.EnumSet.noneOf(ZombieType.class);
+		for (int i = 0; i < 100; i++) {
+			seen.add(ZombieType.pickSpecial(4, i / 100.0));
+		}
+		assertThat(seen).hasSize(6).doesNotContain(ZombieType.NORMAL);
 	}
 
 	@Test

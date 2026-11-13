@@ -25,7 +25,7 @@ export class InputController {
   onGunKey: (index: number) => void = () => {};
   /** R 키(재장전) */
   onReload: () => void = () => {};
-  /** F 키(바리케이드 세우기) */
+  /** 5 키(바리케이드 세우기). 1~4 총 슬롯 옆의 다섯 번째 슬롯 */
   onBuild: () => void = () => {};
 
   constructor(canvas: HTMLCanvasElement) {
@@ -33,7 +33,7 @@ export class InputController {
       if (isTyping(e.target)) return;
       if (e.code in GUN_KEYS && !e.repeat) this.onGunKey(GUN_KEYS[e.code]);
       if (e.code === 'KeyR' && !e.repeat && this.enabled) this.onReload();
-      if (e.code === 'KeyF' && !e.repeat && this.enabled) this.onBuild();
+      if (e.code === 'Digit5' && !e.repeat && this.enabled) this.onBuild();
       if (!this.enabled) return;
       if (GAME_KEYS.has(e.code)) e.preventDefault(); // 방향키·스페이스로 페이지가 스크롤되지 않게
       this.pressed.add(e.code);

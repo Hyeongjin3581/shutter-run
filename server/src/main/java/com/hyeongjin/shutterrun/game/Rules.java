@@ -24,7 +24,7 @@ public final class Rules {
 	 * 열린 뒤에는 웨이브 대신 좀비가 끊임없이 나오고, 시간이 지날수록 점점 많아진다(탈출 러시).
 	 */
 	public static final double EXIT_OPEN_AT = 150.0;
-	/** 탈출 러시: 초당 출현 수 = (RUSH_BASE + RUSH_GROWTH × 열린 뒤 지난 초) × 인원 배율 × 난이도 배율 */
+	/** 탈출 러시: 초당 출현 수 = (RUSH_BASE + RUSH_GROWTH × 열린 뒤 지난 초) × 인원 수 × (난이도 웨이브 증가량 / 3) */
 	public static final double RUSH_BASE = 0.4;
 	public static final double RUSH_GROWTH = 0.05;
 
@@ -51,9 +51,10 @@ public final class Rules {
 
 	public static final double ZOMBIE_RADIUS = 0.35;
 	public static final int ZOMBIE_HP = 6;
-	public static final double ZOMBIE_BASE_SPEED = 3.0;
-	public static final double ZOMBIE_SPEED_PER_WAVE = 0.1;
-	public static final double ZOMBIE_MAX_SPEED = 3.8;
+	/** 좀비 걷는 속도(타일/초). 사람(4.0)보다 한참 느리다. 돌격 좀비의 돌진(World.CHARGE_SPEED)은 따로 */
+	public static final double ZOMBIE_BASE_SPEED = 1.5;
+	public static final double ZOMBIE_SPEED_PER_WAVE = 0.05;
+	public static final double ZOMBIE_MAX_SPEED = 1.9;
 	/** 동시에 살아 있는 좀비 상한. 서버 부하(틱 처리 시간)를 일정 이하로 묶기 위해 둔다. */
 	public static final int MAX_ZOMBIES = 150;
 	/** 넉백 속도가 틱마다 줄어드는 비율. 밀린 거리 = 초기 속도 × DT / (1 - 비율) */
@@ -75,9 +76,12 @@ public final class Rules {
 	private Rules() {
 	}
 
-	/** 웨이브 k(1부터)의 좀비 수: 2 + 2k + 인간 수 */
-	public static int waveSize(int wave, int humans) {
-		return 2 + 2 * wave + humans;
+	/**
+	 * 웨이브 k(1부터)의 좀비 수 = 웨이브당 증가량(난이도: 보통 3, 어려움 4, 매우 어려움 5) × k × 인원 수.
+	 * 혼자면 보통 3, 6, 9, …마리, 4명이면 그 4배.
+	 */
+	public static int waveSize(int wave, int perWave, int humans) {
+		return perWave * wave * Math.max(1, humans);
 	}
 
 	/** 웨이브 k에 나온 좀비의 속도 */

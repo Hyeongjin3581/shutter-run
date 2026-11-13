@@ -9,7 +9,7 @@ package com.hyeongjin.shutterrun.game;
  * @param damage         인간에게 닿았을 때 체력 감소량
  * @param knockbackTaken 받는 넉백 비율(1 = 그대로)
  * @param firstWave      이 웨이브부터 섞여 나온다(일반은 0)
- * @param chance         보통 난이도에서 한 마리가 이 종류일 확률(난이도 배율을 곱한다)
+ * @param chance         특수좀비 중에서 이 종류가 뽑히는 비중(얼마나 자주 특수좀비가 나오는지는 Difficulty.specialEvery)
  * @param dropFactor     아이템을 떨어뜨릴 확률 배율(ItemType.chance에 곱한다)
  * @param wallDamage     바리케이드를 때리는 세기(초당 깎는 체력)
  */
@@ -98,19 +98,33 @@ public enum ZombieType {
 		return chance;
 	}
 
-	/** 웨이브·난이도에 맞춰 한 마리의 종류를 고른다. r은 [0,1) 난수 */
-	static ZombieType pick(int wave, double specialFactor, double r) {
+	/**
+	 * 특수좀비 한 마리의 종류를 고른다. 이 웨이브에 등장할 수 있는 특수좀비 중에서 chance 비중으로 뽑는다.
+	 * 아직 등장할 수 있는 특수좀비가 없으면 NORMAL. r은 [0,1) 난수
+	 */
+	static ZombieType pickSpecial(int wave, double r) {
+		double total = 0;
+		for (ZombieType t : values()) {
+			if (t != NORMAL && wave >= t.firstWave) {
+				total += t.chance;
+			}
+		}
+		if (total <= 0) {
+			return NORMAL;
+		}
 		double acc = 0;
+		ZombieType last = NORMAL;
 		for (ZombieType t : values()) {
 			if (t == NORMAL || wave < t.firstWave) {
 				continue;
 			}
-			acc += t.chance * specialFactor;
+			acc += t.chance / total;
+			last = t;
 			if (r < acc) {
 				return t;
 			}
 		}
-		return NORMAL;
+		return last;
 	}
 
 	public static ZombieType parse(String name) {

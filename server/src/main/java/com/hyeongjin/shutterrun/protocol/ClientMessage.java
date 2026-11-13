@@ -58,7 +58,7 @@ public sealed interface ClientMessage {
 	record SelectMap(String map) implements ClientMessage {
 	}
 
-	/** 바라보는 칸에 바리케이드 세우기(F 키) */
+	/** 바라보는 칸에 바리케이드 세우기(5 키) */
 	record Build() implements ClientMessage {
 	}
 }

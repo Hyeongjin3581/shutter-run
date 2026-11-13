@@ -337,7 +337,7 @@ function renderZombieCodex(c: Codex): HTMLElement {
   }
   const note = document.createElement('p');
   note.className = 'muted small';
-  note.textContent = '어려움·매우 어려움에서는 특수좀비가 1.5배·2배 자주 나옵니다.';
+  note.textContent = '2웨이브부터 일반 좀비 6마리(보통)·5마리(어려움)·4마리(매우 어려움)마다 특수좀비 한 마리가 섞입니다.';
   wrap.append(note, renderLootCodex(c));
   return wrap;
 }
@@ -743,13 +743,28 @@ function renderShop(): void {
   );
 }
 
-/** 게임 화면 아래 총 슬롯: 가진 총은 밝게, 든 총은 강조, 없는 총은 가격(크레딧이 모자라면 흐리게). 바뀔 때만 다시 그린다. */
+/**
+ * 게임 화면 아래 슬롯: 1~4 총(가진 총은 밝게, 든 총은 강조, 없는 총은 가격 — 크레딧이 모자라면 흐리게),
+ * 5 바리케이드(남은 개수). 바뀔 때만 다시 그린다.
+ */
 let gunsKey = '';
-function renderGuns(owned: number, current: GunId | null): void {
+function renderGuns(owned: number, current: GunId | null, walls: number): void {
   if (!rules) return;
-  const key = `${owned}:${current}:${me.credits}`;
+  const key = `${owned}:${current}:${me.credits}:${walls}`;
   if (key === gunsKey) return;
   gunsKey = key;
+  const wallSlot = document.createElement('button');
+  wallSlot.type = 'button';
+  wallSlot.className = `gun${walls > 0 ? ' owned' : ' locked'}`;
+  const wallKey = document.createElement('span');
+  wallKey.className = 'key';
+  wallKey.textContent = '5';
+  const wallLabel = document.createElement('span');
+  wallLabel.textContent = '바리케이드';
+  const wallState = document.createElement('span');
+  wallState.className = 'price';
+  wallState.textContent = walls > 0 ? `${walls}개` : '없음';
+  wallSlot.append(wallKey, wallLabel, wallState);
   els.gameGuns.replaceChildren(
     ...rules.guns.map((g, i) => {
       const has = ((owned >> i) & 1) === 1;
@@ -767,6 +782,7 @@ function renderGuns(owned: number, current: GunId | null): void {
       btn.append(keyEl, label, state);
       return btn;
     }),
+    wallSlot,
   );
 }
 
@@ -885,12 +901,12 @@ function frame(now: number): void {
     const empty = serverMe.m === 0 && serverMe.r === 0;
     els.hudAmmo.textContent = serverMe.rl ? `재장전 중… / ${reserve}` : empty ? '탄약 없음 — 다른 총으로 바꾸세요' : `${serverMe.m} / ${reserve}`;
     els.hudAmmo.className = `ammo${serverMe.m === 0 ? ' empty' : ''}`;
-    els.hudWalls.textContent = serverMe.w > 0 ? `바리케이드 ${serverMe.w} (F)` : '';
-    renderGuns(serverMe.o, serverMe.g);
+    els.hudWalls.textContent = '';
+    renderGuns(serverMe.o, serverMe.g, serverMe.w);
   } else {
     els.hudAmmo.textContent = '';
     els.hudWalls.textContent = '';
-    renderGuns(1, null);
+    renderGuns(1, null, 0);
   }
   els.spectate.hidden = controllable || phase === 'RESULT';
   if (!controllable) {

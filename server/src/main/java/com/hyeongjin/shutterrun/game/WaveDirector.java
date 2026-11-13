@@ -7,10 +7,11 @@ import java.util.Random;
  * 좀비 출현(설계 문서 2.3, 2.6). 난이도에 따라 시작 시각·간격·크기·속도·출현 거리가 달라진다.
  *
  * 셔터가 열리기 전(웨이브):
- * - 웨이브 k의 좀비 수 = (2 + 2k + 살아 있는 인간 수) × 난이도 배율
+ * - 웨이브 k의 좀비 수 = 난이도별 증가량(보통 3, 어려움 4, 매우 어려움 5) × k × 이번 판 인원 수
+ * - 2웨이브부터 일반 좀비 N마리(보통 6, 어려움 5, 매우 어려움 4)마다 특수좀비 한 마리가 섞인다(순서대로 세어 비율을 맞춘다).
  * - 한꺼번에 튀어나오지 않게 2초(40틱)에 나눠서 내보낸다.
  *
- * 셔터가 열린 뒤(탈출 러시): 웨이브 대신 좀비가 끊임없이 나온다. 초당 출현 수가 시간에 비례해 늘어나서
+ * 셔터가 열린 뒤(탈출 러시): 웨이브 대신 좀비가 끊임없이 나온다(특수좀비 비율은 같음). 초당 출현 수가 시간에 비례해 늘어나서
  * 처음에는 여유가 있지만 늦게 탈출할수록 점점 많아진다. 웨이브 번호(속도·특수좀비 비율)는 같은 간격으로 계속 오른다.
  *
  * 출현 위치: 맵의 아무 바닥 칸을 무작위로 고른다. 단,
@@ -35,6 +36,8 @@ final class WaveDirector {
 	private boolean rush;
 	private double rushStartedAt;
 	private double rushAccumulator;
+	/** 2웨이브부터 나온 좀비 수. specialEvery + 1마리마다 한 마리를 특수좀비로 만든다. */
+	private int mixCounter;
 
 	WaveDirector(Difficulty difficulty, Random random) {
 		this.difficulty = difficulty;
@@ -57,11 +60,10 @@ final class WaveDirector {
 		rushAccumulator = 0;
 	}
 
-	/** 탈출 러시의 초당 출현 수 */
+	/** 탈출 러시의 초당 출현 수(혼자 보통 기준 0.4 + 0.05 × 열린 뒤 초, 인원 수와 난이도 증가량에 비례) */
 	double rushRate(double time, int humans) {
 		double t = Math.max(0, time - rushStartedAt);
-		return (Rules.RUSH_BASE + Rules.RUSH_GROWTH * t) * (1 + 0.3 * (Math.max(1, humans) - 1))
-				* difficulty.sizeFactor();
+		return (Rules.RUSH_BASE + Rules.RUSH_GROWTH * t) * Math.max(1, humans) * difficulty.perWave() / 3.0;
 	}
 
 	void update(double time, World world) {
@@ -75,7 +77,7 @@ final class WaveDirector {
 		}
 		int limit = perTick;
 		if (rush) {
-			rushAccumulator += rushRate(time, world.targetableHumanCount()) * Rules.DT;
+			rushAccumulator += rushRate(time, world.humans().size()) * Rules.DT;
 			int n = (int) rushAccumulator;
 			rushAccumulator -= n;
 			pending += n;
@@ -91,8 +93,10 @@ final class WaveDirector {
 				return; // 알맞은 자리가 없으면 다음 틱에 다시 시도
 			}
 			int w = Math.max(1, wave);
-			ZombieType type = w >= 2 ? ZombieType.pick(w, difficulty.specialFactor(), random.nextDouble())
-					: ZombieType.NORMAL;
+			ZombieType type = ZombieType.NORMAL;
+			if (w >= 2 && ++mixCounter % (difficulty.specialEvery() + 1) == 0) {
+				type = ZombieType.pickSpecial(w, random.nextDouble());
+			}
 			world.spawnZombie(at[0], at[1], (Rules.zombieSpeed(w) + difficulty.speedBonus()) * type.speedFactor(), type);
 			pending--;
 		}
@@ -100,8 +104,7 @@ final class WaveDirector {
 
 	private void startWave(World world) {
 		wave++;
-		int base = Rules.waveSize(wave, world.targetableHumanCount());
-		int count = (int) Math.round(base * difficulty.sizeFactor());
+		int count = Rules.waveSize(wave, difficulty.perWave(), world.humans().size());
 		pending += count;
 		perTick = Math.max(1, (int) Math.ceil(pending / (Rules.WAVE_SPAWN_SECONDS * Rules.TICK_RATE)));
 		world.emit(GameEvent.wave(wave, count));

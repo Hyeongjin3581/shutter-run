@@ -154,7 +154,7 @@ class ZombieTest {
 		assertThat(world.zombies()).isEmpty();
 
 		world.step(Rules.FIRST_WAVE_AT);
-		int expected = Rules.waveSize(1, 2); // 2 + 2 + 2 = 6
+		int expected = Rules.waveSize(1, 3, 2); // 보통 3 × 1웨이브 × 2명 = 6
 		assertThat(world.drainEvents()).contains(GameEvent.wave(1, expected));
 		assertThat(world.zombies()).hasSizeLessThan(expected); // 한꺼번에 나오지 않는다
 

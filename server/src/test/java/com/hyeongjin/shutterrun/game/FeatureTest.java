@@ -44,13 +44,13 @@ class FeatureTest {
 	@Test
 	void 드롭_확률은_아이템마다_정해진_구간을_쓴다() {
 		assertThat(ItemType.roll(0.0, 1)).isEqualTo(ItemType.SMG);
-		assertThat(ItemType.roll(0.0499, 1)).isEqualTo(ItemType.SMG); // 5%
-		assertThat(ItemType.roll(0.0501, 1)).isEqualTo(ItemType.RIFLE); // 다음 2%
-		assertThat(ItemType.roll(0.0715, 1)).isEqualTo(ItemType.MINIGUN); // 0.3%
-		assertThat(ItemType.roll(0.0735, 1)).isEqualTo(ItemType.MEDKIT); // 4%
-		assertThat(ItemType.roll(0.1135, 1)).isEqualTo(ItemType.AMMO); // 1%
+		assertThat(ItemType.roll(0.00499, 1)).isEqualTo(ItemType.SMG); // 0.5%
+		assertThat(ItemType.roll(0.00501, 1)).isEqualTo(ItemType.RIFLE); // 다음 0.2%
+		assertThat(ItemType.roll(0.00715, 1)).isEqualTo(ItemType.MINIGUN); // 0.03%
+		assertThat(ItemType.roll(0.00735, 1)).isEqualTo(ItemType.MEDKIT); // 0.4%
+		assertThat(ItemType.roll(0.01135, 1)).isEqualTo(ItemType.AMMO); // 0.1%
 		assertThat(ItemType.roll(0.5, 1)).isNull(); // 나머지는 아무것도 떨어뜨리지 않음
-		assertThat(ItemType.roll(0.105, 2)).isEqualTo(ItemType.RIFLE); // 특수좀비(2배)는 구간이 두 배
+		assertThat(ItemType.roll(0.0105, 2)).isEqualTo(ItemType.RIFLE); // 특수좀비(2배)는 구간이 두 배
 		// 탄창보다 총이 훨씬 잘 떨어진다
 		assertThat(ItemType.SMG.chance()).isGreaterThan(ItemType.AMMO.chance() * 4);
 	}
@@ -107,7 +107,7 @@ class FeatureTest {
 		w.giveGun(1, Gun.RIFLE);
 		w.setInput(1, 1, 0, 0, 0, true);
 		int drops = 0;
-		for (int i = 0; i < 400; i++) {
+		for (int i = 0; i < 4000; i++) {
 			w.placeZombie(h.x() + 3, h.y(), 0);
 			double t = T + i * Gun.RIFLE.interval() * 2;
 			w.step(t);
@@ -116,7 +116,7 @@ class FeatureTest {
 			w.items().clear();
 			w.zombies().clear();
 		}
-		// 일반 좀비 드롭 확률 합 13.3% → 400마리면 평균 53개
+		// 일반 좀비 드롭 확률 합 1.33% → 4000마리면 평균 53개
 		assertThat(drops).isBetween(30, 80);
 	}
 
@@ -126,7 +126,7 @@ class FeatureTest {
 		Human h = w.spawn(1);
 		w.setInput(1, 1, 0, 0, 0, true);
 		int drops = 0;
-		for (int i = 0; i < 600; i++) {
+		for (int i = 0; i < 3000; i++) {
 			Zombie z = w.placeZombie(h.x() + 3, h.y(), 0);
 			z.hp = 1; // 권총 한 발에 쓰러지게
 			w.step(T + i * Gun.PISTOL.interval() * 2);
