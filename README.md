@@ -101,11 +101,11 @@ cd client && npm install && npm run dev
 cd server && ./gradlew test
 ```
 
-## Oracle Cloud(한국 리전) 배포
+## AWS EC2(서울 리전) 배포
 
-싱가포르(Render)보다 지연이 짧은 서울·춘천 리전 배포 방법은 [docs/deploy-oracle.md](docs/deploy-oracle.md)에 있습니다.
+싱가포르(Render)보다 지연이 짧은 서울 리전 배포 방법은 [docs/deploy.md](docs/deploy.md)에 있습니다.
 Caddy(HTTPS 자동) + 게임 서버 + Redis를 docker compose로 띄우고, main에 push하면 GitHub Actions가 자동 배포합니다
-(저장소 변수 `DEPLOY_ORACLE=true`를 넣기 전에는 배포 워크플로가 동작하지 않습니다).
+(저장소 변수 `DEPLOY_ENABLED=true`를 넣기 전에는 배포 워크플로가 동작하지 않습니다). 같은 파일로 다른 우분투 서버(Oracle 등)에도 배포할 수 있습니다.
 
 ## Render 배포 (무료 플랜)
 

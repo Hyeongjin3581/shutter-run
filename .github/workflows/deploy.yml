@@ -1,13 +1,13 @@
-# main에 push되고 CI가 통과하면 Oracle Cloud 서버로 배포한다.
-#   1) Docker 이미지를 arm64(Ampere A1)·amd64(AMD Micro) 두 가지로 만들어 GHCR(GitHub 컨테이너 저장소)에 올린다.
+# main에 push되고 CI가 통과하면 게임 서버(AWS EC2 등 우분투 서버)로 배포한다.
+#   1) Docker 이미지를 arm64(t4g 등)·amd64(t3 등) 두 가지로 만들어 GHCR(GitHub 컨테이너 저장소)에 올린다.
 #   2) 서버에 SSH로 접속해 compose 설정을 복사하고, 새 이미지를 받아 다시 띄운다.
 #   3) https://도메인/healthz 가 200인지 확인한다.
 #
-# 저장소 Settings → Secrets and variables → Actions 에서 넣어야 하는 값(docs/deploy-oracle.md):
-#   Variables: DEPLOY_ORACLE=true (켜기 스위치), ORACLE_DOMAIN (예: your-name.duckdns.org)
-#   Secrets  : ORACLE_HOST (서버 공인 IP), ORACLE_USER (보통 ubuntu), ORACLE_SSH_KEY (서버 접속용 개인 키 전체)
-# DEPLOY_ORACLE이 true가 아니면 아무것도 하지 않는다(설정 전에 push해도 실패로 남지 않게).
-name: Deploy (Oracle)
+# 저장소 Settings → Secrets and variables → Actions 에서 넣어야 하는 값(docs/deploy.md):
+#   Variables: DEPLOY_ENABLED=true (켜기 스위치), DEPLOY_DOMAIN (예: your-name.duckdns.org)
+#   Secrets  : DEPLOY_HOST (서버 공인 IP), DEPLOY_USER (우분투면 ubuntu), DEPLOY_SSH_KEY (서버 접속용 개인 키 전체)
+# DEPLOY_ENABLED가 true가 아니면 아무것도 하지 않는다(설정 전에 push해도 실패로 남지 않게).
+name: Deploy
 
 on:
   workflow_run:
@@ -21,13 +21,13 @@ permissions:
   packages: write
 
 concurrency:
-  group: deploy-oracle
+  group: deploy
   cancel-in-progress: false
 
 jobs:
   deploy:
     if: >-
-      vars.DEPLOY_ORACLE == 'true' &&
+      vars.DEPLOY_ENABLED == 'true' &&
       (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     env:
@@ -64,26 +64,26 @@ jobs:
 
       - name: SSH 준비
         env:
-          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
-          HOST: ${{ secrets.ORACLE_HOST }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
         run: |
           mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/oracle
-          chmod 600 ~/.ssh/oracle
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
           ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
 
       - name: 서버에 배포
         env:
-          HOST: ${{ secrets.ORACLE_HOST }}
-          USER_NAME: ${{ secrets.ORACLE_USER }}
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          USER_NAME: ${{ secrets.DEPLOY_USER }}
           IMAGE: ${{ steps.image.outputs.name }}:${{ env.SHA }}
           GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TARGET="$USER_NAME@$HOST"
-          SSH="ssh -i $HOME/.ssh/oracle"
+          SSH="ssh -i $HOME/.ssh/deploy"
           $SSH "$TARGET" 'mkdir -p ~/shutter-run'
-          scp -i ~/.ssh/oracle deploy/oracle/docker-compose.yml deploy/oracle/Caddyfile "$TARGET:shutter-run/"
+          scp -i ~/.ssh/deploy deploy/server/docker-compose.yml deploy/server/Caddyfile "$TARGET:shutter-run/"
           # 비공개 저장소의 이미지라 받는 동안만 로그인한다(토큰은 표준 입력으로 넘겨 명령줄·로그에 남지 않게).
           printf '%s' "$GHCR_TOKEN" | $SSH "$TARGET" "docker login ghcr.io -u $GHCR_USER --password-stdin"
           $SSH "$TARGET" "cd ~/shutter-run && IMAGE=$IMAGE docker compose pull app && IMAGE=$IMAGE docker compose up -d && docker image prune -f"
@@ -93,7 +93,7 @@ jobs:
 
       - name: 헬스 체크
         env:
-          DOMAIN: ${{ vars.ORACLE_DOMAIN }}
+          DOMAIN: ${{ vars.DEPLOY_DOMAIN }}
         run: |
           for i in $(seq 1 30); do
             if curl -fsS "https://$DOMAIN/healthz"; then echo; exit 0; fi

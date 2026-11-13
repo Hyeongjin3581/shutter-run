@@ -1,4 +1,4 @@
-# Oracle Cloud 서버에서 셔터 런을 띄우는 설정.
+# 게임 서버(AWS EC2 등 우분투 서버)에서 셔터 런을 띄우는 설정.
 #   caddy : 80/443을 받아 HTTPS 인증서를 자동으로 발급·갱신하고 app으로 넘긴다(WebSocket 포함).
 #   app   : 게임 서버 이미지(GitHub Actions가 GHCR에 올린 것). 밖으로 포트를 열지 않고 caddy만 접근한다.
 #   redis : 플레이어 프로필(크레딧·보유 총) 저장. 디스크에 남기므로(appendonly) 재시작해도 유지된다.
@@ -12,7 +12,7 @@ services:
       REDIS_URL: redis://redis:6379
       # Caddy가 앞에 있으므로 같은 출처 검사는 X-Forwarded-Proto로 통과한다. 혹시 막히면 https://도메인 을 넣는다.
       APP_WS_ALLOWED_ORIGINS: ${APP_WS_ALLOWED_ORIGINS:-}
-      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=50 -XX:+UseSerialGC}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xmx384m -XX:+UseSerialGC}
     expose:
       - "8080"
     depends_on:
@@ -21,7 +21,8 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    # 프로필은 수십 바이트짜리라 64MB면 충분하다. 1GB 서버에서 메모리를 아끼려고 상한을 둔다.
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1", "--maxmemory", "64mb"]
     volumes:
       - redis-data:/data
 
