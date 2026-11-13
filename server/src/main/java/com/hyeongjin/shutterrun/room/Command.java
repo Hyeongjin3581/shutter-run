@@ -28,7 +28,7 @@ public sealed interface Command {
 	record Input(ClientConnection conn, long seq, double mx, double my, double aim, boolean fire) implements Command {
 	}
 
-	/** 총 바꾸기(이번 판에 주운 총만). gun이 null이면 모르는 총 이름 */
+	/** 총 고르기(없으면 크레딧으로 구매). gun이 null이면 모르는 총 이름 */
 	record Weapon(ClientConnection conn, Gun gun) implements Command {
 	}
 

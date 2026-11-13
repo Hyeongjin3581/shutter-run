@@ -117,8 +117,8 @@ public final class Room {
 				Rules.ROUND_SECONDS, Rules.PLAYER_HP, Rules.ZOMBIE_HP, Rules.EXIT_OPEN_AT, Rules.REVIVE_RADIUS,
 				Rules.REVIVE_SECONDS, Rules.MAX_BARRICADES_HELD,
 				Arrays.stream(Gun.values())
-						.map(g -> new ServerMessage.GunView(g.name(), g.label(), g.damage(), g.interval(), g.range(),
-								g.magazine(), g.reserve(), g.reloadSeconds()))
+						.map(g -> new ServerMessage.GunView(g.name(), g.label(), g.price(), g.damage(), g.interval(),
+								g.range(), g.magazine(), g.reserve(), g.reloadSeconds(), g.pierce()))
 						.toList(),
 				Arrays.stream(ItemType.values())
 						.map(t -> new ServerMessage.ItemView(t.name(), t.label(), t.description(), t.chance()))
@@ -328,7 +328,7 @@ public final class Room {
 		if (phase != RoomPhase.LOBBY) {
 			return;
 		}
-		// 지금 접속 중인 사람만 캐릭터를 만든다. 모두 권총만 들고 시작하고, 다른 총은 좀비가 떨어뜨린 것을 줍는다.
+		// 지금 접속 중인 사람만 캐릭터를 만든다. 권총 + 대기실에서 미리 산 총을 들고 시작한다(산 총은 이번 판 동안만).
 		world.clear();
 		world.setDifficulty(difficulty);
 		for (Player each : players.values()) {
@@ -336,6 +336,13 @@ public final class Room {
 			each.earned = 0;
 			if (each.isConnected()) {
 				world.spawn(each.id);
+				for (Gun g : each.loadout) {
+					world.giveGun(each.id, g);
+				}
+				if (!each.loadout.isEmpty()) {
+					each.loadout.clear();
+					send(each.conn, me(each));
+				}
 			}
 		}
 		phase = RoomPhase.COUNTDOWN;
@@ -351,21 +358,37 @@ public final class Room {
 		}
 	}
 
-	/** 총 바꾸기. 이번 판에 주운 총만 들 수 있다(가진 총은 스냅숏의 o로 화면에 보인다). */
+	/**
+	 * 총 고르기(1~4 키, 대기실 상점). 가진 총이면 바꿔 들고, 없으면 크레딧으로 산다.
+	 * - 캐릭터가 살아 있으면(게임 중) 산 총을 바로 든다. 쓰러지거나 판이 끝나면 잃는다(주운 총과 같음).
+	 * - 캐릭터가 없으면(대기실·관전·쓰러짐) 다음 판 시작 때 들려 준다.
+	 */
 	private void handleWeapon(Command.Weapon w) {
 		Player p = findByConn(w.conn());
-		if (p == null) {
+		if (p == null || w.gun() == null) {
 			return;
 		}
 		Gun gun = w.gun();
 		Human h = world.human(p.id);
-		if (gun == null || h == null || !h.isTargetable()) {
+		boolean alive = phase != RoomPhase.LOBBY && phase != RoomPhase.RESULT && h != null && h.isTargetable();
+		if (alive && world.equip(p.id, gun)) {
 			return;
 		}
-		if (!world.equip(p.id, gun)) {
-			send(p.conn, new ServerMessage.ErrorMessage("GUN_NOT_OWNED",
-					gun.label() + "은(는) 아직 없습니다 — 좀비가 떨어뜨린 것을 주우세요"));
+		if (gun == Gun.PISTOL || (!alive && p.loadout.contains(gun))) {
+			return; // 권총은 항상 있음, 다음 판 총은 이미 삼
 		}
+		if (p.credits < gun.price()) {
+			send(p.conn, new ServerMessage.ErrorMessage("NOT_ENOUGH_CREDITS",
+					gun.label() + "은(는) " + gun.price() + " 크레딧이 필요합니다 (보유 " + p.credits + ")"));
+			return;
+		}
+		p.credits -= gun.price();
+		if (alive) {
+			world.giveGun(p.id, gun);
+		} else {
+			p.loadout.add(gun);
+		}
+		profileDirty.add(p);
 	}
 
 	/** 바리케이드 세우기. 못 세우면 이유를 알려 준다. */
@@ -423,7 +446,10 @@ public final class Room {
 		lobbyDirty = true;
 	}
 
-	/** 이번 틱 게임 이벤트의 후처리: 크레딧(기록) 지급. 바뀐 프로필은 틱 끝에 한 번에 저장 큐로 보낸다. */
+	/**
+	 * 이번 틱 게임 이벤트의 후처리: 크레딧 지급. 바뀐 프로필은 틱 끝에 한 번에 저장 큐로 보낸다.
+	 * 좀비를 쓰러뜨리면 이번 판에 참가한 팀원 모두(쓰러졌거나 탈출한 사람 포함)가 같은 크레딧을 받는다. 처치 수는 쏜 사람만 센다.
+	 */
 	private void applyEvents(List<GameEvent> events) {
 		for (GameEvent e : events) {
 			Player p = e.player() == null ? null : players.get(e.player());
@@ -432,12 +458,15 @@ public final class Room {
 			}
 			switch (e.kind()) {
 				case "killed" -> {
-					ZombieType type = ZombieType.parse(e.type());
-					int reward = type == null ? Rules.CREDITS_PER_KILL : type.credits();
 					p.kills++;
-					p.credits += reward;
-					p.earned += reward;
-					profileDirty.add(p);
+					for (Human member : world.humans()) {
+						Player mate = players.get(member.playerId());
+						if (mate != null) {
+							mate.credits += Rules.CREDITS_PER_KILL;
+							mate.earned += Rules.CREDITS_PER_KILL;
+							profileDirty.add(mate);
+						}
+					}
 				}
 				case "escaped" -> {
 					p.credits += Rules.CREDITS_ESCAPE_BONUS;
@@ -597,7 +626,7 @@ public final class Room {
 	}
 
 	private ServerMessage.Me me(Player p) {
-		return new ServerMessage.Me(p.credits);
+		return new ServerMessage.Me(p.credits, p.loadoutNames());
 	}
 
 	/** 방에 있는 사람이 쓰지 않는 가장 작은 색 번호 */

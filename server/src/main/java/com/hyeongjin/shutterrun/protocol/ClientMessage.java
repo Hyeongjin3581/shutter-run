@@ -42,7 +42,7 @@ public sealed interface ClientMessage {
 	record Input(long seq, double mx, double my, double aim, boolean fire) implements ClientMessage {
 	}
 
-	/** 총 바꾸기(1~4 키). 이번 판에 주운 총만 들 수 있다. */
+	/** 총 고르기(1~4 키, 대기실 상점). 가진 총이면 바꿔 들고, 없으면 크레딧으로 산다. */
 	record Weapon(String gun) implements ClientMessage {
 	}
 

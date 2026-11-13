@@ -71,6 +71,7 @@ const els = {
   hudAmmo: $<HTMLSpanElement>('#hud-ammo'),
   difficulty: $<HTMLDivElement>('#difficulty'),
   gameGuns: $<HTMLDivElement>('#game-guns'),
+  lobbyGuns: $<HTMLDivElement>('#lobby-guns'),
   lobbyCredits: $<HTMLSpanElement>('#lobby-credits'),
   mapSelect: $<HTMLDivElement>('#map-select'),
   mapDesc: $<HTMLParagraphElement>('#map-desc'),
@@ -79,8 +80,8 @@ const els = {
   resultRows: $<HTMLTableSectionElement>('#result-rows'),
 };
 
-/** 내 프로필(서버의 me 메시지). 크레딧은 좀비 처치·탈출로 쌓이는 기록이고 서버에만 있다. */
-const me = { credits: 0 };
+/** 내 프로필(서버의 me 메시지). 크레딧 숫자는 서버에만 있고 여기서는 보여 주기만 한다(구매 판단도 서버가 한다). */
+const me = { credits: 0, loadout: [] as GunId[] };
 
 let connection: GameConnection | null = null;
 let myId = 0;
@@ -321,7 +322,7 @@ function renderZombieCodex(c: Codex): HTMLElement {
       `속도 ×${z.speed}`,
       `피해 ${z.damage}칸`,
       z.knockbackTaken < 1 ? `넉백 ${Math.round(z.knockbackTaken * 100)}%만 받음` : '',
-      `처치 기록 ${z.credits} 크레딧`,
+      `처치 시 팀원 모두 +${z.credits} 크레딧`,
       z.dropFactor > 1 ? `아이템 드롭 ×${z.dropFactor}` : '',
       z.firstWave > 0 ? `${z.firstWave}웨이브부터 등장` : '처음부터 등장',
     ];
@@ -365,7 +366,7 @@ function renderLootCodex(c: Codex): HTMLElement {
     const gun = c.guns.find((g) => g.id === item.id);
     const desc = document.createElement('p');
     desc.textContent = gun
-      ? `${item.description} 피해 ${gun.damage}, 연사 ${gun.interval}초, 탄창 ${gun.magazine} / 예비 ${gun.reserve}`
+      ? `${item.description} 상점 ${gun.price} 크레딧. 피해 ${gun.damage}, 연사 ${gun.interval}초, 탄창 ${gun.magazine} / 예비 ${gun.reserve}`
       : item.description;
     body.append(title, desc);
     card.append(icon, body);
@@ -462,6 +463,7 @@ function handleMessage(msg: ServerMsg): void {
       break;
     case 'me':
       me.credits = msg.credits;
+      me.loadout = msg.loadout ?? [];
       renderCredits();
       break;
     case 'snap':
@@ -586,7 +588,7 @@ function handleEvent(e: GameEventMsg): void {
     case 'killed': {
       renderer.addKill(e.zombie!);
       const z = codex?.zombies.find((c) => c.id === e.type);
-      if (e.player === myId && z && z.id !== 'NORMAL') pushFeed(`${z.label} 처치 +${z.credits}`, 'wave');
+      if (e.player === myId && z && z.id !== 'NORMAL') pushFeed(`${z.label} 처치`, 'wave');
       break;
     }
     case 'exploded':
@@ -705,22 +707,47 @@ function renderMaps(): void {
 }
 
 function renderCredits(): void {
-  els.lobbyCredits.textContent = `내 기록: 크레딧 ${me.credits}`;
+  els.lobbyCredits.textContent = `· 보유 ${me.credits} 크레딧`;
   els.hudCredits.textContent = `${me.credits} 크레딧`;
+  renderShop();
+  gunsKey = ''; // HUD 슬롯의 "살 수 있음" 표시도 다시 그린다
 }
 
-/** 숫자 키: 이번 판에 주운 총만 바꿔 든다. */
+/** 숫자 키: 가진 총이면 바꿔 들고, 없으면 크레딧으로 산다(판단은 서버가 한다). */
 input.onGunKey = (index) => {
   const gun = GUN_ORDER[index];
-  if (gun && serverMe && (serverMe.o >> index) & 1) connection?.selectGun(gun);
-  else if (gun && serverMe) pushFeed(`${rules?.guns[index]?.label ?? gun}은(는) 아직 없습니다 — 좀비가 떨어뜨린 것을 주우세요`, 'bad');
+  if (gun) connection?.selectGun(gun);
 };
 
-/** 게임 화면 아래 총 슬롯: 가진 총은 밝게, 든 총은 강조, 없는 총은 잠김. 바뀔 때만 다시 그린다. */
+/** 대기실 상점: 권총 말고 세 총. 산 총은 다음 판 시작 때 들고 들어간다. */
+function renderShop(): void {
+  if (!rules) return;
+  els.lobbyGuns.replaceChildren(
+    ...rules.guns
+      .filter((g) => g.price > 0)
+      .map((g) => {
+        const bought = me.loadout.includes(g.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `gun${bought ? ' owned selected' : ''}${!bought && me.credits < g.price ? ' locked' : ''}`;
+        const label = document.createElement('span');
+        label.textContent = g.label + (g.pierce ? ' (관통)' : '');
+        const price = document.createElement('span');
+        price.className = 'price';
+        price.textContent = bought ? '다음 판에 들고 시작' : `${g.price} 크레딧`;
+        btn.append(label, price);
+        btn.disabled = bought;
+        btn.addEventListener('click', () => connection?.selectGun(g.id));
+        return btn;
+      }),
+  );
+}
+
+/** 게임 화면 아래 총 슬롯: 가진 총은 밝게, 든 총은 강조, 없는 총은 가격(크레딧이 모자라면 흐리게). 바뀔 때만 다시 그린다. */
 let gunsKey = '';
 function renderGuns(owned: number, current: GunId | null): void {
   if (!rules) return;
-  const key = `${owned}:${current}`;
+  const key = `${owned}:${current}:${me.credits}`;
   if (key === gunsKey) return;
   gunsKey = key;
   els.gameGuns.replaceChildren(
@@ -728,7 +755,7 @@ function renderGuns(owned: number, current: GunId | null): void {
       const has = ((owned >> i) & 1) === 1;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `gun${has ? ' owned' : ' locked'}${current === g.id ? ' selected' : ''}`;
+      btn.className = `gun${has ? ' owned' : ''}${!has && me.credits < g.price ? ' locked' : ''}${current === g.id ? ' selected' : ''}`;
       const keyEl = document.createElement('span');
       keyEl.className = 'key';
       keyEl.textContent = `${i + 1}`;
@@ -736,7 +763,7 @@ function renderGuns(owned: number, current: GunId | null): void {
       label.textContent = g.label;
       const state = document.createElement('span');
       state.className = 'price';
-      state.textContent = has ? (current === g.id ? '사용 중' : '보유') : '없음';
+      state.textContent = has ? (current === g.id ? '사용 중' : '보유') : `${g.price} 크레딧`;
       btn.append(keyEl, label, state);
       return btn;
     }),

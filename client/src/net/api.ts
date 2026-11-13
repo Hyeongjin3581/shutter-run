@@ -39,12 +39,14 @@ export interface CodexMap {
 export interface CodexGun {
   id: GunId;
   label: string;
+  price: number;
   damage: number;
   interval: number;
   range: number;
   magazine: number;
   reserve: number;
   reload: number;
+  pierce: boolean;
   /** 일반 좀비 한 마리가 이 총을 떨어뜨릴 확률(권총 0 = 기본 지급) */
   drop: number;
 }

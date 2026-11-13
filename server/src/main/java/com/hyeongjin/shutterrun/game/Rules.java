@@ -68,7 +68,7 @@ public final class Rules {
 	/** 예비 출현 지점(Z)에서 이 거리 안에 인간이 있으면 그 지점은 건너뛴다(눈앞에서 갑자기 생기지 않게). */
 	public static final double SPAWN_SAFE_DISTANCE = 6.0;
 
-	/** 크레딧(기록용 점수): 좀비를 마지막으로 맞혀 죽인 사람이 받는다. */
+	/** 크레딧: 좀비 한 마리를 쓰러뜨리면 그 판에 참가한 팀원 모두가 받는다(종류와 상관없이 같음). 총을 사는 데 쓴다. */
 	public static final int CREDITS_PER_KILL = 10;
 	public static final int CREDITS_ESCAPE_BONUS = 50;
 

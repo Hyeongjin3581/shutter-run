@@ -1,5 +1,9 @@
 package com.hyeongjin.shutterrun.room;
 
+import java.util.EnumSet;
+import java.util.List;
+
+import com.hyeongjin.shutterrun.game.Gun;
 import com.hyeongjin.shutterrun.profile.ProfileData;
 
 /**
@@ -27,6 +31,9 @@ final class Player {
 	final String profileToken;
 	int credits;
 
+	/** 캐릭터가 없을 때(대기실·관전·쓰러짐) 산 총. 다음 판을 시작할 때 들려 주고 비운다. */
+	final EnumSet<Gun> loadout = EnumSet.noneOf(Gun.class);
+
 	// 이번 판 기록(결과 화면용)
 	int kills;
 	int earned;
@@ -43,6 +50,10 @@ final class Player {
 
 	boolean isConnected() {
 		return conn != null;
+	}
+
+	List<String> loadoutNames() {
+		return loadout.stream().map(Gun::name).toList();
 	}
 
 	ProfileData profile() {

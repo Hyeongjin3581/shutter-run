@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.hyeongjin.shutterrun.game.Gun;
 import com.hyeongjin.shutterrun.game.ItemType;
+import com.hyeongjin.shutterrun.game.Rules;
 import com.hyeongjin.shutterrun.game.ZombieType;
 import com.hyeongjin.shutterrun.room.RoomManager;
 
@@ -27,6 +28,7 @@ public class CodexController {
 	public record Codex(List<ZombieEntry> zombies, List<MapEntry> maps, List<GunEntry> guns, List<ItemEntry> items) {
 	}
 
+	/** credits: 처치하면 팀원 모두가 받는 크레딧(모든 좀비 같음) */
 	public record ZombieEntry(String id, int code, String label, String description, int hp, double speed,
 			int damage, double knockbackTaken, int credits, int firstWave, double dropFactor) {
 	}
@@ -36,9 +38,9 @@ public class CodexController {
 			int zombieSpawns, List<int[]> exits) {
 	}
 
-	/** drop: 일반 좀비 한 마리가 이 총을 떨어뜨릴 확률(권총은 0 = 기본 지급) */
-	public record GunEntry(String id, String label, int damage, double interval, double range, int magazine,
-			int reserve, double reload, double drop) {
+	/** price: 크레딧 가격, drop: 일반 좀비 한 마리가 이 총을 떨어뜨릴 확률(권총은 둘 다 0 = 기본 지급) */
+	public record GunEntry(String id, String label, int price, int damage, double interval, double range,
+			int magazine, int reserve, double reload, boolean pierce, double drop) {
 	}
 
 	public record ItemEntry(String id, int code, String label, String description, double chance) {
@@ -48,7 +50,7 @@ public class CodexController {
 	public Codex codex() {
 		List<ZombieEntry> zombies = Arrays.stream(ZombieType.values())
 				.map(t -> new ZombieEntry(t.name(), t.ordinal(), t.label(), t.description(), t.hp(), t.speedFactor(),
-						t.damage(), t.knockbackTaken(), t.credits(), t.firstWave(), t.dropFactor()))
+						t.damage(), t.knockbackTaken(), Rules.CREDITS_PER_KILL, t.firstWave(), t.dropFactor()))
 				.toList();
 		List<MapEntry> maps = roomManager.maps().stream()
 				.map(m -> new MapEntry(m.id(), m.name(), m.description(), m.width(), m.height(), m.rows(),
@@ -58,8 +60,8 @@ public class CodexController {
 		List<GunEntry> guns = Arrays.stream(Gun.values())
 				.map(g -> {
 					ItemType item = ItemType.of(g);
-					return new GunEntry(g.name(), g.label(), g.damage(), g.interval(), g.range(), g.magazine(),
-							g.reserve(), g.reloadSeconds(), item == null ? 0 : item.chance());
+					return new GunEntry(g.name(), g.label(), g.price(), g.damage(), g.interval(), g.range(),
+							g.magazine(), g.reserve(), g.reloadSeconds(), g.pierce(), item == null ? 0 : item.chance());
 				})
 				.toList();
 		List<ItemEntry> items = Arrays.stream(ItemType.values())

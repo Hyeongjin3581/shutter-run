@@ -74,9 +74,12 @@
           <h3>난이도</h3>
           <div id="difficulty" class="difficulty"></div>
 
+          <h3>총 상점 <span id="lobby-credits" class="muted"></span></h3>
+          <div id="lobby-guns" class="guns"></div>
           <p class="muted small">
-            모두 권총만 들고 시작합니다. 좀비가 가끔 떨어뜨리는 총·구급상자·탄창·바리케이드를 주워서 버티세요.
-            쓰러진 동료 곁에 5초 서 있으면 살릴 수 있습니다. <span id="lobby-credits"></span>
+            여기서 산 총은 다음 판 시작 때 들고 들어갑니다(게임 중에는 1~4 키로 바로 삽니다). 산 총·주운 총은 쓰러지거나 판이 끝나면 사라집니다.
+            좀비를 쓰러뜨리면 누가 쏘든 팀원 모두 10 크레딧. 좀비가 가끔 떨어뜨리는 총·구급상자·탄창·바리케이드도 주우세요.
+            쓰러진 동료 곁에 5초 서 있으면 살릴 수 있습니다.
           </p>
 
           <button id="start-btn" type="button" hidden>게임 시작</button>
@@ -118,7 +121,7 @@
             <p class="muted small">잠시 뒤 대기실로 돌아갑니다</p>
           </div>
         </div>
-        <p class="muted help">이동: WASD · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) 또는 스페이스 · 재장전: R · 총 바꾸기: 1 2 3 4 · 바리케이드: F · 동료 살리기: 쓰러진 동료 곁에 5초</p>
+        <p class="muted help">이동: WASD · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) 또는 스페이스 · 재장전: R · 총 바꾸기·구매: 1 2 3 4 · 바리케이드: F · 동료 살리기: 쓰러진 동료 곁에 5초</p>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>

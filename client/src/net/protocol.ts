@@ -40,6 +40,8 @@ export interface MapView {
 export interface GunInfo {
   id: GunId;
   label: string;
+  /** 크레딧 가격(권총 0) */
+  price: number;
   damage: number;
   interval: number;
   range: number;
@@ -47,6 +49,8 @@ export interface GunInfo {
   /** -1이면 예비 탄 무한 */
   reserve: number;
   reload: number;
+  /** 관통(줄지어 선 좀비를 모두 맞힘) */
+  pierce: boolean;
 }
 
 export interface ItemInfo {
@@ -179,7 +183,8 @@ export type ServerMsg =
       rules: Rules;
     }
   | { t: 'lobby'; phase: Phase; host: number; difficulty: DifficultyId; map: string; players: LobbyPlayer[] }
-  | { t: 'me'; credits: number }
+  /** loadout: 대기실·관전 중에 사서 다음 판 시작 때 들고 갈 총 */
+  | { t: 'me'; credits: number; loadout: GunId[] }
   | Snap
   | GameEventMsg
   | { t: 'result'; winner: 'HUMANS' | 'ZOMBIES'; players: ResultPlayer[] }

@@ -38,9 +38,9 @@ public sealed interface ServerMessage {
 			List<GunView> guns, List<ItemView> items, List<DifficultyView> difficulties) {
 	}
 
-	/** reserve가 -1이면 예비 탄 무한(최대치) */
-	record GunView(String id, String label, int damage, double interval, double range, int magazine, int reserve,
-			double reload) {
+	/** price: 크레딧 가격(권총 0), reserve가 -1이면 예비 탄 무한(최대치), pierce: 관통 */
+	record GunView(String id, String label, int price, int damage, double interval, double range, int magazine,
+			int reserve, double reload, boolean pierce) {
 	}
 
 	/** chance: 일반 좀비 한 마리가 떨어뜨릴 확률(특수좀비는 더 높다) */
@@ -58,8 +58,8 @@ public sealed interface ServerMessage {
 	record LobbyPlayer(int id, String name, boolean conn, int color) {
 	}
 
-	/** 나에게만 보내는 내 정보(크레딧 기록). 바뀔 때마다 보낸다. */
-	record Me(int credits) implements ServerMessage {
+	/** 나에게만 보내는 내 정보. credits: 크레딧, loadout: 다음 판 시작 때 들고 갈 산 총. 바뀔 때마다 보낸다. */
+	record Me(int credits, List<String> loadout) implements ServerMessage {
 	}
 
 	/**

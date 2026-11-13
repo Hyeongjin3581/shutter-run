@@ -15,6 +15,7 @@ import com.hyeongjin.shutterrun.game.Human;
 import com.hyeongjin.shutterrun.game.ItemType;
 import com.hyeongjin.shutterrun.game.Rules;
 import com.hyeongjin.shutterrun.game.World;
+import com.hyeongjin.shutterrun.game.ZombieType;
 import com.hyeongjin.shutterrun.game.MapLoader;
 import com.hyeongjin.shutterrun.profile.InMemoryProfileStore;
 import com.hyeongjin.shutterrun.profile.ProfileData;
@@ -327,25 +328,97 @@ class RoomTest {
 		assertThat(store.find(profile).orElseThrow().credits()).isEqualTo(Rules.CREDITS_PER_KILL);
 	}
 
+	private FakeConnection joinWithCredits(String connId, String name, int credits) {
+		FakeConnection conn = new FakeConnection(connId);
+		room.offer(new Command.Join(conn, name, null, new ProfileData(UUID.randomUUID().toString(), credits)));
+		room.tick();
+		return conn;
+	}
+
 	@Test
-	void 총은_살_수_없고_주운_총만_들_수_있다() {
+	void 크레딧이_모자라면_총을_살_수_없다() {
 		FakeConnection a = startSolo();
 
 		room.offer(new Command.Weapon(a, Gun.SMG));
 		room.tick();
-		assertThat(a.last("error").get("code").asString()).isEqualTo("GUN_NOT_OWNED");
-		assertThat(a.last("snap").get("p").get(0).get("g").asString()).isEqualTo("PISTOL");
 
+		assertThat(a.last("error").get("code").asString()).isEqualTo("NOT_ENOUGH_CREDITS");
+		assertThat(a.last("snap").get("p").get(0).get("g").asString()).isEqualTo("PISTOL");
+	}
+
+	@Test
+	void 게임_중에_사면_바로_들고_쓰러지면_잃는다() {
+		FakeConnection a = joinWithCredits("a", "형진", 1200);
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS);
+
+		room.offer(new Command.Weapon(a, Gun.SMG));
+		room.tick();
+		JsonNode me = a.last("snap").get("p").get(0);
+		assertThat(me.get("g").asString()).isEqualTo("SMG");
+		assertThat(me.get("o").asInt()).isEqualTo(0b11); // 권총 + 기관단총
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(1200 - Gun.SMG.price());
+
+		room.offer(new Command.Weapon(a, Gun.PISTOL)); // 가진 총으로 바꾸기는 공짜
+		room.offer(new Command.Weapon(a, Gun.SMG));
+		room.tick();
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(1200 - Gun.SMG.price());
+
+		Human h = room.worldForTest().humans().iterator().next();
+		room.worldForTest().placeZombie(h.x(), h.y(), 0);
+		for (int i = 0; i < 10 * Room.TICK_RATE && h.isTargetable(); i++) {
+			room.tick();
+		}
+		assertThat(h.owns(Gun.SMG)).isFalse();
+	}
+
+	@Test
+	void 대기실에서_산_총은_다음_판_시작_때_들고_들어간다() {
+		FakeConnection a = joinWithCredits("a", "형진", 1000);
+
+		room.offer(new Command.Weapon(a, Gun.RIFLE));
+		room.tick();
+		JsonNode me = a.last("me");
+		assertThat(me.get("credits").asInt()).isZero();
+		assertThat(me.get("loadout").get(0).asString()).isEqualTo("RIFLE");
+
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS);
+		JsonNode p = a.last("snap").get("p").get(0);
+		assertThat(p.get("g").asString()).isEqualTo("RIFLE");
+		assertThat(a.last("me").get("loadout").size()).isZero(); // 이번 판에 들려 줬으니 비운다
+	}
+
+	@Test
+	void 주운_총은_바로_든다() {
+		FakeConnection a = startSolo();
 		Human h = room.worldForTest().humans().iterator().next();
 		room.worldForTest().placeItem(ItemType.SMG, h.x(), h.y());
 		room.tick();
-		JsonNode me = a.last("snap").get("p").get(0);
-		assertThat(me.get("g").asString()).isEqualTo("SMG"); // 주우면 바로 든다
-		assertThat(me.get("o").asInt()).isEqualTo(0b11); // 권총 + 기관단총
+		assertThat(a.last("snap").get("p").get(0).get("g").asString()).isEqualTo("SMG");
+	}
 
-		room.offer(new Command.Weapon(a, Gun.PISTOL));
+	@Test
+	void 좀비를_쓰러뜨리면_팀원_모두가_같은_크레딧을_받는다() {
+		FakeConnection a = join("a", "형진");
+		FakeConnection b = join("b", "민수");
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS);
+		World world = room.worldForTest();
+		Human shooter = world.human(1);
+		world.giveGun(1, Gun.RIFLE);
+		world.placeZombie(shooter.x() + 3, shooter.y(), 0);
+		world.placeZombie(shooter.x() + 5, shooter.y(), 0); // 소총은 관통하므로 한 발에 둘
+		room.offer(new Command.Input(a, 1, 0, 0, 0, true)); // 오른쪽으로 발사
+
 		room.tick();
-		assertThat(a.last("snap").get("p").get(0).get("g").asString()).isEqualTo("PISTOL");
+
+		long kills = a.received.stream()
+				.filter(m -> m.get("t").asString().equals("event") && m.get("kind").asString().equals("killed"))
+				.count();
+		assertThat(kills).isEqualTo(2);
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(kills * Rules.CREDITS_PER_KILL);
+		assertThat(b.last("me").get("credits").asInt()).isEqualTo(kills * Rules.CREDITS_PER_KILL); // 쏘지 않은 팀원도
 	}
 
 	@Test
