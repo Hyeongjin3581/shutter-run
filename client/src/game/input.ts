@@ -49,7 +49,9 @@ export class InputController {
       this.mouse = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
     canvas.addEventListener('mousedown', (e) => {
-      if (e.button === 0) this.mouseDown = true;
+      if (e.button !== 0) return;
+      e.preventDefault(); // 글자 선택·끌기 같은 브라우저 기본 동작 대신 발사만
+      this.mouseDown = true;
     });
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.mouseDown = false;

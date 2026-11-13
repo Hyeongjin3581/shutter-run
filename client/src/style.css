@@ -127,6 +127,9 @@ body.in-game .sub {
 
 .game-wrap {
   position: relative;
+  /* 게임 중 클릭·드래그로 글자가 선택되거나 그림이 끌려가지 않게 */
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 #canvas {
@@ -380,6 +383,14 @@ button.ghost {
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
+  /* 화면 아래 HUD(체력·탄약·총 슬롯)는 보여 주기만 한다. 클릭은 그대로 아래 캔버스로 가서 발사된다.
+     총은 1~4 키로 바꾼다. */
+  pointer-events: none;
+}
+
+.hud-bottom .gun {
+  pointer-events: none;
+  cursor: default;
 }
 
 .vitals {

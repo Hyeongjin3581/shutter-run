@@ -44,12 +44,15 @@ class FeatureTest {
 	@Test
 	void 드롭_확률은_아이템마다_정해진_구간을_쓴다() {
 		assertThat(ItemType.roll(0.0, 1)).isEqualTo(ItemType.SMG);
-		assertThat(ItemType.roll(0.0299, 1)).isEqualTo(ItemType.SMG); // 3%
-		assertThat(ItemType.roll(0.0301, 1)).isEqualTo(ItemType.RIFLE); // 다음 1%
-		assertThat(ItemType.roll(0.0405, 1)).isEqualTo(ItemType.MINIGUN); // 0.1%
-		assertThat(ItemType.roll(0.0415, 1)).isEqualTo(ItemType.MEDKIT);
+		assertThat(ItemType.roll(0.0499, 1)).isEqualTo(ItemType.SMG); // 5%
+		assertThat(ItemType.roll(0.0501, 1)).isEqualTo(ItemType.RIFLE); // 다음 2%
+		assertThat(ItemType.roll(0.0715, 1)).isEqualTo(ItemType.MINIGUN); // 0.3%
+		assertThat(ItemType.roll(0.0735, 1)).isEqualTo(ItemType.MEDKIT); // 4%
+		assertThat(ItemType.roll(0.1135, 1)).isEqualTo(ItemType.AMMO); // 1%
 		assertThat(ItemType.roll(0.5, 1)).isNull(); // 나머지는 아무것도 떨어뜨리지 않음
-		assertThat(ItemType.roll(0.065, 2)).isEqualTo(ItemType.RIFLE); // 특수좀비(2배)는 구간이 두 배
+		assertThat(ItemType.roll(0.105, 2)).isEqualTo(ItemType.RIFLE); // 특수좀비(2배)는 구간이 두 배
+		// 탄창보다 총이 훨씬 잘 떨어진다
+		assertThat(ItemType.SMG.chance()).isGreaterThan(ItemType.AMMO.chance() * 4);
 	}
 
 	@Test
@@ -113,8 +116,26 @@ class FeatureTest {
 			w.items().clear();
 			w.zombies().clear();
 		}
-		// 일반 좀비 드롭 확률 합 11.1% → 400마리면 평균 44개
-		assertThat(drops).isBetween(20, 75);
+		// 일반 좀비 드롭 확률 합 13.3% → 400마리면 평균 53개
+		assertThat(drops).isBetween(30, 80);
+	}
+
+	@Test
+	void 권총만_가진_사람이_처치하면_탄창은_떨어지지_않는다() {
+		World w = new World(ROOM, new Random(5));
+		Human h = w.spawn(1);
+		w.setInput(1, 1, 0, 0, 0, true);
+		int drops = 0;
+		for (int i = 0; i < 600; i++) {
+			Zombie z = w.placeZombie(h.x() + 3, h.y(), 0);
+			z.hp = 1; // 권총 한 발에 쓰러지게
+			w.step(T + i * Gun.PISTOL.interval() * 2);
+			drops += w.items().size();
+			assertThat(w.items()).noneMatch(it -> it.type() == ItemType.AMMO);
+			w.items().clear();
+			w.zombies().clear();
+		}
+		assertThat(drops).isPositive(); // 다른 아이템은 떨어진다
 	}
 
 	// ---------------------------------------------------------------- 바리케이드

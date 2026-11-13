@@ -735,7 +735,6 @@ function renderGuns(owned: number, current: GunId | null): void {
       state.className = 'price';
       state.textContent = has ? (current === g.id ? '사용 중' : '보유') : '없음';
       btn.append(keyEl, label, state);
-      btn.addEventListener('click', () => input.onGunKey(i));
       return btn;
     }),
   );

@@ -537,16 +537,29 @@ public final class World {
 		return false;
 	}
 
-	/** 쓰러진 좀비가 아이템을 떨어뜨릴지 정한다. 바닥에 너무 많으면 가장 오래된 것부터 지운다. */
-	private void maybeDrop(Zombie z, double time) {
+	/**
+	 * 쓰러진 좀비가 아이템을 떨어뜨릴지 정한다. 바닥에 너무 많으면 가장 오래된 것부터 지운다.
+	 * 탄창은 처치한 사람이 탄을 쓰는 총(권총 말고)을 가졌을 때만 떨어진다. 권총만 있으면 아무도 못 줍고 바닥에 쌓이기 때문이다.
+	 */
+	private void maybeDrop(Zombie z, Human killer, double time) {
 		ItemType type = ItemType.roll(random.nextDouble(), z.type.dropFactor());
-		if (type == null) {
+		if (type == null || (type == ItemType.AMMO && !usesAmmo(killer))) {
 			return;
 		}
 		if (items.size() >= Rules.MAX_ITEMS) {
 			items.remove(0);
 		}
 		items.add(new Item(nextItemId++, type, round2(z.x), round2(z.y), time + Rules.ITEM_LIFETIME));
+	}
+
+	/** 예비 탄이 무한이 아닌 총(권총 말고)을 가졌는가 */
+	private static boolean usesAmmo(Human h) {
+		for (Gun g : Gun.values()) {
+			if (h.owned[g.ordinal()] && g.reserve() != Gun.INFINITE) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	// ---------------------------------------------------------------- 발사
@@ -620,7 +633,7 @@ public final class World {
 					hit.dead = true;
 					killedAny = true;
 					emit(GameEvent.killed(h.playerId, hit.id, hit.type));
-					maybeDrop(hit, time);
+					maybeDrop(hit, h, time);
 					if (hit.type == ZombieType.BOOMER) {
 						explode(hit, time); // 쏴서 쓰러뜨려도 터진다. 가까이서 쏘면 휘말린다.
 					}
