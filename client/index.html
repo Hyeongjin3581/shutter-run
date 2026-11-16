@@ -27,6 +27,10 @@
 
       <!-- 메인 화면 -->
       <section id="home" class="home" hidden>
+        <figure class="hero-art">
+          <img src="/assets/art/main-hero.webp" alt="열리는 셔터 앞에서 좀비 떼를 막으며 탈출하는 생존자들" width="1672" height="941" />
+          <figcaption>셔터가 열리면, 달려라.</figcaption>
+        </figure>
         <form id="home-form" class="panel hero">
           <label for="name" class="label">닉네임</label>
           <input id="name" class="big-input" autocomplete="off" maxlength="12" placeholder="사용할 닉네임 (1~12자)" />
@@ -34,7 +38,7 @@
           <button id="join-btn" type="submit" class="btn-primary wide" hidden>링크로 받은 방에 입장</button>
           <div class="menu">
             <button id="solo-btn" type="button" class="menu-btn primary">
-              <span class="menu-icon" aria-hidden="true">🎯</span>
+              <span class="menu-icon person" aria-hidden="true"><i></i></span>
               <span>싱글플레이<small>혼자서 난이도를 골라 버티기</small></span>
             </button>
             <button id="create-btn" type="button" class="menu-btn team">

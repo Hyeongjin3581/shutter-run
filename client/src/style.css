@@ -231,6 +231,55 @@ body.in-game .brand {
   align-items: start;
 }
 
+/* 메인 그림(셔터 앞에서 좀비를 막는 장면). 두 칸을 가로질러 크게, 아래는 바탕색으로 서서히 녹아든다 */
+.hero-art {
+  position: relative;
+  grid-column: 1 / -1;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+}
+
+.hero-art img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 380px;
+  object-fit: cover;
+  object-position: 50% 35%;
+}
+
+.hero-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 55%, rgba(13, 15, 19, 0.85));
+  pointer-events: none;
+}
+
+.hero-art figcaption {
+  position: absolute;
+  left: 18px;
+  bottom: 14px;
+  z-index: 1;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  color: #fff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+}
+
+/* 싱글플레이 아이콘: 게임 속 캐릭터 한 명(위를 보게 돌림) */
+.menu-icon.person i {
+  display: block;
+  width: 30px;
+  height: 30px;
+  background: url(/assets/kenney/player1.png) center / contain no-repeat;
+  transform: rotate(-90deg);
+}
+
 .label {
   font-size: 13px;
   font-weight: 700;

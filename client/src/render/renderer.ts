@@ -117,7 +117,7 @@ const GUN_SPAN: Record<string, [number, number]> = {
   SMG: [0.15, 0.66],
   RIFLE: [-0.03, 0.95],
   MINIGUN: [0.08, 0.87],
-  BAZOOKA: [-0.2, 0.85],
+  BAZOOKA: [-0.27, 0.93],
 };
 interface Tracer {
   x1: number;
@@ -703,11 +703,7 @@ function drawGun(g: CanvasRenderingContext2D, gun: string): void {
       part(0.82, hy, 0.05, 0.17, '#43474e'); // 총구 고정 링
       break;
     case 'BAZOOKA':
-      part(-0.2, hy, 0.9, 0.15, '#556b2f'); // 올리브색 긴 발사관(어깨에 멤)
-      part(0.7, hy, 0.15, 0.19, '#3d4a22'); // 앞쪽 테
-      part(-0.24, hy, 0.06, 0.19, '#3d4a22'); // 뒤쪽 테
-      part(0.2, hy + 0.12, 0.08, 0.1, '#2b2f35'); // 손잡이
-      part(0.85, hy, 0.06, 0.08, '#c0582c'); // 로켓 머리
+      drawBazooka(g, hy);
       break;
     default: // PISTOL
       part(0.16, hy, 0.2, 0.09, '#2c2f34');
@@ -792,6 +788,112 @@ function drawItemShape(g: CanvasRenderingContext2D, type: number, size: number):
     g.arc(x * u, y * u, 0.3 * u, 0, Math.PI * 2);
     g.fill();
   }
+}
+
+/**
+ * 바주카포: 원통 느낌의 올리브 발사관(위아래로 밝기가 바뀌는 그러데이션) + 노랑·검정 경고 띠 + 앞뒤로 벌어진 테 +
+ * 빛나는 붉은 탄두 + 조준경의 빨간 점. 손 위치(hy)를 중심으로 앞으로 길게 뻗는다(drawGun 좌표).
+ */
+function drawBazooka(g: CanvasRenderingContext2D, hy: number): void {
+  const r = 0.085; // 발사관 반지름(두께의 절반)
+  const x0 = -0.22; // 뒤끝
+  const x1 = 0.72; // 앞끝
+  g.save();
+  g.lineWidth = 0.018;
+  g.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+  // 그림자 흐림(shadowBlur)은 확대·축소의 영향을 받지 않는 화면 픽셀 단위라, 지금 배율로 바꿔서 쓴다
+  const t = g.getTransform();
+  const px = Math.hypot(t.a, t.b);
+
+  // 뒤쪽 배기구(나팔처럼 벌어짐, 안은 어둡다)
+  g.fillStyle = '#2b3318';
+  g.beginPath();
+  g.moveTo(x0 + 0.06, hy - r);
+  g.lineTo(x0 - 0.04, hy - r * 1.45);
+  g.lineTo(x0 - 0.04, hy + r * 1.45);
+  g.lineTo(x0 + 0.06, hy + r);
+  g.closePath();
+  g.fill();
+  g.stroke();
+  g.fillStyle = '#0d0f0a';
+  g.fillRect(x0 - 0.04, hy - r * 0.9, 0.025, r * 1.8);
+
+  // 발사관 몸통: 원통처럼 보이게 위아래 그러데이션
+  const tube = g.createLinearGradient(0, hy - r, 0, hy + r);
+  tube.addColorStop(0, '#3e4d22');
+  tube.addColorStop(0.35, '#8fa65a');
+  tube.addColorStop(0.55, '#6b8040');
+  tube.addColorStop(1, '#2c3717');
+  g.fillStyle = tube;
+  g.fillRect(x0 + 0.06, hy - r, x1 - x0 - 0.06, r * 2);
+  g.strokeRect(x0 + 0.06, hy - r, x1 - x0 - 0.06, r * 2);
+
+  // 노랑·검정 경고 띠(앞쪽)
+  g.save();
+  g.beginPath();
+  g.rect(0.42, hy - r, 0.12, r * 2);
+  g.clip();
+  g.fillStyle = '#f0b43c';
+  g.fillRect(0.42, hy - r, 0.12, r * 2);
+  g.fillStyle = '#16130b';
+  for (let k = -0.2; k < 0.3; k += 0.06) {
+    g.beginPath();
+    g.moveTo(0.42 + k, hy - r);
+    g.lineTo(0.42 + k + 0.03, hy - r);
+    g.lineTo(0.42 + k + 0.03 + r * 2, hy + r);
+    g.lineTo(0.42 + k + r * 2, hy + r);
+    g.closePath();
+    g.fill();
+  }
+  g.restore();
+
+  // 앞쪽 테(살짝 굵게)
+  g.fillStyle = '#2c3717';
+  g.fillRect(x1 - 0.05, hy - r * 1.2, 0.07, r * 2.4);
+  g.strokeRect(x1 - 0.05, hy - r * 1.2, 0.07, r * 2.4);
+
+  // 탄두: 붉은 원뿔 + 금속 끝, 주황빛으로 은은하게 빛남
+  g.shadowColor = 'rgba(255, 120, 40, 0.9)';
+  g.shadowBlur = 0.12 * px;
+  const head = g.createLinearGradient(0, hy - r, 0, hy + r);
+  head.addColorStop(0, '#ff8a5c');
+  head.addColorStop(0.5, '#d9361f');
+  head.addColorStop(1, '#7a1a0e');
+  g.fillStyle = head;
+  g.beginPath();
+  g.moveTo(x1 + 0.02, hy - r * 0.95);
+  g.lineTo(x1 + 0.17, hy - r * 0.35);
+  g.lineTo(x1 + 0.2, hy);
+  g.lineTo(x1 + 0.17, hy + r * 0.35);
+  g.lineTo(x1 + 0.02, hy + r * 0.95);
+  g.closePath();
+  g.fill();
+  g.shadowBlur = 0;
+  g.stroke();
+  g.fillStyle = '#d7dce3';
+  g.beginPath();
+  g.arc(x1 + 0.19, hy, 0.022, 0, Math.PI * 2);
+  g.fill();
+
+  // 조준경(위쪽, 빨간 점이 빛남)
+  g.fillStyle = '#1f2326';
+  g.fillRect(0.12, hy - r - 0.07, 0.16, 0.06);
+  g.strokeRect(0.12, hy - r - 0.07, 0.16, 0.06);
+  g.fillStyle = '#ff3b30';
+  g.shadowColor = 'rgba(255, 59, 48, 1)';
+  g.shadowBlur = 0.08 * px;
+  g.beginPath();
+  g.arc(0.25, hy - r - 0.04, 0.014, 0, Math.PI * 2);
+  g.fill();
+  g.shadowBlur = 0;
+
+  // 손잡이·방아쇠(아래쪽)
+  g.fillStyle = '#23272c';
+  g.fillRect(0.16, hy + r - 0.01, 0.07, 0.11);
+  g.strokeRect(0.16, hy + r - 0.01, 0.07, 0.11);
+  g.fillRect(0.34, hy + r - 0.01, 0.06, 0.08);
+  g.strokeRect(0.34, hy + r - 0.01, 0.06, 0.08);
+  g.restore();
 }
 
 // ---------------------------------------------------------------- 맵 미리 그리기

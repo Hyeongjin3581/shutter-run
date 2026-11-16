@@ -176,7 +176,8 @@ Caddy(HTTPS 자동) + 게임 서버 + Redis를 docker compose로 띄우고, main
 
 - 캐릭터·좀비·바닥·상자 그림: [Kenney](https://kenney.nl) "Top-down Shooter" 팩, CC0(퍼블릭 도메인).
   사용한 파일만 `client/public/assets/kenney/`에 있고 라이선스 원문(`LICENSE.txt`)을 함께 두었습니다.
-- 벽, 탈출 셔터, 출현 지점 표시는 코드로 직접 그립니다.
+- 메인 화면 그림(`client/public/assets/art/main-hero.webp`): 프로젝트용으로 직접 만든(AI 생성) 이미지입니다.
+- 벽, 탈출 셔터, 손에 든 총(바주카포 포함), 드롭 아이템 아이콘, 효과는 코드로 직접 그립니다.
 
 ## 설계 메모
 
