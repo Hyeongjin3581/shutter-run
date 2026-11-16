@@ -550,6 +550,16 @@ export class Renderer {
           ctx.fillStyle = i < p.hp ? '#e5484d' : 'rgba(255,255,255,0.18)';
           ctx.fillRect(sx - 13 + i * 9, sy + 3, 8, 3);
         }
+        // 체력 칸 바로 오른쪽: 탄창에 남은 탄 수(작게). 비면 빨강, 재장전 중이면 회색
+        ctx.save();
+        ctx.font = '700 9px system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 2.5;
+        ctx.strokeText(String(p.m), sx + 16, sy + 4.5);
+        ctx.fillStyle = p.rl ? '#9aa0aa' : p.m === 0 ? '#e5484d' : '#f2f2f2';
+        ctx.fillText(String(p.m), sx + 16, sy + 4.5);
+        ctx.restore();
         // 재장전 중: 이름 위에 회색 막대가 차오른다
         const reload = f.reloads.get(p.id);
         if (reload !== undefined) this.drawReloadBar(sx, sy - 22, reload);
