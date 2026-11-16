@@ -20,6 +20,23 @@ const DELAY_MARGIN_MS = 10;
 const JITTER_DECAY = 0.995;
 const KEEP_MS = 1000;
 
+/**
+ * 네트워크 멈칫 숨기기(설계 문서 4.5).
+ * TCP라서 패킷 하나가 늦으면 뒤의 스냅숏까지 함께 늦게(0.3~1초) 오고, 그 뒤 한꺼번에 도착한다.
+ * - 이어 그리기: 다음 스냅숏이 아직 안 왔으면 마지막 두 스냅숏의 움직임대로 최대 MAX_EXTRAPOLATE_MS까지 계속 움직여 그린다.
+ * - 따라잡기: 그린 위치에서 한 프레임에 JUMP보다 크게 튀면, 순간이동하지 않고 SMOOTH_MS 시간 상수로 미끄러지듯 따라간다.
+ *   SNAP_DISTANCE보다 멀면(새로 나타남 등) 바로 옮긴다.
+ */
+const MAX_EXTRAPOLATE_MS = 350;
+const SMOOTH_MS = 90;
+/**
+ * 지난 프레임의 움직임(속도)대로라면 있어야 할 곳에서 이만큼(타일) 넘게 벗어나면 "튐"으로 본다.
+ * 속도를 함께 보므로 빠르게 걷는 것(돌진 등)은 튐이 아니고, 멈췄다가 갑자기 앞으로 가는 것만 잡는다.
+ */
+const JUMP_MIN = 0.1;
+const SETTLE = 0.02;
+const SNAP_DISTANCE = 3;
+
 export interface ViewPlayer {
   id: number;
   x: number;
@@ -81,15 +98,30 @@ interface Entry {
   zombies: Map<number, [number, number, number, number]>;
 }
 
+/** 마지막으로 그린 위치와 그때의 속도(타일/ms) */
+interface Shown {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  gliding: boolean;
+}
+
 export class SnapshotBuffer {
   private entries: Entry[] = [];
   /** 서버 시각 - 로컬 시각(ms). 스냅숏이 올 때마다 부드럽게 갱신한다. */
   private offset: number | null = null;
   /** 좀비별 마지막 이동 방향. 멈춰 있을 때 방향이 0으로 튀지 않게 기억해 둔다. */
   private readonly zombieAngles = new Map<number, number>();
+  /** 마지막으로 그린 위치('p'+id, 'z'+id). 튐을 미끄러지듯 따라잡을 때 쓴다 */
+  private shown = new Map<string, Shown>();
+  private lastSampleAt = 0;
   /** 최근 스냅숏이 평균보다 늦게 도착한 정도의 최고값(ms) */
   private jitter = 0;
   private delay = INITIAL_DELAY_MS;
+  /** 지터로 정한 목표 지연. 지연은 시간에 따라 천천히 이쪽으로 옮긴다(한꺼번에 바꾸면 그리는 시각이 뒤로 튐) */
+  private targetDelay = INITIAL_DELAY_MS;
+  private lastAdvance = 0;
 
   constructor(private readonly tickMs: number) {}
 
@@ -105,17 +137,21 @@ export class SnapshotBuffer {
   push(snap: Snap, now: number): void {
     const serverMs = snap.tick * this.tickMs;
     const sample = serverMs - now;
-    // 첫 값이거나 차이가 크면(탭이 백그라운드였다 돌아온 경우 등) 바로 맞추고, 아니면 조금씩 따라간다(지터 완화).
-    if (this.offset === null || Math.abs(sample - this.offset) > 250) {
+    // 시계 맞추기. 바로 다시 맞추는 경우는 둘뿐이다:
+    // - 예상보다 250ms 넘게 일찍 왔다(우리 시계가 뒤처짐 — 탭이 백그라운드였다 돌아온 경우 등)
+    // - 2초 넘게 늦었다(연결이 거의 끊겼다 돌아옴)
+    // 0.3~1초쯤 늦게 온 것은 TCP 재전송 같은 네트워크 멈칫이다. 이때 시계를 다시 맞추면 그리는 시각이 통째로 튀어
+    // 좀비가 순간이동해 보이므로, 지터로만 기록하고 시계는 거의 그대로 둔다(늦게 온 쪽으로는 아주 천천히 따라감).
+    const diff = this.offset === null ? 0 : sample - this.offset;
+    if (this.offset === null || diff > 250 || diff < -2000) {
       this.offset = sample;
     } else {
       // 평균 도착 시각보다 늦게 온 만큼이 지터. 계산은 offset을 고치기 전 값으로 한다.
-      const late = this.offset - sample;
-      this.jitter = Math.max(late, this.jitter * JITTER_DECAY);
-      this.offset += (sample - this.offset) * 0.05;
-      const target = Math.min(MAX_DELAY_MS, this.tickMs + this.jitter + DELAY_MARGIN_MS);
-      this.delay += (target - this.delay) * (target > this.delay ? 0.3 : 0.02);
+      this.jitter = Math.max(-diff, this.jitter * JITTER_DECAY);
+      this.offset += diff * (diff > 0 ? 0.05 : 0.01);
+      this.targetDelay = Math.min(MAX_DELAY_MS, this.tickMs + this.jitter + DELAY_MARGIN_MS);
     }
+    this.advanceDelay(now);
     const zombies = new Map<number, [number, number, number, number]>();
     for (let i = 0; i + 4 < snap.z.length; i += 5) {
       zombies.set(snap.z[i], [snap.z[i + 1], snap.z[i + 2], snap.z[i + 3], snap.z[i + 4]]);
@@ -145,8 +181,12 @@ export class SnapshotBuffer {
     this.entries = [];
     this.offset = null;
     this.zombieAngles.clear();
+    this.shown.clear();
+    this.lastSampleAt = 0;
     this.jitter = 0;
     this.delay = INITIAL_DELAY_MS;
+    this.targetDelay = INITIAL_DELAY_MS;
+    this.lastAdvance = 0;
   }
 
   /** 지금 그릴 상태. 스냅숏이 없으면 null */
@@ -154,19 +194,70 @@ export class SnapshotBuffer {
     const n = this.entries.length;
     if (n === 0 || this.offset === null) return null;
 
+    this.advanceDelay(now);
     const renderMs = now + this.offset - this.delay;
     const first = this.entries[0];
     const last = this.entries[n - 1];
-    // 버퍼 범위를 벗어나면 끝 값을 그대로 쓴다. 앞으로 외삽하지 않는 이유: 벽을 뚫고 지나가 보이는 문제를 피하려고.
-    if (renderMs <= first.serverMs) return this.lerp(first, first, 0);
-    if (renderMs >= last.serverMs) return this.lerp(last, last, 0);
+    if (renderMs <= first.serverMs) return this.smooth(this.lerp(first, first, 0), now);
+    if (renderMs >= last.serverMs) {
+      // 다음 스냅숏이 늦다: 마지막 두 스냅숏의 움직임대로 잠깐 이어 그린다(최대 MAX_EXTRAPOLATE_MS, 벽을 뚫어 보일 수 있어 짧게).
+      if (n < 2) return this.smooth(this.lerp(last, last, 0), now);
+      const prev = this.entries[n - 2];
+      const ahead = Math.min(renderMs - last.serverMs, MAX_EXTRAPOLATE_MS);
+      return this.smooth(this.lerp(prev, last, 1 + ahead / (last.serverMs - prev.serverMs)), now);
+    }
 
     let i = n - 2;
     while (i > 0 && this.entries[i].serverMs > renderMs) i--;
     const a = this.entries[i];
     const b = this.entries[i + 1];
-    return this.lerp(a, b, (renderMs - a.serverMs) / (b.serverMs - a.serverMs));
+    return this.smooth(this.lerp(a, b, (renderMs - a.serverMs) / (b.serverMs - a.serverMs)), now);
   }
+
+  /**
+   * 지연을 목표 쪽으로 시간에 비례해 옮긴다. 늘릴 때는 실제 1ms에 0.3ms(그리는 시계가 70% 속도로 느려짐),
+   * 줄일 때는 0.05ms(5% 빨라짐). 멈칫 뒤 지연을 한 번에 키우면 그리는 시각이 뒤로 튀어 좀비가 뒷걸음질쳐 보인다.
+   */
+  private advanceDelay(now: number): void {
+    const dt = this.lastAdvance ? Math.max(0, now - this.lastAdvance) : 0;
+    this.lastAdvance = now;
+    if (this.targetDelay > this.delay) this.delay = Math.min(this.targetDelay, this.delay + dt * 0.3);
+    else this.delay = Math.max(this.targetDelay, this.delay - dt * 0.05);
+  }
+
+  /** 지난 프레임에 그린 위치에서 크게 튀는 엔티티는 미끄러지듯 따라가게 한다(이어 그리기가 빗나갔을 때, 멈칫 뒤 몰려온 스냅숏). */
+  private smooth(view: ViewState, now: number): ViewState {
+    const dt = this.lastSampleAt ? Math.min(100, Math.max(0, now - this.lastSampleAt)) : 0;
+    this.lastSampleAt = now;
+    const k = 1 - Math.exp(-dt / SMOOTH_MS);
+    const next = new Map<string, Shown>();
+    const apply = (key: string, e: { x: number; y: number }) => {
+      const prev = this.shown.get(key);
+      let gliding = false;
+      let vx = 0;
+      let vy = 0;
+      if (prev && dt > 0) {
+        const d = Math.hypot(e.x - prev.x, e.y - prev.y);
+        // 지난 프레임 속도대로 갔다면 있을 곳에서 얼마나 벗어났나
+        const off = Math.hypot(e.x - (prev.x + prev.vx * dt), e.y - (prev.y + prev.vy * dt));
+        if (d < SNAP_DISTANCE && (prev.gliding || off > JUMP_MIN)) {
+          const tx = e.x;
+          const ty = e.y;
+          e.x = prev.x + (tx - prev.x) * k;
+          e.y = prev.y + (ty - prev.y) * k;
+          gliding = Math.hypot(tx - e.x, ty - e.y) > SETTLE;
+        }
+        vx = (e.x - prev.x) / dt;
+        vy = (e.y - prev.y) / dt;
+      }
+      next.set(key, { x: e.x, y: e.y, vx, vy, gliding });
+    };
+    for (const p of view.players) apply(`p${p.id}`, p);
+    for (const z of view.zombies) apply(`z${z.id}`, z);
+    this.shown = next;
+    return view;
+  }
+
 
   private lerp(a: Entry, b: Entry, t: number): ViewState {
     const prev = new Map<number, SnapPlayer>(a.snap.p.map((p) => [p.id, p]));
@@ -177,7 +268,7 @@ export class SnapshotBuffer {
         id: pb.id,
         x: pa.x + (pb.x - pa.x) * t,
         y: pa.y + (pb.y - pa.y) * t,
-        a: lerpAngle(pa.a, pb.a, t),
+        a: lerpAngle(pa.a, pb.a, Math.min(1, t)), // 이어 그릴 때(t > 1) 방향은 마지막 값에서 멈춘다
         s: pb.s,
         hp: pb.hp,
         g: pb.g,
