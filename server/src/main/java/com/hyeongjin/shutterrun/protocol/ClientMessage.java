@@ -37,9 +37,10 @@ public sealed interface ClientMessage {
 
 	/**
 	 * 입력. 위치가 아니라 "누르고 있는 방향"과 "방아쇠를 당기고 있는가"만 보낸다.
-	 * mx, my: 방향 벡터(길이 1 이하), aim: 조준 각도(라디안), fire: 방아쇠, seq: 증가하는 번호
+	 * mx, my: 방향 벡터(길이 1 이하), aim: 조준 각도(라디안), fire: 방아쇠, seq: 증가하는 번호,
+	 * vt: 이 입력을 보낼 때 화면이 그리던 라운드 시각(보간 시점). 서버는 이 시각의 좀비 위치로 명중을 판정한다(없으면 null).
 	 */
-	record Input(long seq, double mx, double my, double aim, boolean fire) implements ClientMessage {
+	record Input(long seq, double mx, double my, double aim, boolean fire, Double vt) implements ClientMessage {
 	}
 
 	/** 총 고르기(1~4 키, 대기실 상점). 가진 총이면 바꿔 들고, 없으면 크레딧으로 산다. */

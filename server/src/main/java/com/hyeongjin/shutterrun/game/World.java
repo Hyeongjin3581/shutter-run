@@ -66,8 +66,17 @@ public final class World {
 	private int nextZombieId = 1;
 	private int nextItemId = 1;
 	private final double[] dir = new double[2];
-	/** 한 발에 맞은 좀비(관통이면 여러 마리). 매 발 비워서 다시 쓴다. */
+	/** 한 발에 맞은 좀비(관통이면 여러 마리)와 맞은 거리. 매 발 비워서 다시 쓴다. */
 	private final List<Zombie> hits = new ArrayList<>();
+	private final List<Double> hitDist = new ArrayList<>();
+	private final double[] pos = new double[2];
+
+	/** 좀비 위치를 기억하는 프레임 수(틱). 0.05초 × 10 = 0.5초로 LAG_COMP_MAX_SECONDS보다 길게 둔다. */
+	static final int HISTORY = 10;
+	/** 프레임(틱 끝)마다의 라운드 시각. 원형 버퍼 */
+	private final double[] frameTimes = new double[HISTORY];
+	/** 지금까지 기록한 프레임 수 */
+	private long frameCount;
 
 	public World(GameMap map) {
 		this(map, new Random());
@@ -204,6 +213,7 @@ public final class World {
 		exitIndex = random.nextInt(map.exitZones().size());
 		nextZombieId = 1;
 		nextItemId = 1;
+		frameCount = 0;
 	}
 
 	/**
@@ -232,6 +242,19 @@ public final class World {
 		if (Double.isFinite(aim)) {
 			h.aim = Math.IEEEremainder(aim, 2 * Math.PI);
 		}
+	}
+
+	/**
+	 * 입력 + 그 순간 화면이 그리던 라운드 시각(viewTime). 사격 판정을 이 시각의 좀비 위치로 한다(지연 보정).
+	 * 숫자가 아니면 보정 없이 판정한다. 값은 fire()에서 LAG_COMP_MAX_SECONDS 안으로 잘라서 쓴다.
+	 */
+	public void setInput(int playerId, long seq, double mx, double my, double aim, boolean fire, double viewTime) {
+		Human h = humans.get(playerId);
+		if (h == null || seq <= h.lastSeq) {
+			return;
+		}
+		setInput(playerId, seq, mx, my, aim, fire);
+		h.viewTime = viewTime;
 	}
 
 	/** 3일 차 테스트 호환용: 방아쇠를 당기지 않은 입력 */
@@ -452,6 +475,66 @@ public final class World {
 		updateRevives(time);
 		zombies.removeIf(z -> z.dead); // 부머 자폭 등으로 이번 틱에 죽은 좀비
 		items.removeIf(it -> time >= it.expiresAt);
+		recordHistory(time);
+	}
+
+	// ---------------------------------------------------------------- 사격 판정 지연 보정
+
+	/**
+	 * 틱 끝의 좀비 위치를 기록한다. 이 위치가 같은 틱 스냅숏으로 나가므로, 화면이 보간해서 그리는 위치와 같은 기준이다.
+	 */
+	private void recordHistory(double time) {
+		int i = (int) (frameCount % HISTORY);
+		frameTimes[i] = time;
+		for (Zombie z : zombies) {
+			z.histX[i] = z.x;
+			z.histY[i] = z.y;
+			z.histFrame[i] = frameCount;
+		}
+		frameCount++;
+	}
+
+	/**
+	 * 좀비가 라운드 시각 t에 있던 위치(기록된 두 프레임 사이를 선형 보간 — 화면의 보간과 같은 방식).
+	 * t가 마지막 기록 이후거나, 그 시각에 아직 없던 좀비면 지금 위치.
+	 */
+	private void positionAt(Zombie z, double t, double[] out) {
+		out[0] = z.x;
+		out[1] = z.y;
+		if (frameCount == 0 || Double.isNaN(t)) {
+			return;
+		}
+		long newest = frameCount - 1;
+		long oldest = Math.max(0, frameCount - HISTORY);
+		if (t >= frameTimes[(int) (newest % HISTORY)]) {
+			return;
+		}
+		long a = oldest;
+		for (long f = newest; f >= oldest; f--) {
+			if (frameTimes[(int) (f % HISTORY)] <= t) {
+				a = f;
+				break;
+			}
+		}
+		long b = Math.min(a + 1, newest);
+		int ia = (int) (a % HISTORY);
+		int ib = (int) (b % HISTORY);
+		if (z.histFrame[ia] != a || z.histFrame[ib] != b) {
+			return; // 그때는 없던 좀비
+		}
+		double ta = frameTimes[ia];
+		double tb = frameTimes[ib];
+		double k = tb > ta ? Math.min(1, Math.max(0, (t - ta) / (tb - ta))) : 0;
+		out[0] = z.histX[ia] + (z.histX[ib] - z.histX[ia]) * k;
+		out[1] = z.histY[ia] + (z.histY[ib] - z.histY[ia]) * k;
+	}
+
+	/** 쏜 사람이 보던 시각을 지금 기준으로 최대 LAG_COMP_MAX_SECONDS 전까지만 인정한다. */
+	private static double rewindTime(Human h, double time) {
+		if (Double.isNaN(h.viewTime)) {
+			return Double.NaN;
+		}
+		return Math.min(time, Math.max(time - Rules.LAG_COMP_MAX_SECONDS, h.viewTime));
 	}
 
 	/** 총과 상관없이 같은 속도로 움직인다. 바리케이드에도 막힌다. */
@@ -586,8 +669,8 @@ public final class World {
 	 * 예비 탄까지 다 쓴 총은 더 쏠 수 없다(다른 총으로 바꾸거나 탄창 아이템을 주워야 한다).
 	 *
 	 * 방아쇠를 당기고 있고 연사 간격이 지났고 탄창에 탄이 있으면 한 발 쏜다.
-	 * 레이캐스트: 조준 방향으로 RAY_STEP씩 나아가며 고정 벽에 막히거나 사거리가 끝날 때까지,
-	 * 주변 칸(공간 격자)의 좀비 중 원 안에 들어온 첫 좀비를 맞힌다. 바리케이드는 통과한다.
+	 * 판정: 조준 방향으로 RAY_STEP씩 나아가며 고정 벽까지의 거리(또는 사거리)를 구하고, 그 안에서 광선이 처음 닿는 좀비 원을 맞힌다.
+	 * 바리케이드는 통과한다. 좀비 위치는 쏜 사람이 보던 시각으로 되돌린 위치를 쓴다(지연 보정, positionAt). 넉백·피해는 지금의 좀비에 준다.
 	 * 관통 총(소총)은 첫 좀비에서 멈추지 않고 벽·사거리 끝까지 줄지어 선 좀비를 모두(한 마리에 한 번씩) 맞힌다.
 	 * 플레이어에게 반동은 없고, 맞은 좀비만 넉백·잠깐 멈춤을 받는다.
 	 */
@@ -622,25 +705,23 @@ public final class World {
 			double dx = Math.cos(angle);
 			double dy = Math.sin(angle);
 
-			hits.clear();
-			double ex = h.x;
-			double ey = h.y;
+			// 1) 벽(고정 벽)이나 사거리 끝까지 갈 수 있는 거리
+			double free = 0;
 			for (double d = RAY_STEP; d <= gun.range(); d += RAY_STEP) {
-				double px = h.x + dx * d;
-				double py = h.y + dy * d;
-				if (map.isWall((int) Math.floor(px), (int) Math.floor(py))) {
+				if (map.isWall((int) Math.floor(h.x + dx * d), (int) Math.floor(h.y + dy * d))) {
 					break;
 				}
-				ex = px;
-				ey = py;
-				Zombie z = zombieAt(px, py);
-				if (z != null && !hits.contains(z)) {
-					hits.add(z);
-					if (!gun.pierce()) {
-						break;
-					}
-				}
+				free = d;
 			}
+			// 2) 그 안에서 광선이 닿는 좀비(보던 시각의 위치), 가까운 순
+			collectHits(h.x, h.y, dx, dy, free, rewindTime(h, time));
+			if (!gun.pierce() && hits.size() > 1) {
+				hits.subList(1, hits.size()).clear();
+				hitDist.subList(1, hitDist.size()).clear();
+			}
+			double end = !gun.pierce() && !hits.isEmpty() ? hitDist.get(0) : free;
+			double ex = h.x + dx * end;
+			double ey = h.y + dy * end;
 			emit(GameEvent.shot(h.playerId, round2(h.x), round2(h.y), round2(ex), round2(ey),
 					hits.isEmpty() ? null : hits.get(0).id));
 			for (int k = 0; k < hits.size(); k++) {
@@ -691,22 +772,40 @@ public final class World {
 		h.reloadUntil = 0;
 	}
 
-	/** (x, y)가 몸 안에 들어 있는 살아 있는 좀비. 주변 3×3 칸만 본다. 관통탄이 이미 맞힌 좀비는 건너뛴다. */
-	private Zombie zombieAt(double x, double y) {
-		int cx = (int) Math.floor(x);
-		int cy = (int) Math.floor(y);
+	/**
+	 * (ox, oy)에서 (dx, dy) 방향으로 maxDist까지 가는 광선이 닿는 좀비를 가까운 순으로 hits·hitDist에 담는다.
+	 * 좀비 위치는 라운드 시각 t의 위치(positionAt). 원(반지름 ZOMBIE_RADIUS)과 광선의 교차를 직접 계산한다.
+	 */
+	private void collectHits(double ox, double oy, double dx, double dy, double maxDist, double t) {
+		hits.clear();
+		hitDist.clear();
 		double r2 = Rules.ZOMBIE_RADIUS * Rules.ZOMBIE_RADIUS;
-		for (int gy = cy - 1; gy <= cy + 1; gy++) {
-			for (int gx = cx - 1; gx <= cx + 1; gx++) {
-				for (int j = grid.first(gx, gy); j != SpatialGrid.NONE; j = grid.next(j)) {
-					Zombie z = zombies.get(j);
-					if (!z.dead && !hits.contains(z) && (z.x - x) * (z.x - x) + (z.y - y) * (z.y - y) <= r2) {
-						return z;
-					}
-				}
+		for (Zombie z : zombies) {
+			if (z.dead) {
+				continue;
 			}
+			positionAt(z, t, pos);
+			double cx = pos[0] - ox;
+			double cy = pos[1] - oy;
+			double along = cx * dx + cy * dy; // 광선 방향으로 좀비 중심까지
+			double perp2 = cx * cx + cy * cy - along * along; // 광선에서 중심까지 거리의 제곱
+			if (perp2 > r2) {
+				continue;
+			}
+			double half = Math.sqrt(r2 - perp2);
+			double entry = along - half;
+			double exit = along + half;
+			if (exit < RAY_STEP || entry > maxDist) {
+				continue;
+			}
+			double d = Math.max(0, entry);
+			int k = 0;
+			while (k < hitDist.size() && hitDist.get(k) <= d) {
+				k++;
+			}
+			hits.add(k, z);
+			hitDist.add(k, d);
 		}
-		return null;
 	}
 
 	// ---------------------------------------------------------------- 좀비 이동·능력

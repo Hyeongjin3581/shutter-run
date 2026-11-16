@@ -25,7 +25,13 @@ public sealed interface Command {
 	}
 
 	/** 입력. 값 검증은 World.setInput에서 한다. */
-	record Input(ClientConnection conn, long seq, double mx, double my, double aim, boolean fire) implements Command {
+	record Input(ClientConnection conn, long seq, double mx, double my, double aim, boolean fire, double viewTime)
+			implements Command {
+
+		/** 보던 시각 없이(지연 보정 없이) 판정하는 입력. 테스트용 */
+		public Input(ClientConnection conn, long seq, double mx, double my, double aim, boolean fire) {
+			this(conn, seq, mx, my, aim, fire, Double.NaN);
+		}
 	}
 
 	/** 총 고르기(없으면 크레딧으로 구매). gun이 null이면 모르는 총 이름 */

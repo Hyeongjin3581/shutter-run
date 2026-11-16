@@ -45,6 +45,12 @@ public final class Rules {
 	public static final int MAX_BARRICADES_HELD = 20;
 	public static final double BARRICADE_PLACE_DISTANCE = 1.1;
 
+	/**
+	 * 사격 판정 지연 보정: 화면은 좀비를 실제보다 조금 늦게(보간 지연 + 왕복 지연) 그린다. 서버는 쏜 사람이 "보던 시각"으로
+	 * 좀비 위치를 되돌려 명중을 판정한다. 너무 먼 과거로 되돌리면 이미 피한 좀비가 맞으므로 이 시간까지만 되돌린다.
+	 */
+	public static final double LAG_COMP_MAX_SECONDS = 0.4;
+
 	/** 출현 위치: 사람 화면에 보이는 범위(카메라 가로 20타일 기준, 여유 포함) 안에는 좀비를 만들지 않는다. */
 	public static final double VIEW_HALF_WIDTH = 11;
 	public static final double VIEW_HALF_HEIGHT = 8;

@@ -28,6 +28,11 @@ public final class Zombie {
 	double cdx;
 	double cdy;
 
+	/** 최근 위치 기록(World.HISTORY 칸 원형 버퍼). 사격 판정 지연 보정에 쓴다. histFrame은 그 칸이 몇 번째 프레임인지 */
+	final double[] histX = new double[World.HISTORY];
+	final double[] histY = new double[World.HISTORY];
+	final long[] histFrame = new long[World.HISTORY];
+
 	static final int MODE_NORMAL = 0;
 	static final int MODE_WINDUP = 1;
 	static final int MODE_CHARGE = 2;
@@ -39,6 +44,7 @@ public final class Zombie {
 		this.y = y;
 		this.speed = speed;
 		this.hp = type.hp();
+		java.util.Arrays.fill(histFrame, -1);
 	}
 
 	public int id() {

@@ -275,6 +275,46 @@ class FeatureTest {
 		assertThat(a.isDead()).isTrue();
 	}
 
+	// ---------------------------------------------------------------- 사격 판정 지연 보정
+
+	/**
+	 * 좀비가 조준선(y=4.5) 위에 onLineTicks 동안 있다가 옆(y=6.5)으로 비켜 offLineTicks 동안 있은 뒤,
+	 * 쏜 사람이 viewAgo초 전 화면을 보며 오른쪽으로 쏜다. 맞았으면 true
+	 */
+	private static boolean shootAfterDodge(int onLineTicks, int offLineTicks, double viewAgo) {
+		World w = new World(ROOM, new Random(1));
+		w.spawn(1); // (1.5, 4.5)
+		w.giveGun(1, Gun.RIFLE);
+		Zombie z = w.placeZombie(6.5, 4.5, 0);
+		double t = T;
+		for (int i = 0; i < onLineTicks; i++, t += Rules.DT) {
+			w.step(t);
+		}
+		z.y = 6.5; // 비킴
+		for (int i = 0; i < offLineTicks; i++, t += Rules.DT) {
+			w.step(t);
+		}
+		w.setInput(1, 1, 0, 0, 0, true, Double.isNaN(viewAgo) ? Double.NaN : t - viewAgo);
+		w.step(t);
+		return w.drainEvents().stream().anyMatch(e -> e.kind().equals("shot") && e.zombie() != null);
+	}
+
+	@Test
+	void 쏜_사람이_보던_시각의_좀비_위치로_명중을_판정한다() {
+		// 0.16초 전 화면에서는 좀비가 조준선 위에 있었다(비키기 전 두 프레임 사이) → 맞는다(지금은 비켜 있어도)
+		assertThat(shootAfterDodge(10, 2, 0.16)).isTrue();
+		// 보던 시각을 모르면 지금 위치로 판정 → 빗나간다
+		assertThat(shootAfterDodge(10, 2, Double.NaN)).isFalse();
+		// 지금 화면(0초 전)에서도 비켜 있으면 빗나간다
+		assertThat(shootAfterDodge(10, 2, 0)).isFalse();
+	}
+
+	@Test
+	void 너무_먼_과거로는_되돌리지_않는다() {
+		// 1초 전 화면을 봤다고 해도 0.4초 전까지만 되돌린다. 좀비는 0.6초 전부터 비켜 있었으므로 빗나간다
+		assertThat(shootAfterDodge(20, 12, 1.0)).isFalse();
+	}
+
 	// ---------------------------------------------------------------- 특수좀비
 
 	@Test

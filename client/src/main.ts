@@ -798,6 +798,8 @@ window.addEventListener('resize', () => {
 let inputAcc = 0;
 let lastFrameAt = 0;
 let currentAim = 0;
+/** 마지막 프레임에 그린 라운드 시각(보간 시점). 입력에 실어 보내 사격 판정 지연 보정에 쓴다 */
+let lastViewTime: number | undefined;
 
 /** 스냅숏마다: 내 상태를 기억하고, 예측을 시작·보정·중단한다. */
 function onSnapForPrediction(snap: Snap): void {
@@ -827,7 +829,8 @@ function onSnapForPrediction(snap: Snap): void {
 function inputTick(): void {
   if (!predictor?.active || !connection || !rules || !serverMe) return;
   const { mx, my } = input.direction();
-  const seq = connection.input(mx, my, currentAim, input.firing());
+  // 화면이 지금 그리는 시각을 같이 보낸다: 서버는 그 시각의 좀비 위치로 명중을 판정한다(보이는 대로 맞게)
+  const seq = connection.input(mx, my, currentAim, input.firing(), lastViewTime);
   // 카운트다운 중에는 서버가 움직이지 않으므로 예측도 제자리. 총과 상관없이 속도는 같다.
   const step = snapPhase === 'PLAYING' ? rules.playerSpeed / rules.tickRate : 0;
   predictor.apply(seq, mx, my, step);
@@ -875,6 +878,7 @@ function frame(now: number): void {
   lastFrameAt = now;
   if (els.game.hidden || !buffer || !rules) return;
   const view = buffer.sample(now);
+  if (view) lastViewTime = view.time;
   if (!view) return;
 
   // 입력은 50ms 간격으로 보낸다. 탭이 백그라운드였다 돌아와 시간이 크게 밀렸으면 몰아서 보내지 않고 버린다.

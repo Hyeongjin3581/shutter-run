@@ -12,7 +12,8 @@ export type ClientMsg =
   | { t: 'join'; room: string; name: string; token: string | null; profile: string | null }
   | { t: 'ping'; c: number }
   | { t: 'start' }
-  | { t: 'in'; seq: number; mx: number; my: number; aim: number; fire: boolean }
+  /** vt: 이 입력을 보낼 때 화면이 그리던 라운드 시각. 서버가 이 시각의 좀비 위치로 명중을 판정한다(지연 보정) */
+  | { t: 'in'; seq: number; mx: number; my: number; aim: number; fire: boolean; vt?: number }
   | { t: 'gun'; gun: GunId }
   | { t: 'reload' }
   | { t: 'difficulty'; level: DifficultyId }

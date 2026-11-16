@@ -354,7 +354,7 @@ public final class Room {
 	private void handleInput(Command.Input in) {
 		Player p = findByConn(in.conn());
 		if (p != null) {
-			world.setInput(p.id, in.seq(), in.mx(), in.my(), in.aim(), in.fire());
+			world.setInput(p.id, in.seq(), in.mx(), in.my(), in.aim(), in.fire(), in.viewTime());
 		}
 	}
 

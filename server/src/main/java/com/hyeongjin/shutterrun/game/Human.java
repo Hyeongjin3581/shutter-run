@@ -15,6 +15,8 @@ public final class Human {
 	double my;
 	boolean fire;
 	long lastSeq = -1;
+	/** 마지막 입력 때 이 사람 화면이 그리던 라운드 시각(보간 시점). 없으면 NaN(지연 보정 없이 판정) */
+	double viewTime = Double.NaN;
 
 	int hp = Rules.PLAYER_HP;
 	double hurtUntil;
