@@ -58,6 +58,8 @@ export interface Frame {
   myId: number;
   radius: number;
   now: number;
+  /** 재장전 중인 플레이어 id → 진행(0~1). 머리 위 회색 막대로 보여 준다 */
+  reloads: Map<number, number>;
 }
 
 interface Sprites {
@@ -461,6 +463,14 @@ export class Renderer {
     if (p.s === 'I') ctx.filter = 'grayscale(1) brightness(0.7)';
     // 캐릭터 그림은 머리(몸)가 왼쪽, 총이 오른쪽으로 나와 있어 몸 중심 = 그림 높이의 절반 지점
     this.drawSprite(img, p.x, p.y, p.a, img.height / 2);
+    // 손에 든 총: 총마다 모양이 다르다(그림 위에 코드로 덧그림)
+    if (p.s !== 'I') {
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.a);
+      drawGun(ctx, p.g);
+      ctx.restore();
+    }
     ctx.filter = 'none';
     ctx.globalAlpha = 1;
   }
@@ -534,6 +544,9 @@ export class Renderer {
           ctx.fillStyle = i < p.hp ? '#e5484d' : 'rgba(255,255,255,0.18)';
           ctx.fillRect(sx - 13 + i * 9, sy + 3, 8, 3);
         }
+        // 재장전 중: 이름 위에 회색 막대가 차오른다
+        const reload = f.reloads.get(p.id);
+        if (reload !== undefined) this.drawReloadBar(sx, sy - 22, reload);
       } else {
         // 쓰러짐: 곁에 가면 살릴 수 있다는 표시
         const text = p.rv > 0 ? `소생 중 ${p.rv}%` : p.id === f.myId ? '동료를 기다리는 중' : '✚ 곁에 서서 살리기';
@@ -545,6 +558,33 @@ export class Renderer {
       }
     }
     ctx.globalAlpha = 1;
+  }
+
+  /** 머리 위 재장전 표시: 회색 바탕에 밝은 회색이 왼쪽부터 차오르고 "재장전" 글자 */
+  private drawReloadBar(cx: number, cy: number, progress: number): void {
+    const ctx = this.ctx;
+    const w = 46;
+    const h = 11;
+    const x = cx - w / 2;
+    const y = cy - h / 2;
+    ctx.save();
+    ctx.fillStyle = 'rgba(40, 42, 48, 0.85)';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(190, 194, 202, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(x + 1, y + 1, Math.max(0, (w - 2) * Math.min(1, progress)), h - 2, 2);
+    ctx.fill();
+    ctx.font = '700 9px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#16181d';
+    ctx.fillText('재장전', cx, cy + 0.5);
+    ctx.restore();
   }
 
   /**
@@ -616,6 +656,45 @@ export class Renderer {
 }
 
 // ---------------------------------------------------------------- 공용 도형
+
+/**
+ * 손에 든 총(캐릭터 기준 좌표, +x가 바라보는 방향, 단위 타일). 캐릭터 그림의 손은 몸 중심에서 앞으로 약 0.25, 오른쪽으로 약 0.18.
+ * 권총은 짧고 검게, 기관단총은 탄창이 달린 중간 길이, 소총은 개머리판·조준경이 있는 긴 총, 미니건은 굵은 몸통에 총열 셋.
+ */
+function drawGun(g: CanvasRenderingContext2D, gun: string): void {
+  const hy = 0.18; // 손 위치(오른쪽으로)
+  const part = (x: number, y: number, w: number, h: number, color: string) => {
+    g.fillStyle = color;
+    g.fillRect(x, y - h / 2, w, h);
+    g.strokeRect(x, y - h / 2, w, h);
+  };
+  g.strokeStyle = 'rgba(0, 0, 0, 0.75)';
+  g.lineWidth = 0.02;
+  switch (gun) {
+    case 'SMG':
+      part(0.15, hy, 0.36, 0.11, '#3a3f47'); // 몸통
+      part(0.51, hy, 0.15, 0.05, '#23262b'); // 총열
+      part(0.29, hy + 0.1, 0.07, 0.12, '#2b2f35'); // 탄창(옆으로 튀어나옴)
+      part(0.15, hy - 0.07, 0.1, 0.04, '#5a6270'); // 덮개
+      break;
+    case 'RIFLE':
+      part(-0.03, hy, 0.2, 0.09, '#7a5230'); // 나무 개머리판(손 뒤)
+      part(0.17, hy, 0.34, 0.08, '#3b3f45'); // 몸통
+      part(0.51, hy, 0.44, 0.035, '#202327'); // 긴 총열
+      part(0.25, hy - 0.08, 0.16, 0.05, '#15171a'); // 조준경
+      break;
+    case 'MINIGUN':
+      part(0.08, hy, 0.38, 0.2, '#5d636c'); // 굵은 몸통
+      part(0.14, hy + 0.15, 0.14, 0.1, '#7a6a2f'); // 탄약 상자
+      for (const dy of [-0.055, 0, 0.055]) part(0.46, hy + dy, 0.4, 0.035, '#2a2d32'); // 총열 셋
+      part(0.82, hy, 0.05, 0.17, '#43474e'); // 총구 고정 링
+      break;
+    default: // PISTOL
+      part(0.16, hy, 0.2, 0.09, '#2c2f34');
+      part(0.36, hy, 0.09, 0.05, '#1c1e22');
+      break;
+  }
+}
 
 function withAlpha(hex: string, a: number): string {
   const n = parseInt(hex.slice(1), 16);

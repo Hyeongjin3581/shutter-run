@@ -98,6 +98,8 @@ let serverMe: SnapPlayer | null = null;
 /** 예측기의 벽 격자. 스냅숏의 바리케이드를 여기에 반영한다. */
 let wallGrid: WallGrid | null = null;
 let snapPhase: Phase = 'LOBBY';
+/** 재장전을 시작한 시각(플레이어 id → performance.now()). 머리 위 재장전 막대의 진행을 계산한다 */
+const reloadStarted = new Map<number, number>();
 let phase: Phase = 'LOBBY';
 let difficulty: DifficultyId = 'NORMAL';
 let hostId = 0;
@@ -801,6 +803,12 @@ let currentAim = 0;
 function onSnapForPrediction(snap: Snap): void {
   snapPhase = snap.phase;
   serverMe = snap.p.find((p) => p.id === myId) ?? null;
+  // 재장전 시작·끝을 기록한다(서버는 "재장전 중"만 알려 주므로 시작 시각과 총의 재장전 시간으로 진행을 계산)
+  const now = performance.now();
+  for (const p of snap.p) {
+    if (p.rl && !reloadStarted.has(p.id)) reloadStarted.set(p.id, now);
+    else if (!p.rl) reloadStarted.delete(p.id);
+  }
   wallGrid?.setBarricades(snap.b ?? []);
   if (!predictor) return;
   const controllable =
@@ -838,6 +846,18 @@ function pushFeed(text: string, cls: string): void {
 function formatTime(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** 재장전 중인 사람마다 진행(0~1). 총이 바뀌면 그 총의 재장전 시간으로 계산한다 */
+function reloadProgress(players: { id: number; g: GunId; rl: number }[], now: number): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const p of players) {
+    const started = reloadStarted.get(p.id);
+    if (started === undefined || !p.rl) continue;
+    const seconds = rules?.guns.find((g) => g.id === p.g)?.reload ?? 1;
+    out.set(p.id, (now - started) / (seconds * 1000));
+  }
+  return out;
 }
 
 function frame(now: number): void {
@@ -882,6 +902,7 @@ function frame(now: number): void {
     myId,
     radius: rules.playerRadius,
     now,
+    reloads: reloadProgress(players, now),
   });
 
   els.countdown.hidden = view.time >= 0;
