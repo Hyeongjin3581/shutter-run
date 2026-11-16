@@ -469,14 +469,31 @@ public final class Room {
 					}
 				}
 				case "escaped" -> {
-					p.credits += Rules.CREDITS_ESCAPE_BONUS;
-					p.earned += Rules.CREDITS_ESCAPE_BONUS;
+					int reward = escapeReward(world.human(p.id));
+					p.credits += reward;
+					p.earned += reward;
 					profileDirty.add(p);
 				}
 				default -> {
 				}
 			}
 		}
+	}
+
+	/**
+	 * 탈출 보상(그 사람만): 기본 보너스 + 들고 나간 총(권총 말고)의 상점 가격을 모두 더한 값.
+	 * 사거나 주운 총을 끝까지 지키고 탈출하면 그 값어치를 크레딧으로 돌려받는다.
+	 */
+	static int escapeReward(Human h) {
+		int reward = Rules.CREDITS_ESCAPE_BONUS;
+		if (h != null) {
+			for (Gun g : Gun.values()) {
+				if (g != Gun.PISTOL && h.owns(g)) {
+					reward += g.price();
+				}
+			}
+		}
+		return reward;
 	}
 
 	private void flushProfiles() {

@@ -266,6 +266,15 @@ public final class World {
 		}
 	}
 
+	/** 테스트·측정용: 사람을 원하는 위치로 옮긴다. */
+	public void teleport(int playerId, double x, double y) {
+		Human h = humans.get(playerId);
+		if (h != null) {
+			h.x = x;
+			h.y = y;
+		}
+	}
+
 	/** 테스트·측정용: 바리케이드 개수를 정한다. */
 	public void giveBarricades(int playerId, int count) {
 		Human h = humans.get(playerId);

@@ -103,14 +103,20 @@ export const ZOMBIE_STYLES = [
 
 /** 아이템 아이콘(서버 ItemType 순서) */
 const ITEM_STYLES = [
-  { color: '#4fc3f7', text: 'SMG' },
-  { color: '#ffb74d', text: '소총' },
-  { color: '#f06292', text: '미니건' },
-  { color: '#e5484d', text: '+' },
-  { color: '#e0b04c', text: '탄' },
-  { color: '#b08850', text: '벽' },
+  { color: '#4fc3f7', gun: 'SMG' },
+  { color: '#ffb74d', gun: 'RIFLE' },
+  { color: '#f06292', gun: 'MINIGUN' },
+  { color: '#e5484d' }, // 구급상자
+  { color: '#e0b04c' }, // 탄창
+  { color: '#b08850' }, // 바리케이드
 ];
 
+/** 아이콘 안에 총을 맞춰 넣기 위한 총 그림의 가로 범위(drawGun 좌표, 앞뒤 끝) */
+const GUN_SPAN: Record<string, [number, number]> = {
+  SMG: [0.15, 0.66],
+  RIFLE: [-0.03, 0.95],
+  MINIGUN: [0.08, 0.87],
+};
 interface Tracer {
   x1: number;
   y1: number;
@@ -560,11 +566,11 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
-  /** 머리 위 재장전 표시: 회색 바탕에 밝은 회색이 왼쪽부터 차오르고 "재장전" 글자 */
+  /** 머리 위 재장전 표시: 회색 바탕에 밝은 회색이 왼쪽부터 차오른다(글자 없음) */
   private drawReloadBar(cx: number, cy: number, progress: number): void {
     const ctx = this.ctx;
-    const w = 46;
-    const h = 11;
+    const w = 40;
+    const h = 6;
     const x = cx - w / 2;
     const y = cy - h / 2;
     ctx.save();
@@ -579,11 +585,6 @@ export class Renderer {
     ctx.beginPath();
     ctx.roundRect(x + 1, y + 1, Math.max(0, (w - 2) * Math.min(1, progress)), h - 2, 2);
     ctx.fill();
-    ctx.font = '700 9px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#16181d';
-    ctx.fillText('재장전', cx, cy + 0.5);
     ctx.restore();
   }
 
@@ -705,13 +706,28 @@ function withAlpha(hex: string, a: number): string {
 function drawItemShape(g: CanvasRenderingContext2D, type: number, size: number): void {
   const style = ITEM_STYLES[type] ?? ITEM_STYLES[0];
   const h = size / 2;
-  g.fillStyle = 'rgba(20, 22, 28, 0.9)';
+  // 테두리 상자(아이템 종류별 색). 글자는 쓰지 않고 그림만 그린다. 검은 총이 잘 보이게 바탕은 밝은 회색.
+  g.fillStyle = 'rgba(150, 156, 166, 0.92)';
   g.strokeStyle = style.color;
   g.lineWidth = size * 0.1;
   g.beginPath();
   g.roundRect(-h, -h, size, size, size * 0.2);
   g.fill();
   g.stroke();
+  g.lineWidth = size * 0.03;
+  g.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+  if (style.gun) {
+    // 총: 손에 든 모양과 같은 그림을 상자 안에 비스듬히 맞춰 넣는다.
+    const [from, to] = GUN_SPAN[style.gun];
+    const k = (size * 0.95) / (to - from);
+    g.save();
+    g.rotate(-Math.PI / 8);
+    g.scale(k, k);
+    g.translate(-(from + to) / 2, -0.18);
+    drawGun(g, style.gun);
+    g.restore();
+    return;
+  }
   if (type === 3) {
     // 구급상자: 흰 바탕에 빨간 십자
     g.fillStyle = '#f5f5f5';
@@ -721,11 +737,42 @@ function drawItemShape(g: CanvasRenderingContext2D, type: number, size: number):
     g.fillRect(-h * 0.55, -h * 0.15, size * 0.55, size * 0.15);
     return;
   }
-  g.fillStyle = style.color;
-  g.font = `800 ${size * (style.text.length > 2 ? 0.3 : 0.45)}px system-ui, sans-serif`;
-  g.textAlign = 'center';
-  g.textBaseline = 'middle';
-  g.fillText(style.text, 0, size * 0.03);
+  if (type === 4) {
+    // 탄창: 검은 탄창 위로 황동 탄 세 발
+    const u = size / 10;
+    g.fillStyle = '#2f3339';
+    g.fillRect(-2.2 * u, -0.6 * u, 4.4 * u, 4.4 * u);
+    g.strokeRect(-2.2 * u, -0.6 * u, 4.4 * u, 4.4 * u);
+    for (const dx of [-1.4, 0, 1.4]) {
+      g.fillStyle = '#d9a441';
+      g.fillRect((dx - 0.55) * u, -3.2 * u, 1.1 * u, 2.6 * u);
+      g.strokeRect((dx - 0.55) * u, -3.2 * u, 1.1 * u, 2.6 * u);
+      g.fillStyle = '#b87333';
+      g.beginPath();
+      g.arc(dx * u, -3.2 * u, 0.55 * u, Math.PI, 0);
+      g.fill();
+    }
+    return;
+  }
+  // 바리케이드: 나무 판자 세 장을 가로로 대고 대각선으로 받친 모양
+  const u = size / 10;
+  g.fillStyle = '#9a6b3a';
+  for (const y of [-2.6, -0.6, 1.4]) {
+    g.fillRect(-3.6 * u, y * u, 7.2 * u, 1.5 * u);
+    g.strokeRect(-3.6 * u, y * u, 7.2 * u, 1.5 * u);
+  }
+  g.save();
+  g.rotate(-Math.PI / 5);
+  g.fillStyle = '#7a5230';
+  g.fillRect(-3.6 * u, -0.6 * u, 7.2 * u, 1.2 * u);
+  g.strokeRect(-3.6 * u, -0.6 * u, 7.2 * u, 1.2 * u);
+  g.restore();
+  g.fillStyle = '#c9c9c9';
+  for (const [x, y] of [[-2.8, -1.85], [2.8, -1.85], [-2.8, 0.15], [2.8, 0.15], [-2.8, 2.15], [2.8, 2.15]]) {
+    g.beginPath();
+    g.arc(x * u, y * u, 0.3 * u, 0, Math.PI * 2);
+    g.fill();
+  }
 }
 
 // ---------------------------------------------------------------- 맵 미리 그리기

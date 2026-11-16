@@ -422,6 +422,32 @@ class RoomTest {
 	}
 
 	@Test
+	void 총을_가지고_탈출하면_그_총의_가격만큼_그_사람만_크레딧을_받는다() {
+		FakeConnection a = join("a", "형진");
+		FakeConnection b = join("b", "민수");
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS);
+		World world = room.worldForTest();
+		world.giveGun(1, Gun.SMG);
+		world.giveGun(1, Gun.RIFLE);
+		// 셔터가 열릴 때까지 시간을 보낸다(좀비는 바로 지워 아무도 다치지 않게)
+		for (int i = 0; i < Rules.EXIT_OPEN_AT * Room.TICK_RATE + 1; i++) {
+			room.tick();
+			world.zombies().clear();
+		}
+		int beforeA = a.last("me").get("credits").asInt();
+		int beforeB = b.last("me").get("credits").asInt();
+		Human h = world.human(1);
+		world.teleport(1, world.exitZone().cx(), world.exitZone().cy()); // 탈출구 위로
+		room.tick();
+
+		assertThat(h.isEscaped()).isTrue();
+		assertThat(a.last("me").get("credits").asInt() - beforeA)
+				.isEqualTo(Rules.CREDITS_ESCAPE_BONUS + Gun.SMG.price() + Gun.RIFLE.price());
+		assertThat(b.last("me").get("credits").asInt()).isEqualTo(beforeB); // 팀원은 받지 않는다
+	}
+
+	@Test
 	void 바리케이드가_없으면_세울_수_없다고_알려_준다() {
 		FakeConnection a = startSolo();
 

@@ -619,7 +619,7 @@ function handleEvent(e: GameEventMsg): void {
       break;
     }
     case 'escaped':
-      pushFeed(e.player === myId ? '탈출 성공! +50 크레딧' : `${nameOf(e.player)}님이 탈출했습니다`, 'wave');
+      pushFeed(e.player === myId ? `탈출 성공! +${escapeReward()} 크레딧` : `${nameOf(e.player)}님이 탈출했습니다`, 'wave');
       break;
     case 'pickup': {
       const item = rules?.items.find((i) => i.id === e.type);
@@ -846,6 +846,15 @@ function pushFeed(text: string, cls: string): void {
 function formatTime(seconds: number): string {
   const s = Math.max(0, Math.ceil(seconds));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** 탈출 보상(알림용 계산, 실제 지급은 서버): 50 + 들고 나간 총(권총 말고)의 가격 */
+function escapeReward(): number {
+  let reward = 50;
+  rules?.guns.forEach((g, i) => {
+    if (g.id !== 'PISTOL' && serverMe && (serverMe.o >> i) & 1) reward += g.price;
+  });
+  return reward;
 }
 
 /** 재장전 중인 사람마다 진행(0~1). 총이 바뀌면 그 총의 재장전 시간으로 계산한다 */
