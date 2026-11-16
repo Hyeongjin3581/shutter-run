@@ -17,6 +17,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 		@JsonSubTypes.Type(value = ServerMessage.Result.class, name = "result"),
 		@JsonSubTypes.Type(value = ServerMessage.ErrorMessage.class, name = "error"),
 		@JsonSubTypes.Type(value = ServerMessage.Pong.class, name = "pong"),
+		@JsonSubTypes.Type(value = ServerMessage.Chat.class, name = "chat"),
 })
 public sealed interface ServerMessage {
 
@@ -103,6 +104,13 @@ public sealed interface ServerMessage {
 	}
 
 	record ErrorMessage(String code, String msg) implements ServerMessage {
+	}
+
+	/**
+	 * 방 채팅 한 줄. from: 보낸 사람 id(0이면 방 알림 — 들어옴·나감), name·color: 보낸 때의 이름과 색 번호.
+	 * 들어오는 사람에게는 최근 글 몇 개를 이어서 보낸다.
+	 */
+	record Chat(int from, String name, int color, String text) implements ServerMessage {
 	}
 
 	/** c: 클라이언트가 보낸 시각 그대로, s: 방의 서버 시각(초) */

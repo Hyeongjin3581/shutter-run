@@ -84,7 +84,8 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 				Room room = state.room;
 				if (room != null) {
 					double vt = in.vt() == null ? Double.NaN : in.vt();
-					room.offer(new Command.Input(state.conn, in.seq(), in.mx(), in.my(), in.aim(), in.fire(), vt));
+					double ad = in.ad() == null ? Double.NaN : in.ad();
+					room.offer(new Command.Input(state.conn, in.seq(), in.mx(), in.my(), in.aim(), in.fire(), vt, ad));
 				}
 			}
 			case ClientMessage.Weapon w -> {
@@ -115,6 +116,12 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 				Room room = state.room;
 				if (room != null) {
 					room.offer(new Command.Build(state.conn));
+				}
+			}
+			case ClientMessage.Chat c -> {
+				Room room = state.room;
+				if (room != null) {
+					room.offer(new Command.Chat(state.conn, c.text()));
 				}
 			}
 			case ClientMessage.Ping ping -> {

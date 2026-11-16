@@ -74,6 +74,12 @@ const els = {
   lobbyGuns: $<HTMLDivElement>('#lobby-guns'),
   lobbyCredits: $<HTMLSpanElement>('#lobby-credits'),
   mapSelect: $<HTMLDivElement>('#map-select'),
+  chatLog: $<HTMLUListElement>('#chat-log'),
+  chatForm: $<HTMLFormElement>('#chat-form'),
+  chatInput: $<HTMLInputElement>('#chat-input'),
+  gameChatLog: $<HTMLUListElement>('#game-chat-log'),
+  gameChatForm: $<HTMLFormElement>('#game-chat-form'),
+  gameChatInput: $<HTMLInputElement>('#game-chat-input'),
   mapDesc: $<HTMLParagraphElement>('#map-desc'),
   result: $<HTMLDivElement>('#result'),
   resultTitle: $<HTMLHeadingElement>('#result-title'),
@@ -259,6 +265,21 @@ const TILE_COLORS: Record<string, [string, string]> = {
   E: ['#e0b04c', '탈출구 후보(판마다 한 곳만 열림)'],
 };
 
+/** 맵 타일을 그대로 작은 그림으로 그린다(서버가 쓰는 맵과 같다). px: 타일 하나의 크기 */
+function miniMap(rows: string[], w: number, h: number, px: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = w * px;
+  canvas.height = h * px;
+  const g = canvas.getContext('2d')!;
+  rows.forEach((row, y) =>
+    [...row].forEach((ch, x) => {
+      g.fillStyle = (TILE_COLORS[ch] ?? TILE_COLORS['.'])[0];
+      g.fillRect(x * px, y * px, px, px);
+    }),
+  );
+  return canvas;
+}
+
 function renderMapCodex(c: Codex): HTMLElement {
   const wrap = document.createElement('div');
   wrap.className = 'codex-map';
@@ -268,17 +289,7 @@ function renderMapCodex(c: Codex): HTMLElement {
     const desc = document.createElement('p');
     desc.textContent = m.description;
     // 맵 파일의 타일을 그대로 작은 그림으로 그린다(서버가 쓰는 맵과 같다).
-    const canvas = document.createElement('canvas');
-    const px = 10;
-    canvas.width = m.w * px;
-    canvas.height = m.h * px;
-    const g = canvas.getContext('2d')!;
-    m.rows.forEach((row, y) =>
-      [...row].forEach((ch, x) => {
-        g.fillStyle = (TILE_COLORS[ch] ?? TILE_COLORS['.'])[0];
-        g.fillRect(x * px, y * px, px, px);
-      }),
-    );
+    const canvas = miniMap(m.rows, m.w, m.h, 10);
     const legend = document.createElement('div');
     legend.className = 'legend';
     for (const [color, label] of Object.values(TILE_COLORS).filter(([, l]) => l)) {
@@ -418,6 +429,8 @@ function enterRoom(room: string, name: string): void {
   els.invite.value = inviteLink(room);
   els.players.replaceChildren();
   els.count.textContent = '';
+  els.chatLog.replaceChildren();
+  els.gameChatLog.replaceChildren();
   show('lobby');
 
   connection = new GameConnection(room, name, {
@@ -486,6 +499,9 @@ function handleMessage(msg: ServerMsg): void {
       break;
     case 'pong':
       break;
+    case 'chat':
+      appendChat(msg.from, msg.name, msg.color, msg.text);
+      break;
   }
 }
 
@@ -524,18 +540,24 @@ function renderLobby(hostId: number, players: LobbyPlayer[]): void {
   els.count.textContent = `${players.length}/${MAX_PLAYERS}`;
   els.players.replaceChildren(
     ...players.map((p) => {
+      // 참가자 카드: 게임 속 캐릭터 그림(색 번호와 같은 그림) + 이름 + 표시(방장·나·연결 끊김)
       const li = document.createElement('li');
       li.className = p.conn ? '' : 'off';
-      const dot = document.createElement('i');
-      dot.className = 'color-dot';
-      dot.style.background = playerColor(p.color);
+      li.style.setProperty('--pc', playerColor(p.color));
+      const avatar = document.createElement('i');
+      avatar.className = 'avatar';
+      avatar.style.backgroundImage = `url(/assets/kenney/player${(p.color % 8) + 1}.png)`;
+      const box = document.createElement('div');
+      box.className = 'player-name';
       const name = document.createElement('span');
       name.textContent = p.name;
-      name.style.color = playerColor(p.color);
-      li.append(dot, name);
-      if (p.id === hostId) li.append(tag('방장', 'host'));
-      if (p.id === myId) li.append(tag('나'));
-      if (!p.conn) li.append(tag('연결 끊김'));
+      const tags = document.createElement('div');
+      tags.className = 'tags';
+      if (p.id === hostId) tags.append(tag('방장', 'host'));
+      if (p.id === myId) tags.append(tag('나', 'me'));
+      if (!p.conn) tags.append(tag('연결 끊김'));
+      box.append(name, tags);
+      li.append(avatar, box);
       return li;
     }),
   );
@@ -545,6 +567,81 @@ function renderLobby(hostId: number, players: LobbyPlayer[]): void {
 }
 
 els.startBtn.addEventListener('click', () => connection?.start());
+
+// ---------------------------------------------------------------- 채팅
+
+/** 채팅 한 줄을 대기실 채팅창과 게임 화면 왼쪽 아래에 함께 붙인다. 글은 항상 textContent로(스크립트 삽입 방지) */
+function appendChat(from: number, name: string, color: number, text: string): void {
+  const line = (): HTMLLIElement => {
+    const li = document.createElement('li');
+    if (from === 0) {
+      li.className = 'system';
+      li.textContent = text;
+    } else {
+      const who = document.createElement('span');
+      who.className = 'who';
+      who.textContent = name;
+      who.style.color = playerColor(color);
+      li.append(who, document.createTextNode(text));
+    }
+    return li;
+  };
+  const atBottom = els.chatLog.scrollHeight - els.chatLog.scrollTop - els.chatLog.clientHeight < 40;
+  els.chatLog.append(line());
+  while (els.chatLog.children.length > 100) els.chatLog.firstElementChild?.remove();
+  if (atBottom) els.chatLog.scrollTop = els.chatLog.scrollHeight;
+
+  // 게임 화면: 최근 6줄, 8초 뒤 흐려지며 사라짐
+  const li = line();
+  els.gameChatLog.append(li);
+  while (els.gameChatLog.children.length > 6) els.gameChatLog.firstElementChild?.remove();
+  window.setTimeout(() => li.classList.add('fade'), 8000);
+  window.setTimeout(() => li.remove(), 8700);
+}
+
+function sendChat(input: HTMLInputElement): void {
+  const text = input.value.trim();
+  if (text) connection?.chat(text);
+  input.value = '';
+}
+
+els.chatForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  sendChat(els.chatInput);
+});
+
+/** 게임 중 채팅: Enter로 입력창을 열고, Enter로 보내고, Esc로 닫는다. 입력하는 동안 캐릭터는 멈춘다. */
+function openGameChat(): void {
+  input.release();
+  els.gameChatForm.hidden = false;
+  els.gameChatInput.focus();
+}
+
+function closeGameChat(): void {
+  els.gameChatInput.value = '';
+  els.gameChatForm.hidden = true;
+  els.gameChatInput.blur();
+}
+
+els.gameChatForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  sendChat(els.gameChatInput);
+  closeGameChat();
+});
+
+els.gameChatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    closeGameChat();
+  }
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || els.game.hidden || !els.gameChatForm.hidden) return;
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  e.preventDefault();
+  openGameChat();
+});
 
 // ---------------------------------------------------------------- 게임 화면
 
@@ -557,6 +654,7 @@ function setPhase(next: Phase): void {
   if (phase === 'LOBBY' || phase === 'RESULT') predictor?.deactivate();
   if (phase === 'LOBBY') {
     input.enabled = false;
+    closeGameChat();
     buffer?.clear();
     renderer.clearEffects();
     els.result.hidden = true;
@@ -629,6 +727,12 @@ function handleEvent(e: GameEventMsg): void {
     case 'broken':
       renderer.addRing(e.x1! + 0.5, e.y1! + 0.5, now, '#b08850', 1);
       break;
+    case 'barricadeHit': // 겨누고 쏜 바리케이드가 깎임
+      renderer.addRing(e.x1! + 0.5, e.y1! + 0.5, now, '#d9b36c', 0.5);
+      break;
+    case 'blast': // 바주카포 폭발(범위 4×4)
+      renderer.addExplosion(e.x1!, e.y1!, now);
+      break;
     case 'built':
       break;
     case 'wave':
@@ -682,7 +786,7 @@ function renderDifficulty(): void {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = d.label;
-      btn.className = d.id === difficulty ? 'selected' : '';
+      btn.className = `lv-${d.id}${d.id === difficulty ? ' selected' : ''}`;
       btn.disabled = !iAmHost;
       btn.addEventListener('click', () => connection?.setDifficulty(d.id));
       return btn;
@@ -695,21 +799,28 @@ function renderMaps(): void {
   const iAmHost = hostId === myId;
   els.mapSelect.replaceChildren(
     ...maps.map((m) => {
+      // 맵 카드: 작은 지도 + 이름·크기. 방장만 누를 수 있다.
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.textContent = `${m.name} (${m.w}×${m.h})`;
-      btn.className = m.id === currentMapId ? 'selected' : '';
+      btn.className = `map-card${m.id === currentMapId ? ' selected' : ''}`;
       btn.disabled = !iAmHost;
+      const name = document.createElement('span');
+      name.className = 'map-name';
+      name.textContent = m.name;
+      const size = document.createElement('span');
+      size.className = 'map-size';
+      size.textContent = `${m.w}×${m.h} · 탈출구 후보 ${m.exits.length}곳`;
+      btn.append(miniMap(m.rows, m.w, m.h, 4), name, size);
       btn.addEventListener('click', () => connection?.selectMap(m.id));
       return btn;
     }),
   );
   const current = maps.find((m) => m.id === currentMapId);
-  els.mapDesc.textContent = current ? `탈출구 후보 ${current.exits.length}곳 — 셔터가 열릴 때 그중 한 곳이 공개됩니다.` : '';
+  els.mapDesc.textContent = current ? `셔터가 열릴 때(2:30) 탈출구 후보 ${current.exits.length}곳 중 한 곳이 공개됩니다.` : '';
 }
 
 function renderCredits(): void {
-  els.lobbyCredits.textContent = `· 보유 ${me.credits} 크레딧`;
+  els.lobbyCredits.textContent = `보유 ${me.credits.toLocaleString()} 크레딧`;
   els.hudCredits.textContent = `${me.credits} 크레딧`;
   renderShop();
   gunsKey = ''; // HUD 슬롯의 "살 수 있음" 표시도 다시 그린다
@@ -731,13 +842,22 @@ function renderShop(): void {
         const bought = me.loadout.includes(g.id);
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = `gun${bought ? ' owned selected' : ''}${!bought && me.credits < g.price ? ' locked' : ''}`;
+        btn.className = `shop-item${bought ? ' owned' : ''}${!bought && me.credits < g.price ? ' locked' : ''}`;
+        // 총 그림(드롭 아이템 아이콘과 같은 그림)
+        const icon = document.createElement('canvas');
+        icon.width = 88;
+        icon.height = 88;
+        const itemIndex = rules!.items.findIndex((it) => it.id === g.id);
+        if (itemIndex >= 0) renderer.drawItemIcon(icon, itemIndex);
+        const text = document.createElement('span');
         const label = document.createElement('span');
-        label.textContent = g.label + (g.pierce ? ' (관통)' : '');
+        label.className = 'shop-name';
+        label.textContent = g.label + (g.pierce ? ' · 관통' : '');
         const price = document.createElement('span');
         price.className = 'price';
-        price.textContent = bought ? '다음 판에 들고 시작' : `${g.price} 크레딧`;
-        btn.append(label, price);
+        price.textContent = bought ? '다음 판에 들고 시작' : `${g.price.toLocaleString()} 크레딧`;
+        text.append(label, price);
+        btn.append(icon, text);
         btn.disabled = bought;
         btn.addEventListener('click', () => connection?.selectGun(g.id));
         return btn;
@@ -746,8 +866,8 @@ function renderShop(): void {
 }
 
 /**
- * 게임 화면 아래 슬롯: 1~4 총(가진 총은 밝게, 든 총은 강조, 없는 총은 가격 — 크레딧이 모자라면 흐리게),
- * 5 바리케이드(남은 개수). 바뀔 때만 다시 그린다.
+ * 게임 화면 아래 슬롯: 1~5 총(가진 총은 밝게, 든 총은 강조, 없는 총은 가격 — 크레딧이 모자라면 흐리게),
+ * 6 바리케이드(남은 개수). 바뀔 때만 다시 그린다.
  */
 let gunsKey = '';
 function renderGuns(owned: number, current: GunId | null, walls: number): void {
@@ -760,7 +880,7 @@ function renderGuns(owned: number, current: GunId | null, walls: number): void {
   wallSlot.className = `gun${walls > 0 ? ' owned' : ' locked'}`;
   const wallKey = document.createElement('span');
   wallKey.className = 'key';
-  wallKey.textContent = '5';
+  wallKey.textContent = '6';
   const wallLabel = document.createElement('span');
   wallLabel.textContent = '바리케이드';
   const wallState = document.createElement('span');
@@ -798,6 +918,8 @@ window.addEventListener('resize', () => {
 let inputAcc = 0;
 let lastFrameAt = 0;
 let currentAim = 0;
+/** 조준점(마우스가 가리키는 곳)까지의 거리. 서버가 "바리케이드를 직접 겨눴는지" 가리는 데 쓴다 */
+let currentAimDist: number | undefined;
 /** 마지막 프레임에 그린 라운드 시각(보간 시점). 입력에 실어 보내 사격 판정 지연 보정에 쓴다 */
 let lastViewTime: number | undefined;
 
@@ -830,7 +952,7 @@ function inputTick(): void {
   if (!predictor?.active || !connection || !rules || !serverMe) return;
   const { mx, my } = input.direction();
   // 화면이 지금 그리는 시각을 같이 보낸다: 서버는 그 시각의 좀비 위치로 명중을 판정한다(보이는 대로 맞게)
-  const seq = connection.input(mx, my, currentAim, input.firing(), lastViewTime);
+  const seq = connection.input(mx, my, currentAim, input.firing(), lastViewTime, currentAimDist);
   // 카운트다운 중에는 서버가 움직이지 않으므로 예측도 제자리. 총과 상관없이 속도는 같다.
   const step = snapPhase === 'PLAYING' ? rules.playerSpeed / rules.tickRate : 0;
   predictor.apply(seq, mx, my, step);
@@ -961,6 +1083,7 @@ function frame(now: number): void {
     // 조준: 마우스가 가리키는 월드 좌표와 (예측한) 내 캐릭터 사이의 각도. 다음 입력에 실어 보낸다.
     const w = renderer.screenToWorld(cam, input.mouse.x, input.mouse.y);
     currentAim = Math.atan2(w.y - predicted.y, w.x - predicted.x);
+    currentAimDist = Math.hypot(w.x - predicted.x, w.y - predicted.y);
   }
 }
 requestAnimationFrame(frame);

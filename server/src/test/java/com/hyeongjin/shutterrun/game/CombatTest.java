@@ -34,7 +34,7 @@ class CombatTest {
 	}
 
 	@ParameterizedTest(name = "{0}은 {1}발에 좀비를 죽인다")
-	@CsvSource({ "PISTOL, 3", "SMG, 2", "RIFLE, 1", "MINIGUN, 2" })
+	@CsvSource({ "PISTOL, 3", "SMG, 2", "RIFLE, 1", "MINIGUN, 2", "BAZOOKA, 1" })
 	void 총마다_좀비를_죽이는_데_필요한_발수가_다르다(Gun gun, int shots) {
 		World w = worldWithShooter(gun);
 		// 가까이 둔다: 탄이 퍼지는 총(미니건 ±8°)도 빗나가지 않는 거리(발수만 확인)

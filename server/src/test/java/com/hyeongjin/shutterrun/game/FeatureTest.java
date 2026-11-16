@@ -47,8 +47,9 @@ class FeatureTest {
 		assertThat(ItemType.roll(0.00499, 1)).isEqualTo(ItemType.SMG); // 0.5%
 		assertThat(ItemType.roll(0.00501, 1)).isEqualTo(ItemType.RIFLE); // 다음 0.2%
 		assertThat(ItemType.roll(0.00715, 1)).isEqualTo(ItemType.MINIGUN); // 0.03%
-		assertThat(ItemType.roll(0.00735, 1)).isEqualTo(ItemType.MEDKIT); // 0.4%
-		assertThat(ItemType.roll(0.01135, 1)).isEqualTo(ItemType.AMMO); // 0.1%
+		assertThat(ItemType.roll(0.00735, 1)).isEqualTo(ItemType.BAZOOKA); // 0.02%
+		assertThat(ItemType.roll(0.0076, 1)).isEqualTo(ItemType.MEDKIT); // 0.4%
+		assertThat(ItemType.roll(0.0116, 1)).isEqualTo(ItemType.AMMO); // 0.1%
 		assertThat(ItemType.roll(0.5, 1)).isNull(); // 나머지는 아무것도 떨어뜨리지 않음
 		assertThat(ItemType.roll(0.0105, 2)).isEqualTo(ItemType.RIFLE); // 특수좀비(2배)는 구간이 두 배
 		// 탄창보다 총이 훨씬 잘 떨어진다
@@ -273,6 +274,78 @@ class FeatureTest {
 		w.step(T + 61 * Rules.DT);
 		assertThat(a.reviveProgress()).isZero();
 		assertThat(a.isDead()).isTrue();
+	}
+
+	// ---------------------------------------------------------------- 바리케이드 부수기·바주카포
+
+	@Test
+	void 바리케이드를_겨누고_쏘면_총마다_정해진_발수에_부서진다() {
+		World w = new World(ROOM, new Random(1));
+		Human h = w.spawn(1); // (1.5, 4.5)
+		w.giveBarricades(1, 1);
+		w.setInput(1, 1, 0, 0, 0, false);
+		assertThat(w.placeBarricade(1)).isTrue(); // (2,4)
+		w.giveGun(1, Gun.SMG);
+		h.mag[Gun.SMG.ordinal()] = 100; // 탄창 걱정 없이
+
+		int shots = 0;
+		double t = T;
+		for (long seq = 2; w.terrain().isBarricade(2, 4) && shots < 30; seq++) {
+			w.setInput(1, seq, 0, 0, 0, true, Double.NaN, 1.0); // 조준점 = 바리케이드 칸 (2.5, 4.5)
+			w.step(t);
+			shots += (int) w.drainEvents().stream().filter(e -> e.kind().equals("shot")).count();
+			t += Gun.SMG.interval();
+		}
+		assertThat(shots).isEqualTo(Gun.SMG.barricadeShots()); // 15발
+	}
+
+	@Test
+	void 바리케이드_너머를_겨누면_총알은_통과하고_바리케이드는_멀쩡하다() {
+		World w = new World(ROOM, new Random(1));
+		Human h = w.spawn(1);
+		w.giveBarricades(1, 1);
+		w.setInput(1, 1, 0, 0, 0, false);
+		assertThat(w.placeBarricade(1)).isTrue();
+		w.giveGun(1, Gun.RIFLE);
+		Zombie z = w.placeZombie(6.5, 4.5, 0);
+
+		w.setInput(1, 2, 0, 0, 0, true, Double.NaN, 5.0); // 조준점 = 좀비
+		w.step(T);
+
+		assertThat(w.zombies()).doesNotContain(z);
+		assertThat(w.terrain().barricadeHealth(4 * ROOM.width() + 2)).isEqualTo(1.0);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP);
+	}
+
+	@Test
+	void 바주카포는_맞은_곳_4x4_안의_좀비를_모두_맞힌다() {
+		World w = new World(ROOM, new Random(1));
+		w.spawn(1); // (1.5, 4.5)
+		w.giveGun(1, Gun.BAZOOKA);
+		Zombie first = w.placeZombie(8.5, 4.5, 0);
+		Zombie inside = w.placeZombie(9.5, 6.0, 0); // 맞은 곳에서 가로 1, 세로 1.5 → 범위 안
+		Zombie tank = w.placeZombie(7.0, 3.0, 0, ZombieType.TANK); // 범위 안이지만 체력 24
+		Zombie outside = w.placeZombie(11.5, 4.5, 0); // 가로 3 → 범위 밖
+
+		w.setInput(1, 1, 0, 0, 0, true);
+		w.step(T);
+
+		assertThat(w.zombies()).doesNotContain(first, inside).contains(tank, outside);
+		assertThat(tank.hp()).isEqualTo(ZombieType.TANK.hp() - Gun.BAZOOKA.damage());
+		assertThat(outside.hp()).isEqualTo(ZombieType.NORMAL.hp());
+		assertThat(w.drainEvents()).anyMatch(e -> e.kind().equals("blast"));
+	}
+
+	@Test
+	void 탄은_퍼지지_않고_사거리는_기관단총_미니건_소총_순이다() {
+		for (Gun g : Gun.values()) {
+			assertThat(g.spread()).isZero();
+		}
+		assertThat(Gun.SMG.range()).isGreaterThan(Gun.PISTOL.range());
+		assertThat(Gun.MINIGUN.range()).isGreaterThan(Gun.SMG.range());
+		assertThat(Gun.RIFLE.range()).isGreaterThan(Gun.MINIGUN.range());
+		assertThat(Gun.BAZOOKA.magazine() + Gun.BAZOOKA.reserve()).isEqualTo(16);
+		assertThat(Gun.BAZOOKA.interval()).isGreaterThan(Gun.RIFLE.interval());
 	}
 
 	// ---------------------------------------------------------------- 사격 판정 지연 보정

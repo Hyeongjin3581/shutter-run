@@ -142,8 +142,8 @@ class GameWebSocketTest {
 		assertThat(codex.get("maps").size()).isEqualTo(2);
 		assertThat(codex.get("maps").get(1).get("w").asInt()).isEqualTo(80);
 		assertThat(codex.get("maps").get(0).get("description").asString()).isNotBlank();
-		assertThat(codex.get("guns").size()).isEqualTo(4);
-		assertThat(codex.get("items").size()).isEqualTo(6);
+		assertThat(codex.get("guns").size()).isEqualTo(5);
+		assertThat(codex.get("items").size()).isEqualTo(7);
 	}
 
 	@Test

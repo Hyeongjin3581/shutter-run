@@ -1,47 +1,59 @@
+/* ---------------------------------------------------------------- 색과 기본
+   물류창고 셔터 느낌: 어두운 철판 바탕 + 경고 노랑(주색) + 독극물 초록(보조). */
 :root {
   color-scheme: dark;
-  font-family: system-ui, sans-serif;
-  background: #15171c;
-  color: #e6e6e6;
+  --bg: #0d0f13;
+  --panel: #171a21;
+  --panel-2: #1e222b;
+  --line: #2b303b;
+  --text: #e8e9ec;
+  --muted: #98a0ad;
+  --amber: #f0b43c;
+  --amber-2: #ff8a3d;
+  --toxic: #59d68a;
+  --danger: #e5484d;
+  --radius: 12px;
+  font-family: system-ui, -apple-system, 'Segoe UI', 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* hidden 속성은 아래의 display 지정보다 항상 우선한다(화면 전환을 hidden으로 하므로) */
+[hidden] {
+  display: none !important;
 }
 
 body {
   margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(900px 520px at 15% -10%, rgba(240, 180, 60, 0.14), transparent 70%),
+    radial-gradient(800px 500px at 105% 5%, rgba(89, 214, 138, 0.09), transparent 70%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.015) 0 1px, transparent 1px 32px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.015) 0 1px, transparent 1px 32px),
+    var(--bg);
 }
 
 .page {
-  max-width: 560px;
-  margin: 40px auto;
+  position: relative;
+  z-index: 1;
+  max-width: 980px;
+  margin: 28px auto 40px;
   padding: 0 16px;
 }
 
-h1 {
-  margin-bottom: 4px;
-}
-
+h1,
 h2,
 h3 {
   margin: 0;
 }
 
-h3 {
-  margin-top: 20px;
-  font-size: 16px;
-}
-
-.sub,
 .muted {
-  color: #9aa0aa;
+  color: var(--muted);
 }
 
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 20px;
-  background: #1d2027;
-  border: 1px solid #2c3039;
-  border-radius: 8px;
+.small {
+  font-size: 13px;
 }
 
 .row {
@@ -57,27 +69,39 @@ h3 {
 input {
   flex: 1;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 9px 12px;
   font-size: 15px;
-  background: #22252c;
   color: inherit;
-  border: 1px solid #3a3f48;
-  border-radius: 4px;
+  background: #10131a;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+input:focus {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 3px rgba(240, 180, 60, 0.18);
 }
 
 button {
-  padding: 8px 16px;
+  padding: 9px 16px;
   font-size: 15px;
-  color: #15171c;
-  background: #e0b04c;
+  font-weight: 600;
+  color: #16130b;
+  background: var(--amber);
   border: 0;
-  border-radius: 4px;
+  border-radius: 8px;
   cursor: pointer;
+  transition: transform 0.08s, filter 0.15s, background 0.15s;
 }
 
-#copy-btn {
-  color: inherit;
-  background: #2f343e;
+button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 button:disabled {
@@ -85,44 +109,639 @@ button:disabled {
   cursor: default;
 }
 
+button.ghost {
+  color: var(--text);
+  background: #262b35;
+}
+
 .notice {
   padding: 10px 14px;
   background: #3a2326;
   border: 1px solid #6b3a40;
+  border-radius: 8px;
+}
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #cfd3da;
+}
+
+.panel-title:not(:first-child) {
+  margin-top: 8px;
+}
+
+/* ---------------------------------------------------------------- 제목(브랜드) */
+.brand {
+  margin-bottom: 18px;
+}
+
+.brand-en {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.4em;
+  color: var(--amber);
+}
+
+.brand h1 {
+  font-size: 44px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  background: linear-gradient(90deg, #ffd27a, var(--amber) 40%, var(--amber-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: 0 0 28px rgba(240, 180, 60, 0.18);
+}
+
+.sub {
+  margin: 4px 0 12px;
+  color: var(--muted);
+}
+
+/* 셔터: 노랑·검정 경고 줄무늬가 천천히 흐른다 */
+.shutter {
+  height: 8px;
+  border-radius: 4px;
+  background: repeating-linear-gradient(-45deg, var(--amber) 0 12px, #1a1a1a 12px 24px);
+  background-size: 34px 34px;
+  opacity: 0.85;
+  animation: shutter 1.6s linear infinite;
+}
+
+@keyframes shutter {
+  to {
+    background-position: 34px 0;
+  }
+}
+
+/* 배경의 떠다니는 좀비 그림자 */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.drift {
+  position: absolute;
+  width: 120px;
+  opacity: 0.07;
+  filter: grayscale(1) brightness(1.6);
+  animation: drift 26s linear infinite;
+}
+
+.d1 { top: 18%; left: -10%; animation-duration: 30s; }
+.d2 { top: 62%; left: -14%; width: 160px; animation-duration: 38s; animation-delay: -12s; }
+.d3 { top: 40%; left: -12%; width: 90px; animation-duration: 24s; animation-delay: -6s; }
+.d4 { top: 82%; left: -10%; width: 110px; animation-duration: 34s; animation-delay: -20s; }
+
+@keyframes drift {
+  from { transform: translateX(0) rotate(0deg); }
+  to { transform: translateX(130vw) rotate(0deg); }
+}
+
+body.in-game .backdrop,
+body.in-game .brand {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- 메인 화면 */
+.home {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.big-input {
+  padding: 13px 14px;
+  font-size: 17px;
+}
+
+.menu {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.menu-btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 14px;
+  font-size: 17px;
+  font-weight: 800;
+  text-align: left;
+  color: var(--text);
+  background: #232833;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.menu-btn small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
+.menu-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  font-size: 22px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.menu-btn.primary {
+  color: #1b1405;
+  background: linear-gradient(135deg, #ffd27a, var(--amber) 55%, var(--amber-2));
+  border-color: transparent;
+  box-shadow: 0 8px 24px rgba(240, 180, 60, 0.25);
+}
+
+.menu-btn.team {
+  color: #062012;
+  background: linear-gradient(135deg, #9af0bd, var(--toxic));
+  border-color: transparent;
+  box-shadow: 0 8px 24px rgba(89, 214, 138, 0.2);
+}
+
+.menu-btn.primary .menu-icon,
+.menu-btn.team .menu-icon {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.btn-primary {
+  padding: 12px 18px;
+  font-size: 16px;
+  font-weight: 800;
+  background: linear-gradient(135deg, #ffd27a, var(--amber) 55%, var(--amber-2));
+}
+
+.btn-primary.wide {
+  width: 100%;
+}
+
+.steps {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+  counter-reset: step;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.steps li {
+  position: relative;
+  padding-left: 40px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: #c9ced6;
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  font-weight: 800;
+  color: #1b1405;
+  background: var(--amber);
+  border-radius: 50%;
+}
+
+.steps b {
+  display: block;
+  color: var(--text);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.chip {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--toxic);
+  background: rgba(89, 214, 138, 0.1);
+  border: 1px solid rgba(89, 214, 138, 0.3);
+  border-radius: 999px;
+}
+
+/* ---------------------------------------------------------------- 대기실 */
+.lobby {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lobby-head {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.room-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.badge {
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  color: #1b1405;
+  background: var(--amber);
   border-radius: 6px;
+}
+
+.room-code {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  font-variant-numeric: tabular-nums;
+}
+
+.conn {
+  font-size: 13px;
+}
+
+.invite {
+  display: flex;
+  gap: 8px;
+  flex: 1;
+  max-width: 460px;
+}
+
+.lobby-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 14px;
+  align-items: start;
+}
+
+.lobby-main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .players {
   list-style: none;
   margin: 0;
   padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
 }
 
 .players li {
-  padding: 6px 0;
-  border-bottom: 1px solid #2c3039;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: #12151b;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--pc, #4fc3f7);
+  border-radius: 10px;
 }
 
 .players li.off {
-  color: #6e737c;
+  opacity: 0.5;
+}
+
+.avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 50%;
+  background: #0c0e12 center / 82% no-repeat;
+  box-shadow: 0 0 0 2px var(--pc, #4fc3f7);
+  transform: rotate(-90deg);
+}
+
+.player-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-weight: 700;
+}
+
+.player-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tags {
+  display: flex;
+  gap: 4px;
+  margin-top: 2px;
 }
 
 .tag {
-  margin-left: 6px;
   padding: 1px 6px;
-  font-size: 12px;
-  border-radius: 3px;
-  background: #2f343e;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  background: #262b35;
+  border-radius: 4px;
 }
 
-/* 게임 화면에서는 페이지를 넓게 쓴다. */
+.tag.host {
+  color: #1b1405;
+  background: var(--amber);
+}
+
+.tag.me {
+  color: #062012;
+  background: var(--toxic);
+}
+
+.map-select {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+}
+
+.map-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  text-align: left;
+  color: var(--text);
+  background: #12151b;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+}
+
+.map-card canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  image-rendering: pixelated;
+}
+
+.map-card .map-name {
+  font-weight: 800;
+}
+
+.map-card .map-size {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.map-card.selected {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 3px rgba(240, 180, 60, 0.2);
+}
+
+.map-card:disabled {
+  opacity: 1;
+}
+
+.map-card:disabled:not(.selected) {
+  opacity: 0.55;
+}
+
+.difficulty {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.difficulty button {
+  flex: 1;
+  min-width: 90px;
+  color: var(--text);
+  background: #12151b;
+  border: 2px solid var(--line);
+}
+
+.difficulty button.selected {
+  color: #0d0f13;
+  border-color: transparent;
+}
+
+.difficulty button.lv-NORMAL.selected {
+  background: var(--toxic);
+}
+
+.difficulty button.lv-HARD.selected {
+  background: var(--amber);
+}
+
+.difficulty button.lv-VERY_HARD.selected {
+  background: var(--danger);
+  color: #fff;
+}
+
+.difficulty button:disabled.selected {
+  opacity: 1;
+}
+
+.credit-pill {
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--amber);
+  background: rgba(240, 180, 60, 0.12);
+  border: 1px solid rgba(240, 180, 60, 0.35);
+  border-radius: 999px;
+}
+
+.shop {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.shop-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  text-align: left;
+  color: var(--text);
+  background: #12151b;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+}
+
+.shop-item canvas {
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+
+.shop-item .shop-name {
+  display: block;
+  font-weight: 800;
+}
+
+.shop-item .price {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--amber);
+}
+
+.shop-item.owned {
+  border-color: var(--toxic);
+}
+
+.shop-item.owned .price {
+  color: var(--toxic);
+}
+
+.shop-item.locked {
+  opacity: 0.55;
+}
+
+.lobby-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.start {
+  flex: 1;
+  min-width: 200px;
+  padding: 15px;
+  font-size: 18px;
+  box-shadow: 0 10px 28px rgba(240, 180, 60, 0.28);
+}
+
+.waiting {
+  flex: 1;
+  margin: 0;
+  padding: 14px;
+  text-align: center;
+  color: var(--muted);
+  background: #12151b;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+}
+
+/* 채팅 */
+.chat {
+  position: sticky;
+  top: 16px;
+  height: min(620px, 78vh);
+}
+
+.chat-log {
+  flex: 1;
+  margin: 0;
+  padding: 8px;
+  list-style: none;
+  overflow-y: auto;
+  background: #0f1217;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.chat-log li {
+  padding: 2px 0;
+  word-break: break-word;
+}
+
+.chat-log .who {
+  margin-right: 6px;
+  font-weight: 800;
+}
+
+.chat-log li.system {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+}
+
+.chat-form {
+  display: flex;
+  gap: 6px;
+}
+
+.chat-form button {
+  padding: 9px 12px;
+}
+
+@media (max-width: 820px) {
+  .home,
+  .lobby-grid {
+    grid-template-columns: 1fr;
+  }
+  .chat {
+    position: static;
+    height: 360px;
+  }
+  .shop {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .menu {
+    grid-template-columns: 1fr;
+  }
+  .brand h1 {
+    font-size: 36px;
+  }
+}
+
+/* ---------------------------------------------------------------- 게임 화면 */
 body.in-game .page {
   max-width: 1100px;
   margin-top: 16px;
-}
-
-body.in-game .sub {
-  display: none;
 }
 
 .game-wrap {
@@ -138,8 +757,8 @@ body.in-game .sub {
   aspect-ratio: 16 / 10;
   max-height: 78vh;
   background: #0e1014;
-  border: 1px solid #2c3039;
-  border-radius: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
   cursor: crosshair;
 }
 
@@ -166,7 +785,7 @@ body.in-game .sub {
   color: #c9ced6;
 }
 
-/* 감염·웨이브 알림 (몇 초 뒤 사라짐) */
+/* 알림(몇 초 뒤 사라짐) */
 .feed {
   position: absolute;
   top: 36px;
@@ -191,6 +810,56 @@ body.in-game .sub {
   color: #f2d28a;
 }
 
+/* 게임 중 채팅: 왼쪽 아래(체력 위)에 최근 몇 줄, Enter로 입력 */
+.game-chat-log {
+  position: absolute;
+  left: 12px;
+  bottom: 118px;
+  max-width: 46%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  pointer-events: none;
+  text-shadow: 0 1px 2px #000;
+}
+
+.game-chat-log li {
+  margin-top: 2px;
+  padding: 2px 8px;
+  background: rgba(10, 12, 16, 0.55);
+  border-radius: 6px;
+  word-break: break-word;
+  transition: opacity 0.6s;
+}
+
+.game-chat-log li.fade {
+  opacity: 0;
+}
+
+.game-chat-log .who {
+  margin-right: 6px;
+  font-weight: 800;
+}
+
+.game-chat-log li.system {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.game-chat-form {
+  position: absolute;
+  left: 12px;
+  bottom: 84px;
+  width: min(420px, 60%);
+}
+
+.game-chat-form input {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(10, 12, 16, 0.85);
+}
+
 .countdown {
   position: absolute;
   inset: 0;
@@ -210,7 +879,7 @@ body.in-game .sub {
   transform: translateX(-50%);
   padding: 6px 12px;
   background: rgba(20, 22, 28, 0.85);
-  border-radius: 4px;
+  border-radius: 6px;
   pointer-events: none;
 }
 
@@ -218,122 +887,7 @@ body.in-game .sub {
   font-size: 13px;
 }
 
-/* 메인 메뉴 */
-.menu {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-top: 6px;
-}
-
-.menu-btn {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 16px 14px;
-  font-size: 17px;
-  font-weight: 700;
-  text-align: left;
-}
-
-.menu-btn small {
-  font-size: 12px;
-  font-weight: 400;
-  opacity: 0.75;
-}
-
-.menu-btn.secondary,
-button.ghost {
-  color: #e6e6e6;
-  background: #2f343e;
-}
-
-button.ghost {
-  align-self: flex-start;
-}
-
-@media (max-width: 480px) {
-  .menu {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* 도감 */
-.codex-map {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.codex-map canvas {
-  width: 100%;
-  height: auto;
-  border: 1px solid #2c3039;
-  border-radius: 4px;
-  image-rendering: pixelated;
-}
-
-.legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 13px;
-}
-
-.legend i {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  margin-right: 4px;
-  vertical-align: -2px;
-  border-radius: 2px;
-}
-
-.zombie-cards {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 10px;
-}
-
-.zombie-card {
-  display: grid;
-  grid-template-columns: 96px 1fr;
-  gap: 12px;
-  padding: 12px;
-  background: #22252c;
-  border: 1px solid #2c3039;
-  border-radius: 6px;
-}
-
-.zombie-card canvas {
-  width: 96px;
-  height: 96px;
-  background: #1a1d23;
-  border-radius: 6px;
-}
-
-.zombie-card h3 {
-  margin: 0 0 4px;
-}
-
-.zombie-card p {
-  margin: 0 0 8px;
-  font-size: 14px;
-}
-
-.stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  font-size: 13px;
-  color: #c9ced6;
-}
-
-.small {
-  font-size: 13px;
-}
-
-/* 총 슬롯 (대기실·게임 공통) */
+/* 총 슬롯 (게임 화면 아래) */
 .guns {
   display: flex;
   gap: 6px;
@@ -344,16 +898,16 @@ button.ghost {
   padding: 6px 10px;
   font-size: 13px;
   text-align: left;
-  color: #e6e6e6;
+  color: var(--text);
   background: rgba(30, 33, 40, 0.85);
   border: 1px solid #3a3f48;
-  border-radius: 4px;
+  border-radius: 6px;
   cursor: pointer;
 }
 
 .gun .key {
   margin-right: 4px;
-  color: #9aa0aa;
+  color: var(--muted);
 }
 
 .gun .price {
@@ -363,12 +917,12 @@ button.ghost {
 }
 
 .gun.owned .price {
-  color: #9aa0aa;
+  color: var(--muted);
 }
 
 .gun.selected {
-  border-color: #e0b04c;
-  box-shadow: 0 0 0 1px #e0b04c inset;
+  border-color: var(--amber);
+  box-shadow: 0 0 0 1px var(--amber) inset;
 }
 
 .gun.locked {
@@ -404,7 +958,7 @@ button.ghost {
 .hp {
   font-size: 20px;
   letter-spacing: 2px;
-  color: #e5484d;
+  color: var(--danger);
 }
 
 .ammo {
@@ -413,28 +967,7 @@ button.ghost {
 }
 
 .ammo.empty {
-  color: #e5484d;
-}
-
-.difficulty {
-  display: flex;
-  gap: 6px;
-}
-
-.difficulty button {
-  color: #e6e6e6;
-  background: #2f343e;
-  border: 1px solid #3a3f48;
-}
-
-.difficulty button.selected {
-  color: #15171c;
-  background: #e0b04c;
-  border-color: #e0b04c;
-}
-
-.difficulty button:disabled.selected {
-  opacity: 1;
+  color: var(--danger);
 }
 
 .credits {
@@ -447,7 +980,7 @@ button.ghost {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  border-radius: 6px;
+  border-radius: 8px;
   box-shadow: inset 0 0 80px rgba(220, 30, 30, 0.75);
   opacity: 0;
   transition: opacity 0.35s ease-out;
@@ -468,7 +1001,7 @@ button.ghost {
   font-weight: 700;
   color: #eafff0;
   background: rgba(20, 90, 50, 0.85);
-  border-radius: 6px;
+  border-radius: 8px;
   pointer-events: none;
 }
 
@@ -481,7 +1014,7 @@ button.ghost {
   padding: 18px 22px;
   background: rgba(20, 22, 28, 0.94);
   border: 1px solid #3a3f48;
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 .result h2 {
@@ -498,33 +1031,90 @@ button.ghost {
 .result td {
   padding: 4px 6px;
   text-align: left;
-  border-bottom: 1px solid #2c3039;
+  border-bottom: 1px solid var(--line);
 }
 
-.tag.host {
-  background: #5a4718;
-  color: #f2d28a;
+/* ---------------------------------------------------------------- 도감 */
+.codex-map {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-/* 플레이어 색 점(대기실) */
-.color-dot {
+.codex-map canvas {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  image-rendering: pixelated;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.legend i {
   display: inline-block;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  margin-right: 8px;
-  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -2px;
+  border-radius: 2px;
 }
 
-/* 도감: 드롭 아이템 */
+.zombie-cards {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.zombie-card {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 12px;
+  padding: 12px;
+  background: #12151b;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.zombie-card canvas {
+  width: 96px;
+  height: 96px;
+  background: #0c0e12;
+  border-radius: 8px;
+}
+
+.zombie-card h3 {
+  margin: 0 0 4px;
+}
+
+.zombie-card p {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 13px;
+  color: #c9ced6;
+}
+
 .loot h3 {
   margin-top: 24px;
 }
+
 .item-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
   gap: 10px;
 }
+
 .item-card {
   display: flex;
   gap: 10px;
@@ -533,11 +1123,13 @@ button.ghost {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
 }
+
 .item-card canvas {
   width: 40px;
   height: 40px;
   flex: none;
 }
+
 .item-card p {
   margin: 4px 0 0;
   font-size: 13px;

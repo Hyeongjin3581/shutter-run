@@ -102,13 +102,14 @@ export const ZOMBIE_STYLES = [
 ];
 
 /** 아이템 아이콘(서버 ItemType 순서) */
-const ITEM_STYLES = [
+const ITEM_STYLES: { color: string; gun?: string; kind?: 'medkit' | 'ammo' | 'barricade' }[] = [
   { color: '#4fc3f7', gun: 'SMG' },
   { color: '#ffb74d', gun: 'RIFLE' },
   { color: '#f06292', gun: 'MINIGUN' },
-  { color: '#e5484d' }, // 구급상자
-  { color: '#e0b04c' }, // 탄창
-  { color: '#b08850' }, // 바리케이드
+  { color: '#ff7043', gun: 'BAZOOKA' },
+  { color: '#e5484d', kind: 'medkit' },
+  { color: '#e0b04c', kind: 'ammo' },
+  { color: '#b08850', kind: 'barricade' },
 ];
 
 /** 아이콘 안에 총을 맞춰 넣기 위한 총 그림의 가로 범위(drawGun 좌표, 앞뒤 끝) */
@@ -116,6 +117,7 @@ const GUN_SPAN: Record<string, [number, number]> = {
   SMG: [0.15, 0.66],
   RIFLE: [-0.03, 0.95],
   MINIGUN: [0.08, 0.87],
+  BAZOOKA: [-0.2, 0.85],
 };
 interface Tracer {
   x1: number;
@@ -700,6 +702,13 @@ function drawGun(g: CanvasRenderingContext2D, gun: string): void {
       for (const dy of [-0.055, 0, 0.055]) part(0.46, hy + dy, 0.4, 0.035, '#2a2d32'); // 총열 셋
       part(0.82, hy, 0.05, 0.17, '#43474e'); // 총구 고정 링
       break;
+    case 'BAZOOKA':
+      part(-0.2, hy, 0.9, 0.15, '#556b2f'); // 올리브색 긴 발사관(어깨에 멤)
+      part(0.7, hy, 0.15, 0.19, '#3d4a22'); // 앞쪽 테
+      part(-0.24, hy, 0.06, 0.19, '#3d4a22'); // 뒤쪽 테
+      part(0.2, hy + 0.12, 0.08, 0.1, '#2b2f35'); // 손잡이
+      part(0.85, hy, 0.06, 0.08, '#c0582c'); // 로켓 머리
+      break;
     default: // PISTOL
       part(0.16, hy, 0.2, 0.09, '#2c2f34');
       part(0.36, hy, 0.09, 0.05, '#1c1e22');
@@ -738,7 +747,7 @@ function drawItemShape(g: CanvasRenderingContext2D, type: number, size: number):
     g.restore();
     return;
   }
-  if (type === 3) {
+  if (style.kind === 'medkit') {
     // 구급상자: 흰 바탕에 빨간 십자
     g.fillStyle = '#f5f5f5';
     g.fillRect(-h * 0.7, -h * 0.7, size * 0.7, size * 0.7);
@@ -747,7 +756,7 @@ function drawItemShape(g: CanvasRenderingContext2D, type: number, size: number):
     g.fillRect(-h * 0.55, -h * 0.15, size * 0.55, size * 0.15);
     return;
   }
-  if (type === 4) {
+  if (style.kind === 'ammo') {
     // 탄창: 검은 탄창 위로 황동 탄 세 발
     const u = size / 10;
     g.fillStyle = '#2f3339';

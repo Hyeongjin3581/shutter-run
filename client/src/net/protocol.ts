@@ -1,24 +1,26 @@
 // 서버와 주고받는 메시지 형식(설계 문서 5장). 서버의 ClientMessage/ServerMessage record와 같은 모양이어야 한다.
 // 판별 유니온이라서 switch (msg.t)로 나누면 각 분기에서 필드 타입이 자동으로 좁혀진다.
 
-export type GunId = 'PISTOL' | 'SMG' | 'RIFLE' | 'MINIGUN';
+export type GunId = 'PISTOL' | 'SMG' | 'RIFLE' | 'MINIGUN' | 'BAZOOKA';
 export type DifficultyId = 'NORMAL' | 'HARD' | 'VERY_HARD';
-export type ItemId = 'SMG' | 'RIFLE' | 'MINIGUN' | 'MEDKIT' | 'AMMO' | 'BARRICADE';
+export type ItemId = 'SMG' | 'RIFLE' | 'MINIGUN' | 'BAZOOKA' | 'MEDKIT' | 'AMMO' | 'BARRICADE';
 
 /** 서버 Gun enum 순서. 스냅숏의 o(가진 총 비트)를 풀 때 쓴다. */
-export const GUN_ORDER: GunId[] = ['PISTOL', 'SMG', 'RIFLE', 'MINIGUN'];
+export const GUN_ORDER: GunId[] = ['PISTOL', 'SMG', 'RIFLE', 'MINIGUN', 'BAZOOKA'];
 
 export type ClientMsg =
   | { t: 'join'; room: string; name: string; token: string | null; profile: string | null }
   | { t: 'ping'; c: number }
   | { t: 'start' }
   /** vt: 이 입력을 보낼 때 화면이 그리던 라운드 시각. 서버가 이 시각의 좀비 위치로 명중을 판정한다(지연 보정) */
-  | { t: 'in'; seq: number; mx: number; my: number; aim: number; fire: boolean; vt?: number }
+  /** ad: 조준점까지 거리(타일). 바리케이드 칸을 직접 겨누고 쏘면 그 바리케이드가 깎인다 */
+  | { t: 'in'; seq: number; mx: number; my: number; aim: number; fire: boolean; vt?: number; ad?: number }
   | { t: 'gun'; gun: GunId }
   | { t: 'reload' }
   | { t: 'difficulty'; level: DifficultyId }
   | { t: 'map'; map: string }
-  | { t: 'build' };
+  | { t: 'build' }
+  | { t: 'chat'; text: string };
 
 /** color: 플레이어 색 번호(0~7). 방 안에서 겹치지 않는다. */
 export interface LobbyPlayer {
@@ -137,6 +139,8 @@ export interface GameEventMsg {
   kind:
     | 'shot'
     | 'hit'
+    | 'blast'
+    | 'barricadeHit'
     | 'killed'
     | 'hurt'
     | 'died'
@@ -190,7 +194,9 @@ export type ServerMsg =
   | GameEventMsg
   | { t: 'result'; winner: 'HUMANS' | 'ZOMBIES'; players: ResultPlayer[] }
   | { t: 'error'; code: string; msg: string }
-  | { t: 'pong'; c: number; s: number };
+  | { t: 'pong'; c: number; s: number }
+  /** 방 채팅. from 0이면 방 알림(들어옴·나감). color: 보낸 사람 색 번호 */
+  | { t: 'chat'; from: number; name: string; color: number; text: string };
 
 /** 받으면 재접속을 시도하지 않고 처음 화면으로 돌아가는 에러 */
 export const FATAL_ERRORS = new Set([

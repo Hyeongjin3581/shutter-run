@@ -7,39 +7,71 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
+    <!-- 배경 장식: 떠다니는 좀비 그림자 (화면 동작과 무관) -->
+    <div class="backdrop" aria-hidden="true">
+      <img src="/assets/kenney/zombie.png" alt="" class="drift d1" />
+      <img src="/assets/kenney/zombie.png" alt="" class="drift d2" />
+      <img src="/assets/kenney/zombie.png" alt="" class="drift d3" />
+      <img src="/assets/kenney/zombie.png" alt="" class="drift d4" />
+    </div>
+
     <main class="page">
-      <h1>셔터 런</h1>
-      <p class="sub">셔터가 열릴 때까지 버티고, 함께 탈출하세요.</p>
+      <header class="brand">
+        <p class="brand-en">SHUTTER RUN</p>
+        <h1>셔터 런</h1>
+        <p class="sub">셔터가 열릴 때까지 버티고, 함께 탈출하세요.</p>
+        <div class="shutter" aria-hidden="true"></div>
+      </header>
 
       <p id="notice" class="notice" hidden></p>
 
-      <!-- 메인 화면: 닉네임 + 싱글플레이 / 멀티플레이 / 맵 도감 / 특수좀비 도감 -->
-      <section id="home" hidden>
-        <form id="home-form" class="card">
-          <label for="name">닉네임</label>
-          <input id="name" autocomplete="off" maxlength="12" placeholder="사용할 닉네임 (1~12자)" />
+      <!-- 메인 화면 -->
+      <section id="home" class="home" hidden>
+        <form id="home-form" class="panel hero">
+          <label for="name" class="label">닉네임</label>
+          <input id="name" class="big-input" autocomplete="off" maxlength="12" placeholder="사용할 닉네임 (1~12자)" />
           <p id="room-info" class="muted" hidden></p>
-          <button id="join-btn" type="submit" hidden>링크로 받은 방에 입장</button>
+          <button id="join-btn" type="submit" class="btn-primary wide" hidden>링크로 받은 방에 입장</button>
           <div class="menu">
-            <button id="solo-btn" type="button" class="menu-btn">
-              싱글플레이<small>혼자서 난이도를 골라 연습</small>
+            <button id="solo-btn" type="button" class="menu-btn primary">
+              <span class="menu-icon" aria-hidden="true">🎯</span>
+              <span>싱글플레이<small>혼자서 난이도를 골라 버티기</small></span>
             </button>
-            <button id="create-btn" type="button" class="menu-btn">
-              멀티플레이<small>방을 만들고 링크로 친구 초대</small>
+            <button id="create-btn" type="button" class="menu-btn team">
+              <span class="menu-icon" aria-hidden="true">👥</span>
+              <span>멀티플레이<small>방을 만들고 링크로 친구 초대</small></span>
             </button>
             <button id="maps-btn" type="button" class="menu-btn secondary">
-              맵 도감<small>탈출할 장소 살펴보기</small>
+              <span class="menu-icon" aria-hidden="true">🗺️</span>
+              <span>맵 도감<small>탈출할 장소 살펴보기</small></span>
             </button>
             <button id="zombies-btn" type="button" class="menu-btn secondary">
-              도감<small>특수좀비 6종 · 총 · 드롭 아이템</small>
+              <span class="menu-icon" aria-hidden="true">🧟</span>
+              <span>도감<small>좀비 7종 · 총 · 드롭 아이템</small></span>
             </button>
           </div>
         </form>
+
+        <aside class="panel howto">
+          <h2 class="panel-title">이렇게 해요</h2>
+          <ol class="steps">
+            <li><b>버티기</b> 화면 밖에서 몰려오는 좀비를 총으로 막는다. 처치하면 팀원 모두 크레딧.</li>
+            <li><b>무장하기</b> 크레딧으로 총을 사고(1~5 키), 떨어진 아이템을 줍고, 바리케이드(6 키)로 길을 막는다. 내 바리케이드는 겨누고 쏘면 부서진다.</li>
+            <li><b>탈출하기</b> 2:30에 숨겨진 셔터 하나가 열린다. 초록 EXIT 화살표를 따라 함께 빠져나간다.</li>
+          </ol>
+          <div class="chips">
+            <span class="chip">특수좀비 6종</span>
+            <span class="chip">맵 2개</span>
+            <span class="chip">동료 소생</span>
+            <span class="chip">난이도 3단계</span>
+            <span class="chip">최대 8명</span>
+          </div>
+        </aside>
       </section>
 
       <!-- 도감 -->
       <section id="codex" hidden>
-        <div class="card">
+        <div class="panel">
           <div class="row spread">
             <h2 id="codex-title"></h2>
             <button id="codex-back" type="button" class="ghost">메인으로</button>
@@ -49,42 +81,58 @@
       </section>
 
       <!-- 대기실 -->
-      <section id="lobby" hidden>
-        <div class="card">
-          <div class="row spread">
-            <h2><span id="room-kind">방</span> <span id="room-code"></span></h2>
-            <span class="muted"><span id="status">연결 중…</span> <span id="rtt"></span></span>
+      <section id="lobby" class="lobby" hidden>
+        <div class="lobby-head panel">
+          <div class="room-title">
+            <span id="room-kind" class="badge">방</span>
+            <span id="room-code" class="room-code"></span>
+            <span class="muted conn"><span id="status">연결 중…</span> <span id="rtt"></span></span>
           </div>
+          <div id="invite-block" class="invite">
+            <input id="invite" readonly aria-label="친구에게 보낼 링크" />
+            <button id="copy-btn" type="button">링크 복사</button>
+          </div>
+        </div>
 
-          <div id="invite-block">
-            <label for="invite">친구에게 보낼 링크</label>
-            <div class="row">
-              <input id="invite" readonly />
-              <button id="copy-btn" type="button">복사</button>
+        <div class="lobby-grid">
+          <div class="lobby-main">
+            <div class="panel">
+              <h3 class="panel-title">참가자 <span id="count" class="muted"></span></h3>
+              <ul id="players" class="players"></ul>
+            </div>
+
+            <div class="panel">
+              <h3 class="panel-title">맵</h3>
+              <div id="map-select" class="map-select"></div>
+              <p id="map-desc" class="muted small"></p>
+              <h3 class="panel-title">난이도</h3>
+              <div id="difficulty" class="difficulty"></div>
+            </div>
+
+            <div class="panel">
+              <h3 class="panel-title">총 상점 <span id="lobby-credits" class="credit-pill"></span></h3>
+              <div id="lobby-guns" class="shop"></div>
+              <p class="muted small">
+                여기서 산 총은 다음 판 시작 때 들고 들어갑니다(게임 중에는 1~5 키로 바로 삽니다). 산 총·주운 총은 쓰러지거나 판이 끝나면 사라지고,
+                들고 탈출하면 그 가격만큼 크레딧을 돌려받습니다.
+              </p>
+            </div>
+
+            <div class="lobby-actions">
+              <button id="start-btn" type="button" class="btn-primary start" hidden>게임 시작</button>
+              <p id="wait-host" class="waiting" hidden>방장이 시작하기를 기다리는 중…</p>
+              <button id="leave-btn" type="button" class="ghost">메인으로 나가기</button>
             </div>
           </div>
 
-          <h3>참가자 <span id="count" class="muted"></span></h3>
-          <ul id="players" class="players"></ul>
-
-          <h3>맵</h3>
-          <div id="map-select" class="difficulty"></div>
-          <p id="map-desc" class="muted small"></p>
-
-          <h3>난이도</h3>
-          <div id="difficulty" class="difficulty"></div>
-
-          <h3>총 상점 <span id="lobby-credits" class="muted"></span></h3>
-          <div id="lobby-guns" class="guns"></div>
-          <p class="muted small">
-            여기서 산 총은 다음 판 시작 때 들고 들어갑니다(게임 중에는 1~4 키로 바로 삽니다). 산 총·주운 총은 쓰러지거나 판이 끝나면 사라집니다.
-            좀비를 쓰러뜨리면 누가 쏘든 팀원 모두 10 크레딧. 좀비가 가끔 떨어뜨리는 총·구급상자·탄창·바리케이드도 주우세요.
-            쓰러진 동료 곁에 5초 서 있으면 살릴 수 있습니다.
-          </p>
-
-          <button id="start-btn" type="button" hidden>게임 시작</button>
-          <p id="wait-host" class="muted" hidden>방장이 시작하기를 기다리는 중</p>
-          <button id="leave-btn" type="button" class="ghost">메인으로 나가기</button>
+          <aside class="panel chat">
+            <h3 class="panel-title">채팅</h3>
+            <ul id="chat-log" class="chat-log" aria-live="polite"></ul>
+            <form id="chat-form" class="chat-form">
+              <input id="chat-input" autocomplete="off" maxlength="100" placeholder="메시지 입력 (Enter)" />
+              <button type="submit">보내기</button>
+            </form>
+          </aside>
         </div>
       </section>
 
@@ -97,6 +145,10 @@
             <span><span id="hud-status"></span> <span id="hud-rtt"></span></span>
           </div>
           <ul id="feed" class="feed"></ul>
+          <ul id="game-chat-log" class="game-chat-log"></ul>
+          <form id="game-chat-form" class="game-chat-form" hidden>
+            <input id="game-chat-input" autocomplete="off" maxlength="100" placeholder="채팅 (Enter 보내기 · Esc 닫기)" />
+          </form>
           <div id="hurt" class="hurt"></div>
           <div id="countdown" class="countdown" hidden></div>
           <div id="center-msg" class="center-msg" hidden></div>
@@ -121,7 +173,7 @@
             <p class="muted small">잠시 뒤 대기실로 돌아갑니다</p>
           </div>
         </div>
-        <p class="muted help">이동: WASD · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) 또는 스페이스 · 재장전: R · 총 바꾸기·구매: 1 2 3 4 · 바리케이드: 5 · 동료 살리기: 쓰러진 동료 곁에 5초</p>
+        <p class="muted help">이동: WASD · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) 또는 스페이스 · 재장전: R · 총 바꾸기·구매: 1 2 3 4 5 · 바리케이드: 6 · 채팅: Enter · 동료 살리기: 쓰러진 동료 곁에 5초</p>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>

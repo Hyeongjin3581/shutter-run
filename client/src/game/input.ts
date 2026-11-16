@@ -7,7 +7,7 @@ const UP = new Set(['KeyW', 'ArrowUp']);
 const DOWN = new Set(['KeyS', 'ArrowDown']);
 const LEFT = new Set(['KeyA', 'ArrowLeft']);
 const RIGHT = new Set(['KeyD', 'ArrowRight']);
-const GUN_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3 };
+const GUN_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4 };
 const GAME_KEYS = new Set([...UP, ...DOWN, ...LEFT, ...RIGHT, 'Space']);
 
 export interface InputState {
@@ -25,7 +25,7 @@ export class InputController {
   onGunKey: (index: number) => void = () => {};
   /** R 키(재장전) */
   onReload: () => void = () => {};
-  /** 5 키(바리케이드 세우기). 1~4 총 슬롯 옆의 다섯 번째 슬롯 */
+  /** 6 키(바리케이드 세우기). 1~5 총 슬롯 옆의 여섯 번째 슬롯 */
   onBuild: () => void = () => {};
 
   constructor(canvas: HTMLCanvasElement) {
@@ -33,7 +33,7 @@ export class InputController {
       if (isTyping(e.target)) return;
       if (e.code in GUN_KEYS && !e.repeat) this.onGunKey(GUN_KEYS[e.code]);
       if (e.code === 'KeyR' && !e.repeat && this.enabled) this.onReload();
-      if (e.code === 'Digit5' && !e.repeat && this.enabled) this.onBuild();
+      if (e.code === 'Digit6' && !e.repeat && this.enabled) this.onBuild();
       if (!this.enabled) return;
       if (GAME_KEYS.has(e.code)) e.preventDefault(); // 방향키·스페이스로 페이지가 스크롤되지 않게
       this.pressed.add(e.code);
@@ -57,6 +57,12 @@ export class InputController {
       if (e.button === 0) this.mouseDown = false;
     });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  /** 누르고 있던 키·버튼을 모두 뗀 것으로 본다(채팅 입력을 시작할 때 캐릭터가 계속 걸어가지 않게). */
+  release(): void {
+    this.pressed.clear();
+    this.mouseDown = false;
   }
 
   /** 대각선도 속도가 같도록 방향 벡터 길이를 1로 맞춘다. */

@@ -27,6 +27,9 @@ final class Player {
 	/** 연결이 끊긴 틱. 접속 중이면 CONNECTED */
 	long disconnectedAtTick = CONNECTED;
 
+	/** 이 틱 전에는 다음 채팅을 받지 않는다(도배 방지) */
+	long nextChatTick;
+
 	// 프로필(판이 끝나도 남는 값). 바뀌면 저장 큐에 넣는다.
 	final String profileToken;
 	int credits;

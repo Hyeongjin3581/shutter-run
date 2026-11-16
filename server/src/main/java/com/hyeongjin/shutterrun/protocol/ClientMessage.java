@@ -18,6 +18,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 		@JsonSubTypes.Type(value = ClientMessage.SetDifficulty.class, name = "difficulty"),
 		@JsonSubTypes.Type(value = ClientMessage.SelectMap.class, name = "map"),
 		@JsonSubTypes.Type(value = ClientMessage.Build.class, name = "build"),
+		@JsonSubTypes.Type(value = ClientMessage.Chat.class, name = "chat"),
 })
 public sealed interface ClientMessage {
 
@@ -39,8 +40,9 @@ public sealed interface ClientMessage {
 	 * 입력. 위치가 아니라 "누르고 있는 방향"과 "방아쇠를 당기고 있는가"만 보낸다.
 	 * mx, my: 방향 벡터(길이 1 이하), aim: 조준 각도(라디안), fire: 방아쇠, seq: 증가하는 번호,
 	 * vt: 이 입력을 보낼 때 화면이 그리던 라운드 시각(보간 시점). 서버는 이 시각의 좀비 위치로 명중을 판정한다(없으면 null).
+	 * ad: 조준점(마우스가 가리키는 곳)까지의 거리. 바리케이드를 직접 겨누고 쏘면 그 바리케이드가 깎인다(없으면 null).
 	 */
-	record Input(long seq, double mx, double my, double aim, boolean fire, Double vt) implements ClientMessage {
+	record Input(long seq, double mx, double my, double aim, boolean fire, Double vt, Double ad) implements ClientMessage {
 	}
 
 	/** 총 고르기(1~4 키, 대기실 상점). 가진 총이면 바꿔 들고, 없으면 크레딧으로 산다. */
@@ -59,7 +61,11 @@ public sealed interface ClientMessage {
 	record SelectMap(String map) implements ClientMessage {
 	}
 
-	/** 바라보는 칸에 바리케이드 세우기(5 키) */
+	/** 바라보는 칸에 바리케이드 세우기(6 키) */
 	record Build() implements ClientMessage {
+	}
+
+	/** 방 채팅(대기실·게임 중 모두). 서버가 정리(100글자)하고 방 전원에게 보낸다. */
+	record Chat(String text) implements ClientMessage {
 	}
 }

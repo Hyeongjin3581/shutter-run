@@ -448,6 +448,40 @@ class RoomTest {
 	}
 
 	@Test
+	void 채팅은_방_전원에게_가고_나중에_온_사람은_최근_글을_받는다() {
+		FakeConnection a = join("a", "형진");
+		FakeConnection b = join("b", "민수");
+
+		room.offer(new Command.Chat(a, "  안녕 하세요  "));
+		room.tick();
+		JsonNode chat = b.last("chat");
+		assertThat(chat.get("from").asInt()).isEqualTo(1);
+		assertThat(chat.get("name").asString()).isEqualTo("형진");
+		assertThat(chat.get("text").asString()).isEqualTo("안녕 하세요"); // 제어 문자·앞뒤 공백 정리
+
+		FakeConnection c = join("c", "지수");
+		List<String> texts = c.received.stream().filter(m -> m.get("t").asString().equals("chat"))
+				.map(m -> m.get("text").asString()).toList();
+		assertThat(texts).contains("형진님이 들어왔습니다", "안녕 하세요", "지수님이 들어왔습니다");
+	}
+
+	@Test
+	void 채팅을_너무_빨리_보내면_거절하고_긴_글은_100자로_자른다() {
+		FakeConnection a = join("a", "형진");
+
+		room.offer(new Command.Chat(a, "가".repeat(150)));
+		room.offer(new Command.Chat(a, "또"));
+		room.tick();
+		assertThat(a.last("chat").get("text").asString()).hasSize(ChatText.MAX_CODE_POINTS);
+		assertThat(a.last("error").get("code").asString()).isEqualTo("CHAT_TOO_FAST");
+
+		ticks(Room.CHAT_INTERVAL_TICKS);
+		room.offer(new Command.Chat(a, "또"));
+		room.tick();
+		assertThat(a.last("chat").get("text").asString()).isEqualTo("또");
+	}
+
+	@Test
 	void 바리케이드가_없으면_세울_수_없다고_알려_준다() {
 		FakeConnection a = startSolo();
 

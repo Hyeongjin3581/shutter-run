@@ -8,7 +8,8 @@ package com.hyeongjin.shutterrun.game;
  * shot(player, x1,y1 → x2,y2, zombie=처음 맞은 좀비 또는 null), hit(zombie = 관통탄이 추가로 맞힌 좀비), killed(player=죽인 사람, zombie, type=좀비 종류),
  * hurt(player, hp), died(player, zombie=마지막으로 공격한 좀비), escaped(player), revived(player, by=살린 사람),
  * exploded(zombie, x1,y1 = 폭발 위치), scream(zombie, x1,y1), wave(wave, count), exitOpened(count=열린 후보 번호),
- * pickup(player, type=아이템 종류), built(player, x1,y1=타일), broken(x1,y1=타일)
+ * pickup(player, type=아이템 종류), built(player, x1,y1=타일), broken(x1,y1=타일),
+ * blast(player, x1,y1 = 바주카포가 터진 곳), barricadeHit(player, x1,y1=타일, hp=남은 체력%)
  */
 public record GameEvent(String kind, Integer player, Integer zombie, Integer hp, Integer wave, Integer count,
 		Double x1, Double y1, Double x2, Double y2, String type, Integer by) {
@@ -65,6 +66,15 @@ public record GameEvent(String kind, Integer player, Integer zombie, Integer hp,
 
 	public static GameEvent built(int playerId, int tx, int ty) {
 		return new GameEvent("built", playerId, null, null, null, null, (double) tx, (double) ty, null, null, null,
+				null);
+	}
+
+	public static GameEvent blast(int playerId, double x, double y) {
+		return new GameEvent("blast", playerId, null, null, null, null, x, y, null, null, null, null);
+	}
+
+	public static GameEvent barricadeHit(int playerId, int tx, int ty) {
+		return new GameEvent("barricadeHit", playerId, null, null, null, null, (double) tx, (double) ty, null, null, null,
 				null);
 	}
 

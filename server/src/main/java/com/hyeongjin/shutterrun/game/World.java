@@ -249,12 +249,19 @@ public final class World {
 	 * 숫자가 아니면 보정 없이 판정한다. 값은 fire()에서 LAG_COMP_MAX_SECONDS 안으로 잘라서 쓴다.
 	 */
 	public void setInput(int playerId, long seq, double mx, double my, double aim, boolean fire, double viewTime) {
+		setInput(playerId, seq, mx, my, aim, fire, viewTime, Double.NaN);
+	}
+
+	/** aimDist: 조준점까지의 거리. 바리케이드 칸을 직접 겨누고 쏘면 그 바리케이드를 깎는다(fire 참고). */
+	public void setInput(int playerId, long seq, double mx, double my, double aim, boolean fire, double viewTime,
+			double aimDist) {
 		Human h = humans.get(playerId);
 		if (h == null || seq <= h.lastSeq) {
 			return;
 		}
 		setInput(playerId, seq, mx, my, aim, fire);
 		h.viewTime = viewTime;
+		h.aimDist = Double.isFinite(aimDist) ? aimDist : Double.NaN;
 	}
 
 	/** 3일 차 테스트 호환용: 방아쇠를 당기지 않은 입력 */
@@ -341,7 +348,7 @@ public final class World {
 	// ---------------------------------------------------------------- 바리케이드
 
 	/**
-	 * 바라보는 방향으로 BARRICADE_PLACE_DISTANCE 떨어진 칸에 바리케이드를 세운다(5 키).
+	 * 바라보는 방향으로 BARRICADE_PLACE_DISTANCE 떨어진 칸에 바리케이드를 세운다(6 키).
 	 * 빈 바닥이어야 하고, 사람(쓰러진 사람 포함)·좀비·아이템과 겹치지 않아야 하며, 탈출구 후보 칸에는 세울 수 없다.
 	 *
 	 * @return 세웠으면 true
@@ -705,16 +712,27 @@ public final class World {
 			double dx = Math.cos(angle);
 			double dy = Math.sin(angle);
 
-			// 1) 벽(고정 벽)이나 사거리 끝까지 갈 수 있는 거리
+			// 1) 벽(고정 벽)이나 사거리 끝까지 갈 수 있는 거리. 가는 길에 바리케이드가 있고, 쏜 사람이 그 칸을 직접 겨눴으면
+			//    탄은 그 바리케이드에서 멈춘다(겨누지 않았으면 지금처럼 통과 — 뒤에서 좀비를 쏠 수 있게).
 			double free = 0;
+			int bx = Integer.MIN_VALUE;
+			int by = Integer.MIN_VALUE;
 			for (double d = RAY_STEP; d <= gun.range(); d += RAY_STEP) {
-				if (map.isWall((int) Math.floor(h.x + dx * d), (int) Math.floor(h.y + dy * d))) {
+				int tx = (int) Math.floor(h.x + dx * d);
+				int ty = (int) Math.floor(h.y + dy * d);
+				if (map.isWall(tx, ty)) {
+					break;
+				}
+				if (bx == Integer.MIN_VALUE && terrain.isBarricade(tx, ty) && aimsAtTile(h, tx, ty)) {
+					bx = tx;
+					by = ty;
 					break;
 				}
 				free = d;
 			}
 			// 2) 그 안에서 광선이 닿는 좀비(보던 시각의 위치), 가까운 순
-			collectHits(h.x, h.y, dx, dy, free, rewindTime(h, time));
+			double rewind = rewindTime(h, time);
+			collectHits(h.x, h.y, dx, dy, free, rewind);
 			if (!gun.pierce() && hits.size() > 1) {
 				hits.subList(1, hits.size()).clear();
 				hitDist.subList(1, hitDist.size()).clear();
@@ -724,15 +742,39 @@ public final class World {
 			double ey = h.y + dy * end;
 			emit(GameEvent.shot(h.playerId, round2(h.x), round2(h.y), round2(ex), round2(ey),
 					hits.isEmpty() ? null : hits.get(0).id));
+			// 3) 좀비에 막히지 않고 겨눈 바리케이드까지 갔으면 바리케이드를 깎는다(총마다 정해진 발수에 부서짐)
+			boolean hitBarricade = bx != Integer.MIN_VALUE && (gun.pierce() || hits.isEmpty());
+			if (hitBarricade) {
+				emit(GameEvent.barricadeHit(h.playerId, bx, by));
+				if (terrain.damage(bx, by, Rules.BARRICADE_HP / gun.barricadeShots() + 1e-9)) {
+					emit(GameEvent.broken(bx, by));
+				}
+			}
+			// 4) 범위 공격(바주카포): 터진 곳 ±blastHalf 타일 안의 좀비 모두. 직접 맞은 좀비도 여기서 한 번만 맞는다.
+			if (gun.blastHalf() > 0) {
+				emit(GameEvent.blast(h.playerId, round2(ex), round2(ey)));
+				collectBlast(ex, ey, gun.blastHalf(), rewind);
+			}
 			for (int k = 0; k < hits.size(); k++) {
 				Zombie hit = hits.get(k);
-				if (k > 0) {
+				if (k > 0 || gun.blastHalf() > 0) {
 					emit(GameEvent.hit(hit.id));
 				}
 				hit.hp -= gun.damage();
 				double kv = Rules.knockbackSpeed(gun.knockback()) * hit.type.knockbackTaken();
-				hit.kvx += dx * kv;
-				hit.kvy += dy * kv;
+				double kx = dx;
+				double ky = dy;
+				if (gun.blastHalf() > 0) { // 폭발: 중심에서 바깥쪽으로 밀린다
+					double ox = hit.x - ex;
+					double oy = hit.y - ey;
+					double ol = Math.hypot(ox, oy);
+					if (ol > 1e-6) {
+						kx = ox / ol;
+						ky = oy / ol;
+					}
+				}
+				hit.kvx += kx * kv;
+				hit.kvy += ky * kv;
 				hit.stunUntil = Math.max(hit.stunUntil, time + Rules.ZOMBIE_STUN_SECONDS);
 				if (hit.hp <= 0 && !hit.dead) {
 					hit.dead = true;
@@ -770,6 +812,33 @@ public final class World {
 			h.reserve[gi] -= take;
 		}
 		h.reloadUntil = 0;
+	}
+
+	/** 쏜 사람이 마우스로 그 타일을 가리키고 있는가(조준점이 타일 안, 0.3타일 여유) */
+	private static boolean aimsAtTile(Human h, int tx, int ty) {
+		if (Double.isNaN(h.aimDist)) {
+			return false;
+		}
+		double ax = h.x + Math.cos(h.aim) * h.aimDist;
+		double ay = h.y + Math.sin(h.aim) * h.aimDist;
+		double m = 0.3;
+		return ax >= tx - m && ax <= tx + 1 + m && ay >= ty - m && ay <= ty + 1 + m;
+	}
+
+	/** 범위 공격: (cx, cy) 중심 가로·세로 ±half 안의 좀비(보던 시각의 위치)를 hits에 담는다. 넉백은 폭발 중심에서 바깥쪽으로 */
+	private void collectBlast(double cx, double cy, double half, double t) {
+		hits.clear();
+		hitDist.clear();
+		for (Zombie z : zombies) {
+			if (z.dead) {
+				continue;
+			}
+			positionAt(z, t, pos);
+			if (Math.abs(pos[0] - cx) <= half && Math.abs(pos[1] - cy) <= half) {
+				hits.add(z);
+				hitDist.add(0.0);
+			}
+		}
 	}
 
 	/**

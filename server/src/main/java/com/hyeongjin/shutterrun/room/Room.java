@@ -56,6 +56,9 @@ public final class Room {
 	static final long ROUND_TICKS = (long) Rules.ROUND_SECONDS * TICK_RATE;
 	static final long RESULT_TICKS = (long) Rules.RESULT_SECONDS * TICK_RATE;
 	static final int MAX_CONSECUTIVE_FAILURES = 3;
+	/** 채팅: 한 사람이 이 틱 간격(0.5초)보다 자주 보내면 거절, 새로 들어온 사람에게 보여 줄 최근 글 수 */
+	static final long CHAT_INTERVAL_TICKS = TICK_RATE / 2;
+	static final int CHAT_HISTORY = 30;
 
 	private static final Logger log = LoggerFactory.getLogger(Room.class);
 
@@ -91,6 +94,7 @@ public final class Room {
 	private long emptySinceTick = 0;
 	private int consecutiveFailures;
 	private final Set<Player> profileDirty = new HashSet<>();
+	private final java.util.ArrayDeque<ServerMessage.Chat> chatHistory = new java.util.ArrayDeque<>();
 
 	public Room(String id, MessageCodec codec, GameMap map, ProfileService profiles, Consumer<Room> onClose) {
 		this(id, false, codec, List.of(map), profiles, onClose);
@@ -244,6 +248,7 @@ public final class Room {
 				case Command.SetDifficulty d -> handleDifficulty(d);
 				case Command.SelectMap m -> handleMap(m);
 				case Command.Build b -> handleBuild(b);
+				case Command.Chat c -> handleChat(c);
 			}
 		}
 	}
@@ -264,6 +269,7 @@ public final class Room {
 				world.resetInput(returning.id);
 				send(conn, welcome(returning));
 				send(conn, me(returning));
+				sendChatHistory(conn);
 				lobbyDirty = true;
 				return;
 			}
@@ -297,7 +303,52 @@ public final class Room {
 		// 게임 중에 들어온 사람은 캐릭터 없이 관전하다가 다음 판부터 참여한다.
 		send(conn, welcome(player));
 		send(conn, me(player));
+		sendChatHistory(conn);
+		systemChat(player.name + "님이 들어왔습니다");
 		lobbyDirty = true;
+	}
+
+	// ---------------------------------------------------------------- 채팅
+
+	/**
+	 * 채팅 한 줄: 정리(ChatText)하고 방 전원에게 보낸다. 한 사람이 0.5초보다 자주 보내면 거절한다(도배 방지).
+	 * 대기실·게임 중·결과 화면 어디서든 된다.
+	 */
+	private void handleChat(Command.Chat c) {
+		Player p = findByConn(c.conn());
+		if (p == null) {
+			return;
+		}
+		var text = ChatText.sanitize(c.text());
+		if (text.isEmpty()) {
+			return;
+		}
+		if (currentTick < p.nextChatTick) {
+			send(p.conn, new ServerMessage.ErrorMessage("CHAT_TOO_FAST", "채팅은 0.5초에 한 번만 보낼 수 있습니다"));
+			return;
+		}
+		p.nextChatTick = currentTick + CHAT_INTERVAL_TICKS;
+		addChat(new ServerMessage.Chat(p.id, p.name, p.color, text.get()));
+	}
+
+	/** 방 알림(들어옴·나감)을 채팅에 남긴다. */
+	private void systemChat(String text) {
+		addChat(new ServerMessage.Chat(0, "", 0, text));
+	}
+
+	private void addChat(ServerMessage.Chat chat) {
+		chatHistory.addLast(chat);
+		while (chatHistory.size() > CHAT_HISTORY) {
+			chatHistory.removeFirst();
+		}
+		broadcast(chat);
+	}
+
+	/** 새로 들어온(또는 다시 들어온) 사람에게 최근 채팅을 순서대로 보낸다. */
+	private void sendChatHistory(ClientConnection conn) {
+		for (ServerMessage.Chat chat : chatHistory) {
+			send(conn, chat);
+		}
 	}
 
 	/**
@@ -354,7 +405,7 @@ public final class Room {
 	private void handleInput(Command.Input in) {
 		Player p = findByConn(in.conn());
 		if (p != null) {
-			world.setInput(p.id, in.seq(), in.mx(), in.my(), in.aim(), in.fire(), in.viewTime());
+			world.setInput(p.id, in.seq(), in.mx(), in.my(), in.aim(), in.fire(), in.viewTime(), in.aimDist());
 		}
 	}
 
@@ -567,6 +618,7 @@ public final class Room {
 				profileDirty.remove(p);
 				hostRemoved |= p.id == hostId;
 				lobbyDirty = true;
+				systemChat(p.name + "님이 나갔습니다");
 			}
 		}
 		if (hostRemoved) {
