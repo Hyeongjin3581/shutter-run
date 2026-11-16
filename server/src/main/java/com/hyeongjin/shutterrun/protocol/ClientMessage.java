@@ -19,6 +19,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 		@JsonSubTypes.Type(value = ClientMessage.SelectMap.class, name = "map"),
 		@JsonSubTypes.Type(value = ClientMessage.Build.class, name = "build"),
 		@JsonSubTypes.Type(value = ClientMessage.Chat.class, name = "chat"),
+		@JsonSubTypes.Type(value = ClientMessage.Skin.class, name = "skin"),
 		@JsonSubTypes.Type(value = ClientMessage.Pause.class, name = "pause"),
 		@JsonSubTypes.Type(value = ClientMessage.Abort.class, name = "abort"),
 })
@@ -26,8 +27,13 @@ public sealed interface ClientMessage {
 
 	/**
 	 * 방 입장. token: 재접속용(방 안에서만 의미), profile: 크레딧 기록을 찾는 프로필 토큰(브라우저 localStorage).
+	 * skin: 고른 캐릭터 그림 번호(0~7, 브라우저에 기억). 없거나 범위 밖이면 플레이어 색 번호와 같은 그림.
 	 */
-	record Join(String room, String name, String token, String profile) implements ClientMessage {
+	record Join(String room, String name, String token, String profile, Integer skin) implements ClientMessage {
+	}
+
+	/** 캐릭터 그림(스킨) 바꾸기(0~7). 대기실·게임 중 언제든. 그림만 바뀌고 능력치는 같다 */
+	record Skin(int skin) implements ClientMessage {
 	}
 
 	/** c: 클라이언트 시각(ms). 그대로 돌려줘서 왕복 시간을 재게 한다. */

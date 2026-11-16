@@ -51,12 +51,12 @@ public sealed interface ServerMessage {
 	record DifficultyView(String id, String label) {
 	}
 
-	/** 대기실 인원·방장·단계·난이도·맵이 바뀔 때마다 전원에게 보낸다. color: 플레이어 색 번호(0~7) */
+	/** 대기실 인원·방장·단계·난이도·맵·스킨이 바뀔 때마다 전원에게 보낸다. color: 플레이어 색 번호(0~7), skin: 캐릭터 그림 번호(0~7) */
 	record Lobby(String phase, int host, String difficulty, String map, List<LobbyPlayer> players)
 			implements ServerMessage {
 	}
 
-	record LobbyPlayer(int id, String name, boolean conn, int color) {
+	record LobbyPlayer(int id, String name, boolean conn, int color, int skin) {
 	}
 
 	/** 나에게만 보내는 내 정보. credits: 크레딧, loadout: 다음 판 시작 때 들고 갈 산 총. 바뀔 때마다 보낸다. */

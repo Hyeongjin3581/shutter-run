@@ -1,8 +1,9 @@
+import { explosion, gunshot, installAudioUnlock, isMuted, toggleMute, zombieDeath, zombieHit } from './audio/sfx';
 import { InputController } from './game/input';
 import { Predictor, WallGrid } from './game/predictor';
 import { SnapshotBuffer } from './game/snapshotBuffer';
 import { ApiError, createRoom, getCodex, getRoom, type Codex } from './net/api';
-import { GameConnection, type ConnectionStatus } from './net/connection';
+import { GameConnection, loadSkin, saveSkin, type ConnectionStatus } from './net/connection';
 import {
   GUN_ORDER,
   MAX_PLAYERS,
@@ -18,7 +19,7 @@ import {
   type Snap,
   type SnapPlayer,
 } from './net/protocol';
-import { playerColor, Renderer } from './render/renderer';
+import { playerColor, Renderer, SKIN_NAMES, skinUrl } from './render/renderer';
 
 // 화면 흐름: 처음 화면(닉네임) → 방 만들기 또는 링크로 입장 → 대기실 → 게임.
 // 방 링크는 /?room=K7QX2M 형태. 쿼리 파라미터라서 서버에 "모든 경로를 index.html로" 설정이 필요 없다(설계 문서 3.1).
@@ -30,6 +31,8 @@ const els = {
   notice: $<HTMLParagraphElement>('#notice'),
   home: $<HTMLElement>('#home'),
   homeForm: $<HTMLFormElement>('#home-form'),
+  homeSkins: $<HTMLDivElement>('#home-skins'),
+  lobbySkins: $<HTMLDivElement>('#lobby-skins'),
   name: $<HTMLInputElement>('#name'),
   roomInfo: $<HTMLParagraphElement>('#room-info'),
   joinBtn: $<HTMLButtonElement>('#join-btn'),
@@ -81,6 +84,7 @@ const els = {
   gameChatForm: $<HTMLFormElement>('#game-chat-form'),
   gameChatInput: $<HTMLInputElement>('#game-chat-input'),
   pauseBtn: $<HTMLButtonElement>('#pause-btn'),
+  muteBtn: $<HTMLButtonElement>('#mute-btn'),
   pauseMenu: $<HTMLDivElement>('#pause-menu'),
   pauseText: $<HTMLParagraphElement>('#pause-text'),
   pauseActions: $<HTMLDivElement>('#pause-actions'),
@@ -123,6 +127,8 @@ let solo = false;
 const names = new Map<number, string>();
 /** 플레이어 id → 색 번호(서버가 방 안에서 겹치지 않게 정함) */
 const colors = new Map<number, number>();
+/** 플레이어 id → 캐릭터 그림(스킨) 번호 */
+const skins = new Map<number, number>();
 
 // ---------------------------------------------------------------- 닉네임
 // 닉네임은 들어올 때마다 본인이 직접 입력한다(미리 채우지 않음).
@@ -241,6 +247,39 @@ async function createAndEnter(solo: boolean, button: HTMLButtonElement): Promise
 }
 
 els.createBtn.addEventListener('click', () => void createAndEnter(false, els.createBtn));
+
+// ---------------------------------------------------------------- 캐릭터(스킨) 고르기
+
+/** 내가 고른 캐릭터 그림 번호(브라우저에 기억). 고른 적이 없으면 0번을 선택한 것으로 보여 준다 */
+let mySkin = loadSkin() ?? 0;
+
+/** 메인 화면과 대기실의 캐릭터 고르기 칸(같은 목록을 두 곳에 그린다) */
+function renderSkinPickers(): void {
+  for (const box of [els.homeSkins, els.lobbySkins]) {
+    box.replaceChildren(
+      ...SKIN_NAMES.map((label, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = i === mySkin ? 'skin on' : 'skin';
+        b.title = label;
+        b.setAttribute('aria-pressed', String(i === mySkin));
+        const pic = document.createElement('i');
+        pic.style.backgroundImage = `url(${skinUrl(i)})`;
+        const name = document.createElement('span');
+        name.textContent = label;
+        b.append(pic, name);
+        b.addEventListener('click', () => {
+          mySkin = i;
+          saveSkin(i);
+          connection?.skin(i); // 방에 있으면 바로 바뀐다(게임 중에도)
+          renderSkinPickers();
+        });
+        return b;
+      }),
+    );
+  }
+}
+renderSkinPickers();
 els.soloBtn.addEventListener('click', () => void createAndEnter(true, els.soloBtn));
 
 // ---------------------------------------------------------------- 도감
@@ -471,9 +510,16 @@ function handleMessage(msg: ServerMsg): void {
     case 'lobby':
       names.clear();
       colors.clear();
+      skins.clear();
       for (const p of msg.players) {
         names.set(p.id, p.name);
         colors.set(p.id, p.color);
+        skins.set(p.id, p.skin);
+        if (p.id === myId && p.skin !== mySkin) {
+          // 고른 적이 없으면 서버가 정해 준 그림(색 번호와 같은 그림)을 내 선택으로 보여 준다
+          mySkin = p.skin;
+          renderSkinPickers();
+        }
       }
       difficulty = msg.difficulty;
       hostId = msg.host;
@@ -553,7 +599,7 @@ function renderLobby(hostId: number, players: LobbyPlayer[]): void {
       li.style.setProperty('--pc', playerColor(p.color));
       const avatar = document.createElement('i');
       avatar.className = 'avatar';
-      avatar.style.backgroundImage = `url(/assets/art/survivors/s${(p.color % 8) + 1}.png)`;
+      avatar.style.backgroundImage = `url(${skinUrl(p.skin)})`;
       const box = document.createElement('div');
       box.className = 'player-name';
       const name = document.createElement('span');
@@ -687,17 +733,63 @@ function nameOf(id: number | undefined): string {
   return id === myId ? '나' : (names.get(id ?? -1) ?? '누군가');
 }
 
+// ---------------------------------------------------------------- 효과음
+
+/** 소리를 듣는 위치: 화면 중심(내 캐릭터, 관전 중이면 따라가는 사람). frame에서 매번 갱신 */
+const listener = { x: 0, y: 0 };
+
+/** 듣는 위치에서 (x, y)까지 거리(타일). 위치를 모르면 가까운 것으로 친다 */
+function hearDist(x: number | undefined, y: number | undefined): number {
+  if (x === undefined || y === undefined) return 0;
+  return Math.hypot(x - listener.x, y - listener.y);
+}
+
+/** 좀비 위치(최신 스냅숏)까지 거리. 모르면 fallback 위치로 */
+function zombieDist(id: number | undefined, fx?: number, fy?: number): number {
+  const z = id !== undefined ? buffer?.latestZombie(id) : undefined;
+  return z ? hearDist(z.x, z.y) : hearDist(fx, fy);
+}
+
+function renderMute(): void {
+  const off = isMuted();
+  els.muteBtn.textContent = off ? '🔇' : '🔊';
+  els.muteBtn.title = off ? '소리 켜기 (M)' : '소리 끄기 (M)';
+  els.muteBtn.setAttribute('aria-pressed', String(off));
+}
+
+installAudioUnlock();
+renderMute();
+els.muteBtn.addEventListener('click', () => {
+  toggleMute();
+  renderMute();
+  els.muteBtn.blur(); // 버튼에 초점이 남아 스페이스(발사)가 버튼을 누르지 않게
+});
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyM' || e.repeat) return;
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return; // 채팅·닉네임 입력 중
+  toggleMute();
+  renderMute();
+});
+
 function handleEvent(e: GameEventMsg): void {
   const now = performance.now();
   switch (e.kind) {
-    case 'shot':
+    case 'shot': {
       renderer.addShot(e.x1!, e.y1!, e.x2!, e.y2!, now);
+      if (e.player !== undefined) renderer.addRecoil(e.player, now);
       if (e.zombie !== undefined) renderer.markHit(e.zombie, now);
+      // 사격음: 쏜 사람이 지금 든 총(최신 스냅숏)으로. 맞았으면 맞는 소리도
+      const gun = e.player !== undefined ? buffer?.latestPlayer(e.player)?.g : undefined;
+      gunshot(gun ?? 'PISTOL', hearDist(e.x1, e.y1));
+      if (e.zombie !== undefined) zombieHit(zombieDist(e.zombie, e.x2, e.y2));
       break;
+    }
     case 'hit': // 관통탄(소총)이 첫 좀비 뒤에서 추가로 맞힌 좀비
       renderer.markHit(e.zombie!, now);
+      zombieHit(zombieDist(e.zombie));
       break;
     case 'killed': {
+      zombieDeath(zombieDist(e.zombie, e.x1, e.y1), e.type);
       renderer.addKill(e.zombie!);
       const z = codex?.zombies.find((c) => c.id === e.type);
       if (e.player === myId && z && z.id !== 'NORMAL') pushFeed(`${z.label} 처치`, 'wave');
@@ -705,11 +797,13 @@ function handleEvent(e: GameEventMsg): void {
     }
     case 'exploded':
       renderer.addExplosion(e.x1!, e.y1!, now);
+      explosion(hearDist(e.x1, e.y1), 0.8);
       break;
     case 'scream':
       renderer.addRing(e.x1!, e.y1!, now, '#b46cff', 7);
       break;
     case 'hurt':
+      if (e.player !== undefined) renderer.markHurt(e.player, now);
       if (e.player === myId) {
         els.hurt.classList.add('on');
         window.setTimeout(() => els.hurt.classList.remove('on'), 60);
@@ -744,6 +838,7 @@ function handleEvent(e: GameEventMsg): void {
       break;
     case 'blast': // 바주카포 폭발(범위 4×4)
       renderer.addBlast(e.x1!, e.y1!, now, 1);
+      explosion(hearDist(e.x1, e.y1), 1);
       break;
     case 'built':
       break;
@@ -1126,6 +1221,8 @@ function frame(now: number): void {
   // 관전자(게임 중에 들어온 사람, 탈락·탈출한 사람)는 남아 있는 첫 번째 플레이어를 따라간다.
   const alive = players.find((p) => p.s === 'A' || p.s === 'D');
   const focus = predicted ?? alive ?? mineAny ?? { x: 24, y: 16 };
+  listener.x = focus.x; // 효과음은 화면 중심에서 듣는다
+  listener.y = focus.y;
   const cam = renderer.camera(focus.x, focus.y);
   renderer.draw(cam, {
     players,
@@ -1136,6 +1233,7 @@ function frame(now: number): void {
     exitIndex: view.ex,
     names,
     colors,
+    skins,
     myId,
     radius: rules.playerRadius,
     now,

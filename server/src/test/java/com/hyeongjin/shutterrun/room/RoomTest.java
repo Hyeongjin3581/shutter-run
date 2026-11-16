@@ -59,6 +59,25 @@ class RoomTest {
 	}
 
 	@Test
+	void 스킨은_입장할_때_고르고_언제든_바꿀_수_있으며_범위_밖이면_무시한다() {
+		FakeConnection a = new FakeConnection("a");
+		room.offer(new Command.Join(a, "형진", null, ProfileData.fresh(UUID.randomUUID().toString()), 5));
+		room.tick();
+		FakeConnection b = join("b", "민수"); // 고르지 않으면 색 번호와 같은 그림
+		JsonNode lobby = b.last("lobby");
+		assertThat(lobby.get("players").get(0).get("skin").asInt()).isEqualTo(5);
+		assertThat(lobby.get("players").get(1).get("skin").asInt())
+				.isEqualTo(lobby.get("players").get(1).get("color").asInt());
+
+		room.offer(new Command.Skin(b, 6));
+		room.offer(new Command.Skin(a, 99)); // 범위 밖: 그대로
+		room.tick();
+		lobby = a.last("lobby");
+		assertThat(lobby.get("players").get(0).get("skin").asInt()).isEqualTo(5);
+		assertThat(lobby.get("players").get(1).get("skin").asInt()).isEqualTo(6);
+	}
+
+	@Test
 	void 입장하면_welcome과_lobby를_받고_첫_입장자가_방장이다() {
 		FakeConnection a = join("a", "형진");
 

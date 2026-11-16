@@ -503,6 +503,47 @@ body.in-game .brand {
   opacity: 0.5;
 }
 
+/* 캐릭터(스킨) 고르기: 그림 8개 카드. 고른 카드는 노란 테두리 */
+.skins {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 8px;
+  margin: 6px 0 12px;
+}
+
+.skin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0c0e12;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.15s;
+}
+
+.skin:hover {
+  transform: translateY(-2px);
+  border-color: #6b6f7a;
+}
+
+.skin.on {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 1px var(--amber), 0 0 14px rgba(240, 180, 60, 0.25);
+}
+
+.skin i {
+  display: block;
+  width: 46px;
+  height: 46px;
+  background: center / contain no-repeat;
+  transform: rotate(-90deg); /* 위를 보게 */
+}
+
 .avatar {
   width: 36px;
   height: 36px;
@@ -842,6 +883,12 @@ body.in-game .page {
   background: rgba(20, 22, 28, 0.75);
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 8px;
+}
+
+/* 소리 켜기·끄기 버튼(일시정지 버튼과 같은 모양) */
+.mute-btn {
+  font-size: 16px;
+  line-height: 1;
 }
 
 .pause-btn i {

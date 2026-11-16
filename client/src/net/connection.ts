@@ -30,6 +30,27 @@ function loadProfileToken(): string | null {
   }
 }
 
+// 고른 캐릭터 그림(스킨)도 브라우저에 기억한다. 그림만 바뀌므로 서버에 따로 저장하지 않는다.
+const SKIN_KEY = 'shutter-run:skin';
+
+/** 고른 스킨 번호(0~7). 고른 적이 없으면 null(서버가 색 번호와 같은 그림을 준다) */
+export function loadSkin(): number | null {
+  try {
+    const v = Number(localStorage.getItem(SKIN_KEY));
+    return localStorage.getItem(SKIN_KEY) !== null && Number.isInteger(v) && v >= 0 && v < 8 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSkin(skin: number): void {
+  try {
+    localStorage.setItem(SKIN_KEY, String(skin));
+  } catch {
+    // 저장할 수 없으면 이번 접속에서만 쓴다.
+  }
+}
+
 function saveProfileToken(token: string): void {
   try {
     localStorage.setItem(PROFILE_KEY, token);
@@ -71,6 +92,7 @@ export class GameConnection {
         name: this.name,
         token: sessionStorage.getItem(tokenKey(this.room)),
         profile: this.profileToken ?? loadProfileToken(),
+        skin: loadSkin(),
       });
       this.ping();
       this.pingTimer = window.setInterval(() => this.ping(), PING_INTERVAL_MS);
@@ -170,6 +192,11 @@ export class GameConnection {
   /** 방 채팅 한 줄 */
   chat(text: string): void {
     this.send({ t: 'chat', text });
+  }
+
+  /** 캐릭터 그림(스킨) 바꾸기 */
+  skin(skin: number): void {
+    this.send({ t: 'skin', skin });
   }
 
   private scheduleReconnect(): void {

@@ -177,6 +177,16 @@ export class SnapshotBuffer {
     return this.entries[this.entries.length - 1]?.snap.p.find((p) => p.id === id);
   }
 
+  /** 최신 스냅숏에서 좀비 위치(효과음 거리 계산용). 없으면 undefined */
+  latestZombie(id: number): { x: number; y: number } | undefined {
+    const z = this.entries[this.entries.length - 1]?.snap.z;
+    if (!z) return undefined;
+    for (let i = 0; i + 4 < z.length; i += 5) {
+      if (z[i] === id) return { x: z[i + 1], y: z[i + 2] };
+    }
+    return undefined;
+  }
+
   clear(): void {
     this.entries = [];
     this.offset = null;

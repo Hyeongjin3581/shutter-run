@@ -7,7 +7,7 @@ import type { MapView } from '../net/protocol';
  *
  * 그래픽: 생존자 8명은 직접 만든 AI 그림(public/assets/art/survivors, 메인 그림과 같은 그림체).
  * 좀비 7종도 직접 만든 AI 그림(public/assets/art/zombies).
- * 바닥 타일·상자는 Kenney "Top-down Shooter" 팩(CC0, public/assets/kenney/LICENSE.txt).
+ * 바닥(public/assets/art/floors)·화물 상자·바리케이드 드럼통(public/assets/art/props)도 같은 그림체의 AI 그림.
  * 벽, 탈출 셔터, 아이템 아이콘, 화면 밖 표시는 코드로 직접 그린다.
  */
 
@@ -15,14 +15,24 @@ import type { MapView } from '../net/protocol';
 const VIEW_TILES_X = 20;
 /** 캐릭터 그림 높이(타일). 충돌 원(지름 0.7)보다 조금 크게 그려야 팔·총까지 자연스럽게 보인다. */
 const SPRITE_TILES = 0.85;
-/** 일반 좀비 그림의 세로 폭(팔·다리 포함, 타일). 종류별 scale을 곱한다 */
-const ZOMBIE_TILES = 1.0;
+/** 일반 좀비 그림(다리 없는 상체)의 세로 폭(어깨·팔 포함, 타일). 종류별 scale을 곱한다 */
+const ZOMBIE_TILES = 0.85;
 /** 화면 밖 표시(화살표)를 화면 가장자리에서 얼마나 안쪽에 그릴지(CSS px) */
 const EDGE_INSET = 30;
 
-const ASSET_BASE = '/assets/kenney/';
 const SURVIVOR_BASE = '/assets/art/survivors/';
 const ZOMBIE_BASE = '/assets/art/zombies/';
+const FLOOR_BASE = '/assets/art/floors/';
+const PROP_BASE = '/assets/art/props/';
+
+/**
+ * 바닥 그림 3장(floor1~3.jpg). 맵마다 어느 그림을 깔지 정한다. 지금 맵 둘은 1번,
+ * 2·3번은 나중에 추가할 맵용으로 남겨 둔다(여기에 맵 id → 번호만 넣으면 된다).
+ */
+const FLOOR_FILES = ['floor1.jpg', 'floor2.jpg', 'floor3.jpg'];
+const MAP_FLOOR: Record<string, number> = { warehouse: 0, subway: 0 };
+/** 바닥 그림 한 장이 덮는 타일 수(가로·세로). 크게 깔아야 반복 무늬가 덜 보인다 */
+const FLOOR_TILES = 6;
 
 /** 생존자 그림 배율: 그림 몇 px가 1타일인가(8장 모두 같은 배율로 줄여 두었다) */
 const SURVIVOR_PX_PER_TILE = 170;
@@ -30,20 +40,62 @@ const SURVIVOR_PX_PER_TILE = 170;
  * 생존자 그림마다 몸 중심(px, py)과 두 손 사이 가운데(hx, hy). 그림은 오른쪽(+x)을 본다.
  * 몸 중심은 충돌 원의 중심, 손 가운데는 총을 쥐여 줄 자리다(그림에서 자동으로 잰 값).
  */
-const SURVIVOR_META: { px: number; py: number; hx: number; hy: number }[] = [
-  { px: 131, py: 71, hx: 221, hy: 75 },
-  { px: 132, py: 86, hx: 222, hy: 90 },
-  { px: 152, py: 77, hx: 242, hy: 81 },
-  { px: 148, py: 77, hx: 238, hy: 81 },
-  { px: 132, py: 66, hx: 222, hy: 70 },
-  { px: 147, py: 110, hx: 237, hy: 114 },
-  { px: 159, py: 88, hx: 249, hy: 92 },
-  { px: 136, py: 53, hx: 226, hy: 57 },
+const SURVIVOR_META: SpriteMeta[] = [
+  { px: 69, py: 70, hx: 172, hy: 70, legs: { pants: '#2f3038', shoes: '#4a3428' }, upper: true }, // 조끼
+  { px: 70, py: 86, hx: 175, hy: 86, legs: { pants: '#4a4d55', shoes: '#4a3a30' }, upper: true }, // 초록 재킷
+  { px: 68, py: 73, hx: 172, hy: 73, legs: { pants: '#5b5a3a', shoes: '#3d2e26' }, upper: true }, // 군복
+  { px: 70, py: 75, hx: 174, hy: 75, legs: { pants: '#3e4048', shoes: '#5a3e2e' }, upper: true }, // 후드티
+  { px: 64, py: 52, hx: 164, hy: 52, legs: { pants: '#2b2a30', shoes: '#1e1b1c' }, upper: true }, // 정장
+  { px: 74, py: 120, hx: 176, hy: 120, legs: { pants: '#2a2630', shoes: '#5a3426' }, upper: true }, // 여우 소녀
+  { px: 73, py: 85, hx: 182, hy: 85, legs: { pants: '#e8e2d2', shoes: '#1f1f22' }, upper: true }, // 천사
+  { px: 55, py: 56, hx: 149, hy: 56, legs: { pants: '#2a2a2e', shoes: '#2a2526' }, upper: true }, // 근육맨
 ];
+
+/** 고를 수 있는 캐릭터(스킨) 이름. 번호 = 그림 s(번호+1).png */
+export const SKIN_NAMES = ['조끼', '초록 재킷', '군복', '후드티', '정장', '여우 소녀', '천사', '근육맨'];
+
+/** 스킨 그림 주소(대기실 카드·고르기 화면에서도 쓴다) */
+export function skinUrl(skin: number): string {
+  return `/assets/art/survivors/s${(((skin % 8) + 8) % 8) + 1}.png`;
+}
+
+/**
+ * 그림 한 장의 정보. legs: 다리 색.
+ * upper: 그림이 '다리 없는 상체'이면 true → 걸을 때 다리·발을 코드로 그려 번갈아 내딛게 한다.
+ * 지금 그림(다리까지 그려진 달리는 자세)은 false라 다리는 그리지 않고 몸 흔들림·반동·피격만 준다.
+ */
+interface SpriteMeta {
+  px: number;
+  py: number;
+  hx: number;
+  hy: number;
+  legs: { pants: string; shoes: string };
+  upper?: boolean;
+}
+
+/** 한 걸음 주기(왼발·오른발 한 번씩)에 나아가는 거리(타일) */
+const STRIDE_TILES = 0.95;
+/** 사격 반동이 이어지는 시간(ms) */
+const RECOIL_MS = 110;
+/** 맞았을 때 움찔하는 시간(ms) */
+const HURT_MS = 220;
+
+/** 캐릭터·좀비마다 지난 프레임 위치와 걸음 상태(화면 쪽 동작에만 쓴다) */
+interface Motion {
+  x: number;
+  y: number;
+  /** 걸음 위상(라디안). 움직인 거리만큼 늘어난다 */
+  phase: number;
+  /** 부드럽게 만든 속도(타일/초) */
+  speed: number;
+  /** 움직이는 방향(라디안) */
+  dir: number;
+  at: number;
+}
 
 const COLORS = {
   background: '#0e1014',
-  floorShade: 'rgba(10, 12, 18, 0.45)',
+  floorShade: 'rgba(10, 12, 18, 0.3)',
   wall: '#3d3f45',
   wallEdge: '#d4782f',
   spawn: 'rgba(80, 180, 110, 0.22)',
@@ -78,6 +130,8 @@ export interface Frame {
   names: Map<number, string>;
   /** 플레이어 id → 색 번호 */
   colors: Map<number, number>;
+  /** 플레이어 id → 캐릭터 그림(스킨) 번호. 없으면 색 번호와 같은 그림 */
+  skins: Map<number, number>;
   myId: number;
   radius: number;
   now: number;
@@ -91,7 +145,10 @@ interface Sprites {
   players: HTMLImageElement[];
   zombies: HTMLImageElement[];
   floors: HTMLImageElement[];
+  /** 맵에 놓인 화물 상자 */
   crate: HTMLImageElement;
+  /** 사람이 세우는 바리케이드(드럼통) */
+  barrel: HTMLImageElement;
 }
 
 function loadImage(src: string): Promise<HTMLImageElement> {
@@ -104,28 +161,30 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 async function loadSprites(): Promise<Sprites> {
-  const [players, zombies, floors, crate] = await Promise.all([
+  const [players, zombies, floors, crate, barrel] = await Promise.all([
     Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((i) => loadImage(`${SURVIVOR_BASE}s${i}.png`))),
     Promise.all([1, 2, 3, 4, 5, 6, 7].map((i) => loadImage(`${ZOMBIE_BASE}z${i}.png`))),
-    Promise.all(['07', '08', '09', '10'].map((n) => loadImage(`${ASSET_BASE}floor_${n}.png`))),
-    loadImage(`${ASSET_BASE}crate.png`),
+    Promise.all(FLOOR_FILES.map((f) => loadImage(`${FLOOR_BASE}${f}`))),
+    loadImage(`${PROP_BASE}crate.png`),
+    loadImage(`${PROP_BASE}barrel.png`),
   ]);
-  return { players, zombies, floors, crate };
+  return { players, zombies, floors, crate, barrel };
 }
 
 /**
  * 좀비 종류별 모습(서버 ZombieType 순서). 종류마다 직접 만든 AI 그림 한 장(public/assets/art/zombies/z1~z7.png, 오른쪽을 봄).
- * px, py: 그림에서 몸 중심(px), span: 그림의 세로 폭(px, 팔·다리 포함), scale: 화면 크기(일반 좀비 = 1 → 세로 폭 1타일).
+ * 그림은 다리 없는 상체(머리·어깨·내민 팔)이고 다리는 코드로 그린다(upper).
+ * px, py: 그림에서 몸 중심(px), span: 그림의 세로 폭(px, 어깨·팔 포함), scale: 화면 크기(일반 좀비 = 1 → 세로 폭 ZOMBIE_TILES).
  */
 export const ZOMBIE_STYLES = [
-  { px: 118, py: 58, span: 132, scale: 1.0 }, // 일반: 파란 셔츠
-  { px: 118, py: 43, span: 115, scale: 0.9 }, // 러너: 마른 몸, 운동화
-  { px: 141, py: 88, span: 169, scale: 1.45 }, // 탱커: 거대한 근육
-  { px: 110, py: 77, span: 150, scale: 1.25 }, // 부머: 초록 혹이 난 뚱뚱한 몸
-  { px: 110, py: 52, span: 125, scale: 1.0 }, // 스피터: 보라색 독주머니 팔
-  { px: 118, py: 58, span: 111, scale: 0.95 }, // 비명: 입을 크게 벌림
-  { px: 164, py: 59, span: 123, scale: 1.15 }, // 돌격: 어깨 보호대, 앞으로 숙인 자세
-];
+  { px: 60, py: 62, span: 117, scale: 1.0, legs: { pants: '#5a4535', shoes: '#4a3b33' }, upper: true }, // 일반: 파란 셔츠
+  { px: 51, py: 54, span: 97, scale: 0.9, legs: { pants: '#3a3a3e', shoes: '#3a3434' }, upper: true }, // 러너: 마른 몸, 운동화
+  { px: 91, py: 96, span: 183, scale: 1.45, legs: { pants: '#2e2e33', shoes: '#4a3a30' }, upper: true }, // 탱커: 거대한 근육
+  { px: 76, py: 81, span: 154, scale: 1.25, legs: { pants: '#3b3436', shoes: '#4a3a2c' }, upper: true }, // 부머: 초록 혹
+  { px: 54, py: 56, span: 105, scale: 1.0, legs: { pants: '#3b3336', shoes: '#3a3234' }, upper: true }, // 스피터: 보라 독주머니 팔
+  { px: 60, py: 63, span: 116, scale: 0.95, legs: { pants: '#2d2b2f', shoes: '#3b2c28' }, upper: true }, // 비명: 벌린 입
+  { px: 68, py: 71, span: 134, scale: 1.15, legs: { pants: '#2c2c2f', shoes: '#3a2f2a' }, upper: true }, // 돌격: 어깨 보호대
+] as { px: number; py: number; span: number; scale: number; legs: { pants: string; shoes: string }; upper?: boolean }[];
 
 /** 아이템 아이콘(서버 ItemType 순서) */
 const ITEM_STYLES: { color: string; gun?: string; kind?: 'medkit' | 'ammo' | 'barricade' }[] = [
@@ -166,6 +225,13 @@ export class Renderer {
   // 효과(서버 판정과 무관한 그림). event 메시지로 받아 잠깐 그린다.
   private tracers: Tracer[] = [];
   private readonly hitAt = new Map<number, number>();
+  /** 걸음 상태: 'p'+플레이어 id, 'z'+좀비 id */
+  private readonly motions = new Map<string, Motion>();
+  private motionSweepAt = 0;
+  /** 플레이어 id → 마지막으로 쏜 시각(반동) */
+  private readonly recoilAt = new Map<number, number>();
+  /** 플레이어 id → 마지막으로 맞은 시각(움찔·붉게 번쩍) */
+  private readonly hurtAt = new Map<number, number>();
   private blood: { x: number; y: number; r: number; rot: number }[] = [];
   private rings: { x: number; y: number; at: number; color: string; radius: number }[] = [];
   /** 폭발(바주카포·부머): 섬광 → 불덩이 → 충격파 고리. scale 1 = 바주카포(범위 4×4) */
@@ -242,6 +308,16 @@ export class Renderer {
       vx: -dy * side - dx * 0.8 + (Math.random() - 0.5), vy: dx * side - dy * 0.8 + (Math.random() - 0.5),
       life: 900, max: 900, size: 0.05, color: '#d9a441', rot: Math.random() * 6, vr: (Math.random() - 0.5) * 30,
     });
+  }
+
+  /** 이 플레이어가 방금 쐈다: 몸과 총이 뒤로 살짝 밀린다 */
+  addRecoil(playerId: number, now: number): void {
+    this.recoilAt.set(playerId, now);
+  }
+
+  /** 이 플레이어가 방금 맞았다: 뒤로 움찔하고 붉게 번쩍인다 */
+  markHurt(playerId: number, now: number): void {
+    this.hurtAt.set(playerId, now);
   }
 
   markHit(zombieId: number, now: number): void {
@@ -350,6 +426,9 @@ export class Renderer {
   }
 
   clearEffects(): void {
+    this.motions.clear();
+    this.recoilAt.clear();
+    this.hurtAt.clear();
     this.blasts = [];
     this.particles = [];
     this.scorches = [];
@@ -436,7 +515,10 @@ export class Renderer {
     // 쓰러진 사람 → 산 사람 → 나 순서로 그려 살아 있는 캐릭터가 위에 보이게 한다. 탈출한 사람은 맵에서 빠진다.
     const rank = (p: ViewPlayer) => (p.s === 'I' ? 0 : p.id === f.myId ? 2 : 1);
     const ordered = [...f.players].filter((p) => p.s !== 'E').sort((a, b) => rank(a) - rank(b));
-    for (const p of ordered) this.drawPlayer(p, p.id === f.myId, f.radius, f.colors.get(p.id) ?? 0, now);
+    for (const p of ordered) {
+      const color = f.colors.get(p.id) ?? 0;
+      this.drawPlayer(p, p.id === f.myId, f.radius, color, f.skins.get(p.id) ?? color, now);
+    }
 
     // 스피터 침: 초록 방울
     for (let i = 0; i + 1 < f.spits.length; i += 2) {
@@ -487,19 +569,27 @@ export class Renderer {
   }
 
   private drawBarricades(b: number[]): void {
-    const crate = this.sprites?.crate;
+    const barrel = this.sprites?.barrel;
     const ctx = this.ctx;
     for (let i = 0; i + 2 < b.length; i += 3) {
       const [tx, ty, hp] = [b[i], b[i + 1], b[i + 2]];
-      if (crate) ctx.drawImage(crate, tx + 0.04, ty + 0.04, 0.92, 0.92);
-      else {
-        ctx.fillStyle = '#8a6a3a';
-        ctx.fillRect(tx, ty, 1, 1);
+      // 드럼통(위에서 본 뚜껑) + 발밑 그림자. 많이 깎이면 살짝 찌그러진 듯 기울고 어두워진다
+      drawShadow(ctx, tx + 0.5, ty + 0.52, 0.42);
+      if (barrel) {
+        const dent = hp < 50 ? (50 - hp) / 50 : 0;
+        ctx.save();
+        ctx.translate(tx + 0.5, ty + 0.5);
+        ctx.rotate(dent * 0.18 * Math.sin(tx * 7 + ty));
+        if (dent > 0) ctx.filter = `brightness(${1 - dent * 0.35})`;
+        ctx.drawImage(barrel, -0.46, -0.46, 0.92, 0.92);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#4a5a74';
+        ctx.beginPath();
+        ctx.arc(tx + 0.5, ty + 0.5, 0.45, 0, Math.PI * 2);
+        ctx.fill();
       }
-      // 판자 테두리 + 체력 막대(깎이면 빨갛게)
-      ctx.strokeStyle = '#3b2a14';
-      ctx.lineWidth = 0.06;
-      ctx.strokeRect(tx + 0.05, ty + 0.05, 0.9, 0.9);
+      // 체력 막대(깎이면 빨갛게)
       if (hp < 100) {
         ctx.fillStyle = 'rgba(0,0,0,0.6)';
         ctx.fillRect(tx + 0.1, ty + 0.82, 0.8, 0.1);
@@ -512,11 +602,11 @@ export class Renderer {
   /** 설치 모드의 미리보기 바리케이드: 반투명 상자 + 초록(세울 수 있음)/빨강(없음) 테두리가 숨 쉬듯 깜빡인다 */
   private drawGhost(gh: { tx: number; ty: number; ok: boolean }, now: number): void {
     const ctx = this.ctx;
-    const crate = this.sprites?.crate;
+    const barrel = this.sprites?.barrel;
     const pulse = 0.55 + 0.25 * Math.sin(now / 160);
     ctx.save();
     ctx.globalAlpha = 0.5;
-    if (crate) ctx.drawImage(crate, gh.tx + 0.04, gh.ty + 0.04, 0.92, 0.92);
+    if (barrel) ctx.drawImage(barrel, gh.tx + 0.04, gh.ty + 0.04, 0.92, 0.92);
     ctx.globalAlpha = 1;
     ctx.fillStyle = gh.ok ? `rgba(89, 214, 138, ${0.25 * pulse})` : `rgba(229, 72, 77, ${0.3 * pulse})`;
     ctx.fillRect(gh.tx, gh.ty, 1, 1);
@@ -542,14 +632,38 @@ export class Renderer {
     ctx.restore();
   }
 
-  /** 오른쪽(+x)을 보는 그림을 방향 각도만큼 돌려 그린다. (px, py): 그림에서 몸 중심, k: 그림 1px의 타일 크기 */
-  private drawSprite(img: HTMLImageElement, x: number, y: number, angle: number, px: number, py: number, k: number): void {
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(angle);
-    ctx.drawImage(img, -px * k, -py * k, img.width * k, img.height * k);
-    ctx.restore();
+  /**
+   * 걸음 상태 갱신: 지난 프레임 위치와 비교해 움직인 거리만큼 걸음 위상을 늘리고 속도를 부드럽게 잰다.
+   * 화면 밖에 있다 돌아오거나 순간이동하면(한 프레임에 0.6타일 넘게) 걸음으로 치지 않는다.
+   */
+  private motionOf(key: string, x: number, y: number, now: number): Motion {
+    let mo = this.motions.get(key);
+    if (!mo) {
+      mo = { x, y, phase: Math.random() * Math.PI * 2, speed: 0, dir: 0, at: now };
+      this.motions.set(key, mo);
+      return mo;
+    }
+    const dt = Math.max(1, now - mo.at) / 1000;
+    const dx = x - mo.x;
+    const dy = y - mo.y;
+    const dist = Math.hypot(dx, dy);
+    if (dt > 0.25 || dist > 0.6) {
+      mo.speed = 0;
+    } else {
+      mo.phase += (dist / STRIDE_TILES) * Math.PI * 2;
+      const v = dist / dt;
+      mo.speed += (v - mo.speed) * Math.min(1, dt * 10);
+      if (dist > 1e-4) mo.dir = Math.atan2(dy, dx);
+    }
+    mo.x = x;
+    mo.y = y;
+    mo.at = now;
+    // 사라진 좀비·플레이어의 기록은 가끔 한꺼번에 지운다
+    if (now - this.motionSweepAt > 2000) {
+      this.motionSweepAt = now;
+      for (const [k2, m2] of this.motions) if (now - m2.at > 1500) this.motions.delete(k2);
+    }
+    return mo;
   }
 
   private drawZombie(z: ViewZombie, flash: boolean, now: number): void {
@@ -581,17 +695,32 @@ export class Renderer {
     }
     // 발밑 그림자
     drawShadow(ctx, z.x, z.y, 0.34 * style.scale);
-    // 맞은 직후에는 밝게 번쩍인다. 돌진 준비 중에는 떨린다.
+    const mo = this.motionOf('z' + z.id, z.x, z.y, now);
+    const walk = Math.min(1, mo.speed / 1.2);
+    // 돌진 준비 중에는 떨린다
     const shake = z.f & 2 ? Math.sin(now / 25) * 0.04 : 0;
+    // 맞으면 뒤로 움찔(맞은 순간 크게, 금방 돌아옴)하고 고개가 젖혀지듯 살짝 돈다
+    const hitK = Math.max(0, 1 - (now - (this.hitAt.get(z.id) ?? -1e9)) / HURT_MS);
+    const knock = -0.14 * hitK * hitK;
+    // 비틀거림: 걸음에 맞춰 몸이 좌우로 기우뚱, 앞뒤로 출렁
+    const sway = Math.sin(mo.phase) * 0.12 * walk + Math.sin(now / 900 + z.id) * 0.03;
+    const lurch = Math.sin(mo.phase * 2) * 0.03 * walk;
+    const k = (ZOMBIE_TILES * style.scale) / style.span;
+    ctx.save();
+    ctx.translate(z.x + shake, z.y);
+    ctx.rotate(z.a);
+    ctx.translate(knock + lurch, 0);
+    if (style.upper) drawLegs(ctx, mo, z.a, style.legs, style.scale, 1.0);
+    ctx.rotate(sway + 0.25 * hitK * Math.sin(z.id));
     if (flash) ctx.filter = 'brightness(2.2) saturate(0.4)';
-    // 그림의 세로 폭(팔·다리 포함)이 ZOMBIE_TILES × scale 타일이 되게
-    this.drawSprite(img, z.x + shake, z.y, z.a, style.px, style.py, (ZOMBIE_TILES * style.scale) / style.span);
+    ctx.drawImage(img, -style.px * k, -style.py * k, img.width * k, img.height * k);
     ctx.filter = 'none';
+    ctx.restore();
   }
 
-  private drawPlayer(p: ViewPlayer, isMe: boolean, r: number, color: number, now: number): void {
+  private drawPlayer(p: ViewPlayer, isMe: boolean, r: number, color: number, skin: number, now: number): void {
     const ctx = this.ctx;
-    const img = this.sprites?.players[color % 8];
+    const img = this.sprites?.players[skin % 8];
     const c = playerColor(color);
     if (p.s !== 'I') {
       // 발밑에 플레이어 색 원(나는 조금 더 굵게)
@@ -621,15 +750,33 @@ export class Renderer {
     ctx.globalAlpha = p.s === 'A' ? 1 : 0.55;
     if (p.s === 'I') ctx.filter = 'grayscale(1) brightness(0.7)';
     // 생존자 그림: 몸 중심(px, py)이 캐릭터 위치에 오게 돌려 그린다
-    const m = SURVIVOR_META[color % 8];
+    const m = SURVIVOR_META[skin % 8];
     const k = 1 / SURVIVOR_PX_PER_TILE;
+    const mo = this.motionOf('p' + p.id, p.x, p.y, now);
+    const alive = p.s !== 'I';
+    const walk = alive ? Math.min(1, mo.speed / 2) : 0;
+    // 사격 반동: 쏜 순간 몸이 뒤로, 총은 조금 더 뒤로 튄다
+    const rec = Math.max(0, 1 - (now - (this.recoilAt.get(p.id) ?? -1e9)) / RECOIL_MS);
+    const recoil = rec * rec;
+    // 맞으면 뒤로 움찔하고 붉게 번쩍인다
+    const hurt = Math.max(0, 1 - (now - (this.hurtAt.get(p.id) ?? -1e9)) / HURT_MS);
+    // 걸음: 어깨가 걸음에 맞춰 살짝 좌우로 돌고, 서 있을 때는 숨 쉬듯 아주 조금 커졌다 작아진다
+    const sway = Math.sin(mo.phase) * 0.07 * walk;
+    const breathe = alive ? 1 + (1 - walk) * 0.012 * Math.sin(now / 520 + p.id) : 1;
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(p.a);
+    ctx.translate(-0.05 * recoil - 0.12 * hurt * hurt + Math.sin(mo.phase * 2) * 0.015 * walk, 0);
+    if (m.upper && alive) drawLegs(ctx, mo, p.a, m.legs, 1, 1);
+    ctx.rotate(sway);
+    ctx.scale(breathe, breathe);
+    if (hurt > 0 && alive) ctx.filter = `sepia(${hurt}) saturate(${1 + 4 * hurt}) hue-rotate(${-40 * hurt}deg) brightness(${1 + 0.25 * hurt})`;
     ctx.drawImage(img, -m.px * k, -m.py * k, img.width * k, img.height * k);
+    if (alive) ctx.filter = 'none';
     // 손에 든 총: 총마다 모양이 다르다(그림 위에 코드로 덧그림). drawGun의 손 자리(0.25, 0.18)를 그림의 두 손 가운데로 옮긴다
-    if (p.s !== 'I') {
-      ctx.translate((m.hx - m.px) * k - 0.25, (m.hy - m.py) * k - 0.18);
+    if (alive) {
+      ctx.translate((m.hx - m.px) * k - 0.25 - 0.06 * recoil, (m.hy - m.py) * k - 0.18);
+      ctx.rotate(-0.12 * recoil); // 총구가 살짝 들린다
       drawGun(ctx, p.g);
     }
     ctx.restore();
@@ -1000,6 +1147,53 @@ interface Particle {
   vr: number;
 }
 
+/**
+ * 다리·발(상체 그림 아래에 깐다). 지금 좌표계는 몸 중심이 원점이고 +x가 바라보는 방향.
+ * 발은 '움직이는 방향'으로 번갈아 내딛는다(옆으로 걸으면 옆으로, 뒤로 걸으면 뒤로).
+ * 서 있으면 두 발을 모으고, 움직일수록 보폭이 커진다. size: 크기 배율, stride: 보폭 배율(좀비는 짧게 질질 끈다).
+ */
+function drawLegs(
+  g: CanvasRenderingContext2D,
+  mo: Motion,
+  facing: number,
+  legs: { pants: string; shoes: string },
+  size: number,
+  stride: number,
+): void {
+  const walk = Math.min(1, mo.speed / 0.9);
+  const rel = mo.dir - facing; // 움직이는 방향(몸 기준)
+  const ux = Math.cos(rel);
+  const uy = Math.sin(rel);
+  const amp = 0.46 * walk * stride * size;
+  const hip = 0.11 * size;
+  for (const side of [-1, 1]) {
+    const swing = Math.sin(mo.phase + (side > 0 ? 0 : Math.PI)) * amp;
+    const hx = 0;
+    const hy = side * hip;
+    const fx = hx + 0.04 * size + ux * swing;
+    const fy = hy * 1.15 + uy * swing;
+    // 다리(바지): 검은 외곽선 → 바지 색
+    g.lineCap = 'round';
+    g.strokeStyle = '#0b0b0d';
+    g.lineWidth = 0.15 * size;
+    g.beginPath();
+    g.moveTo(hx, hy);
+    g.lineTo(fx, fy);
+    g.stroke();
+    g.strokeStyle = legs.pants;
+    g.lineWidth = 0.1 * size;
+    g.stroke();
+    // 신발: 내딛는 발이 앞쪽으로 길쭉한 타원
+    g.fillStyle = legs.shoes;
+    g.strokeStyle = '#0b0b0d';
+    g.lineWidth = 0.025 * size;
+    g.beginPath();
+    g.ellipse(fx + 0.05 * size, fy, 0.09 * size, 0.06 * size, 0, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+  }
+}
+
 /** 발밑 그림자(빛이 위에서 비치는 느낌으로 살짝 아래·오른쪽에) */
 function drawShadow(g: CanvasRenderingContext2D, x: number, y: number, r: number): void {
   const grad = g.createRadialGradient(x + 0.05, y + 0.1, 0, x + 0.05, y + 0.1, r * 1.25);
@@ -1288,13 +1482,26 @@ function buildMapLayer(map: MapView, sprites: Sprites): HTMLCanvasElement {
   const at = (x: number, y: number) => (x >= 0 && y >= 0 && x < map.w && y < map.h ? map.rows[y][x] : '#');
   const wallTiles = findWallTiles(map);
 
-  // 1) 바닥: 콘크리트 타일 4종을 위치에 따라 섞어 반복 무늬가 덜 보이게 한다(매번 같은 결과가 나오도록 좌표 해시 사용).
+  // 1) 바닥: 맵마다 정한 콘크리트 그림 한 장을 FLOOR_TILES 타일 크기로 깐다.
+  //    그림의 가장자리가 이어지지 않아도 이음매가 안 보이게, 좌우·상하로 뒤집은 4장을 붙인 2×2 무늬를 반복한다.
   //    탈출구 후보(E)와 좀비 예비 출현 지점(Z)도 그냥 바닥으로 그린다 — 어디가 열릴지는 셔터가 열릴 때 공개된다.
-  for (let y = 0; y < map.h; y++) {
-    for (let x = 0; x < map.w; x++) {
-      const v = ((x * 73856093) ^ (y * 19349663)) >>> 0;
-      g.drawImage(sprites.floors[v % sprites.floors.length], x * T, y * T, T, T);
+  {
+    const img = sprites.floors[MAP_FLOOR[map.id] ?? 0] ?? sprites.floors[0];
+    const S = FLOOR_TILES * T;
+    const tile = document.createElement('canvas');
+    tile.width = S * 2;
+    tile.height = S * 2;
+    const tg = tile.getContext('2d')!;
+    tg.imageSmoothingQuality = 'high';
+    for (const [fx, fy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+      tg.save();
+      tg.translate(fx > 0 ? 0 : S * 2, fy > 0 ? 0 : S * 2);
+      tg.scale(fx, fy);
+      tg.drawImage(img, 0, 0, S, S);
+      tg.restore();
     }
+    g.fillStyle = g.createPattern(tile, 'repeat')!;
+    g.fillRect(0, 0, layer.width, layer.height);
   }
   g.fillStyle = COLORS.floorShade; // 어두운 분위기
   g.fillRect(0, 0, layer.width, layer.height);
@@ -1374,7 +1581,7 @@ function buildMapLayer(map: MapView, sprites: Sprites): HTMLCanvasElement {
         // 화물: 아래·오른쪽으로 그림자를 깔고 상자
         g.fillStyle = 'rgba(0, 0, 0, 0.4)';
         g.fillRect(x * T + T * 0.12, y * T + T * 0.14, T, T);
-        g.drawImage(sprites.crate, x * T, y * T, T, T);
+        g.drawImage(sprites.crate, x * T + T * 0.02, y * T + T * 0.02, T * 0.96, T * 0.96);
         continue;
       }
       // 벽: 위가 밝고 아래가 어두운 철판(입체감) + 가는 이음매

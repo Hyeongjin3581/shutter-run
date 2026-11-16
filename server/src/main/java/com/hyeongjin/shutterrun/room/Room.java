@@ -255,6 +255,7 @@ public final class Room {
 				case Command.SelectMap m -> handleMap(m);
 				case Command.Build b -> handleBuild(b);
 				case Command.Chat c -> handleChat(c);
+				case Command.Skin sk -> handleSkin(sk);
 				case Command.Pause pz -> handlePause(pz);
 				case Command.Abort ab -> handleAbort(ab);
 			}
@@ -274,6 +275,9 @@ public final class Room {
 				}
 				returning.conn = conn;
 				returning.disconnectedAtTick = Player.CONNECTED;
+				if (validSkin(join.skin())) {
+					returning.skin = join.skin();
+				}
 				world.resetInput(returning.id);
 				send(conn, welcome(returning));
 				send(conn, me(returning));
@@ -304,6 +308,9 @@ public final class Room {
 		List<String> taken = players.values().stream().map(p -> p.name).toList();
 		Player player = new Player(nextPlayerId++, Nicknames.uniquify(name.get(), taken),
 				UUID.randomUUID().toString(), freeColor(), conn, profile);
+		if (validSkin(join.skin())) {
+			player.skin = join.skin();
+		}
 		players.put(player.id, player);
 		if (hostId == 0) {
 			hostId = player.id;
@@ -313,6 +320,20 @@ public final class Room {
 		send(conn, me(player));
 		sendChatHistory(conn);
 		systemChat(player.name + "님이 들어왔습니다");
+		lobbyDirty = true;
+	}
+
+	private static boolean validSkin(Integer skin) {
+		return skin != null && skin >= 0 && skin < Rules.SKIN_COUNT;
+	}
+
+	/** 캐릭터 그림 바꾸기: 언제든 된다(능력치와 무관). 대기실 목록으로 모두에게 알린다 */
+	private void handleSkin(Command.Skin sk) {
+		Player p = findByConn(sk.conn());
+		if (p == null || !validSkin(sk.skin()) || p.skin == sk.skin()) {
+			return;
+		}
+		p.skin = sk.skin();
 		lobbyDirty = true;
 	}
 
@@ -766,7 +787,7 @@ public final class Room {
 	private ServerMessage.Lobby lobbyMessage() {
 		List<ServerMessage.LobbyPlayer> list = new ArrayList<>(players.size());
 		for (Player p : players.values()) {
-			list.add(new ServerMessage.LobbyPlayer(p.id, p.name, p.isConnected(), p.color));
+			list.add(new ServerMessage.LobbyPlayer(p.id, p.name, p.isConnected(), p.color, p.skin));
 		}
 		return new ServerMessage.Lobby(phase.name(), hostId, difficulty.name(), world.map().id(), list);
 	}

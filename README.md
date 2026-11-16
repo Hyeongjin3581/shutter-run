@@ -17,6 +17,7 @@
 | R | 재장전(탄창이 비면 자동) |
 | 1 2 3 4 5 | 권총 · 기관단총 · 소총 · 미니건 · 바주카포 바꾸기(없으면 크레딧으로 바로 구매) |
 | 6 | 바리케이드 설치 모드: 마우스로 칸을 고르고(내 위치 3칸 안, 초록 = 세울 수 있음) 왼쪽 클릭으로 세움. 오른쪽 클릭·6·Esc로 취소. 내 바리케이드는 그 칸을 겨누고 쏘면 부서짐 |
+| 메인 화면·대기실 캐릭터 | 생존자 8명 중 내 캐릭터(스킨) 고르기. 게임 중에도 바뀜(대기실), 능력치는 같음 |
 | Esc · 오른쪽 위 ⏸ | 일시정지(방장만): 재개(멈춘 곳부터) / 메인 화면으로(이번 판 끝내기) |
 | Enter | 채팅(게임 중. 대기실에는 오른쪽에 채팅창) |
 | 쓰러진 동료 곁에 5초 | 동료 살리기 |
@@ -175,8 +176,8 @@ Caddy(HTTPS 자동) + 게임 서버 + Redis를 docker compose로 띄우고, main
 
 ## 사용한 에셋
 
-- 생존자 8명·좀비 7종·메인 그림: 이 프로젝트를 위해 AI로 만든 그림(`client/public/assets/art`).
-- 바닥·상자 그림: [Kenney](https://kenney.nl) "Top-down Shooter" 팩, CC0(퍼블릭 도메인).
+- 생존자 8명·좀비 7종·바닥 3종·화물 상자·바리케이드 드럼통·메인 그림: 이 프로젝트를 위해 AI로 만든 그림(`client/public/assets/art/` 아래 survivors · zombies · floors · props). 바닥은 지금 맵에 1번을 쓰고 2·3번은 나중 맵용.
+- 초기 그림: [Kenney](https://kenney.nl) "Top-down Shooter" 팩, CC0(퍼블릭 도메인). 지금은 쓰지 않는다(`client/public/assets/kenney`).
   사용한 파일만 `client/public/assets/kenney/`에 있고 라이선스 원문(`LICENSE.txt`)을 함께 두었습니다.
 - 메인 화면 그림(`client/public/assets/art/main-hero.webp`): 프로젝트용으로 직접 만든(AI 생성) 이미지입니다.
 - 벽, 탈출 셔터, 손에 든 총(바주카포 포함), 드롭 아이템 아이콘, 효과는 코드로 직접 그립니다.

@@ -9,7 +9,8 @@ export type ItemId = 'SMG' | 'RIFLE' | 'MINIGUN' | 'BAZOOKA' | 'MEDKIT' | 'AMMO'
 export const GUN_ORDER: GunId[] = ['PISTOL', 'SMG', 'RIFLE', 'MINIGUN', 'BAZOOKA'];
 
 export type ClientMsg =
-  | { t: 'join'; room: string; name: string; token: string | null; profile: string | null }
+  | { t: 'join'; room: string; name: string; token: string | null; profile: string | null; skin: number | null }
+  | { t: 'skin'; skin: number }
   | { t: 'ping'; c: number }
   | { t: 'start' }
   /** vt: 이 입력을 보낼 때 화면이 그리던 라운드 시각. 서버가 이 시각의 좀비 위치로 명중을 판정한다(지연 보정) */
@@ -30,6 +31,8 @@ export interface LobbyPlayer {
   name: string;
   conn: boolean;
   color: number;
+  /** 캐릭터 그림 번호(0~7) */
+  skin: number;
 }
 
 export interface MapView {

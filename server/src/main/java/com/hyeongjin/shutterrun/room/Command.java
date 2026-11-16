@@ -13,7 +13,11 @@ public sealed interface Command {
 	ClientConnection conn();
 
 	/** profile은 핸들러 스레드에서 미리 읽어 둔 값이다(틱 스레드에서 저장소 I/O를 하지 않기 위해). */
-	record Join(ClientConnection conn, String name, String token, ProfileData profile) implements Command {
+	record Join(ClientConnection conn, String name, String token, ProfileData profile, Integer skin) implements Command {
+
+		public Join(ClientConnection conn, String name, String token, ProfileData profile) {
+			this(conn, name, token, profile, null);
+		}
 	}
 
 	/** WebSocket 연결이 끊김. 플레이어를 바로 지우지 않고 재접속 유예 시간을 준다. */
@@ -68,5 +72,9 @@ public sealed interface Command {
 
 	/** 채팅 한 줄(정리 전 원문) */
 	record Chat(ClientConnection conn, String text) implements Command {
+	}
+
+	/** 캐릭터 그림(스킨) 바꾸기 */
+	record Skin(ClientConnection conn, int skin) implements Command {
 	}
 }

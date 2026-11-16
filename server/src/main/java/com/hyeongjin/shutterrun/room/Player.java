@@ -19,6 +19,8 @@ final class Player {
 	final String token;
 	/** 플레이어 색 번호(0~7). 방에 있는 사람끼리 겹치지 않게 입장할 때 정한다. 화면의 캐릭터·이름표·화면 밖 표시에 쓴다. */
 	final int color;
+	/** 캐릭터 그림 번호(0~7). 사람이 고르며 겹쳐도 된다(구분은 색 고리·이름표로). 처음에는 색 번호와 같다 */
+	int skin;
 	Role role = Role.HUMAN;
 
 	/** 현재 접속. 연결이 끊긴 동안은 null */
@@ -46,6 +48,7 @@ final class Player {
 		this.name = name;
 		this.token = token;
 		this.color = color;
+		this.skin = color;
 		this.conn = conn;
 		this.profileToken = profile.token();
 		this.credits = profile.credits();

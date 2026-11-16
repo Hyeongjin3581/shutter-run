@@ -124,6 +124,12 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 					room.offer(new Command.Chat(state.conn, c.text()));
 				}
 			}
+			case ClientMessage.Skin sk -> {
+				Room room = state.room;
+				if (room != null) {
+					room.offer(new Command.Skin(state.conn, sk.skin()));
+				}
+			}
 			case ClientMessage.Pause pz -> {
 				Room room = state.room;
 				if (room != null) {
@@ -158,7 +164,7 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 		state.room = room.get();
 		// 프로필(크레딧·보유 총)은 여기서(핸들러 스레드) 미리 읽는다. Redis 접속 같은 I/O를 방의 틱 스레드에서 하지 않기 위해서다.
 		ProfileData profile = profiles.loadOrCreate(join.profile());
-		room.get().offer(new Command.Join(state.conn, join.name(), join.token(), profile));
+		room.get().offer(new Command.Join(state.conn, join.name(), join.token(), profile, join.skin()));
 	}
 
 	@Override
