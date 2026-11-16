@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { distanceCutoff, distanceGain } from './sfx';
+import { clampVolume, distanceCutoff, distanceGain, parseVolume } from './sfx';
+
+describe('소리 크기 저장값', () => {
+  it('저장된 값이 없거나 이상하면 기본값, 범위 밖이면 0~1로 자른다', () => {
+    expect(parseVolume(null)).toBe(0.8);
+    expect(parseVolume('')).toBe(0.8);
+    expect(parseVolume('abc')).toBe(0.8);
+    expect(parseVolume('0.25')).toBe(0.25);
+    expect(parseVolume('0')).toBe(0);
+    expect(parseVolume('3')).toBe(1);
+    expect(parseVolume('-1')).toBe(0);
+    expect(clampVolume(Number.NaN)).toBe(0.8);
+  });
+});
 
 describe('효과음 거리 감쇠', () => {
   it('가까우면 그대로, 멀수록 작아지고 22타일부터는 소리가 없다', () => {

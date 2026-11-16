@@ -1,4 +1,4 @@
-import { explosion, gunshot, installAudioUnlock, isMuted, toggleMute, zombieDeath, zombieHit } from './audio/sfx';
+import { explosion, getVolume, gunshot, installAudioUnlock, isMuted, setVolume, toggleMute, zombieDeath, zombieHit } from './audio/sfx';
 import { InputController } from './game/input';
 import { Predictor, WallGrid } from './game/predictor';
 import { SnapshotBuffer } from './game/snapshotBuffer';
@@ -85,6 +85,8 @@ const els = {
   gameChatInput: $<HTMLInputElement>('#game-chat-input'),
   pauseBtn: $<HTMLButtonElement>('#pause-btn'),
   muteBtn: $<HTMLButtonElement>('#mute-btn'),
+  volume: $<HTMLInputElement>('#volume'),
+  pauseVolume: $<HTMLInputElement>('#pause-volume'),
   pauseMenu: $<HTMLDivElement>('#pause-menu'),
   pauseText: $<HTMLParagraphElement>('#pause-text'),
   pauseActions: $<HTMLDivElement>('#pause-actions'),
@@ -750,11 +752,32 @@ function zombieDist(id: number | undefined, fx?: number, fy?: number): number {
   return z ? hearDist(z.x, z.y) : hearDist(fx, fy);
 }
 
+/** 소리 버튼 아이콘(끔·0이면 🔇, 작으면 🔉, 크면 🔊)과 두 막대(HUD·일시정지 창)를 지금 값에 맞춘다 */
 function renderMute(): void {
   const off = isMuted();
-  els.muteBtn.textContent = off ? '🔇' : '🔊';
+  const v = getVolume();
+  els.muteBtn.textContent = off || v === 0 ? '🔇' : v < 0.5 ? '🔉' : '🔊';
   els.muteBtn.title = off ? '소리 켜기 (M)' : '소리 끄기 (M)';
   els.muteBtn.setAttribute('aria-pressed', String(off));
+  const pct = Math.round((off ? 0 : v) * 100);
+  for (const s of [els.volume, els.pauseVolume]) {
+    if (document.activeElement !== s) s.value = String(pct);
+    s.style.setProperty('--fill', `${pct}%`);
+  }
+}
+
+// 소리 크기 막대: 움직이는 동안 바로 적용하고, 놓으면 초점을 빼서 WASD·스페이스가 다시 게임을 조종하게 한다
+for (const s of [els.volume, els.pauseVolume]) {
+  s.addEventListener('input', () => {
+    setVolume(Number(s.value) / 100);
+    renderMute();
+  });
+  const release = () => {
+    s.blur();
+    renderMute();
+  };
+  s.addEventListener('change', release);
+  s.addEventListener('pointerup', release);
 }
 
 installAudioUnlock();
@@ -766,7 +789,7 @@ els.muteBtn.addEventListener('click', () => {
 });
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyM' || e.repeat) return;
-  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return; // 채팅·닉네임 입력 중
+  if ((e.target instanceof HTMLInputElement && e.target.type !== 'range') || e.target instanceof HTMLTextAreaElement) return; // 채팅·닉네임 입력 중
   toggleMute();
   renderMute();
 });
@@ -836,8 +859,8 @@ function handleEvent(e: GameEventMsg): void {
     case 'barricadeHit': // 겨누고 쏜 바리케이드가 깎임
       renderer.addRing(e.x1! + 0.5, e.y1! + 0.5, now, '#d9b36c', 0.5);
       break;
-    case 'blast': // 바주카포 폭발(범위 4×4)
-      renderer.addBlast(e.x1!, e.y1!, now, 1);
+    case 'blast': // 바주카포 폭발(범위 6×6 — 그림도 1.5배)
+      renderer.addBlast(e.x1!, e.y1!, now, 1.5);
       explosion(hearDist(e.x1, e.y1), 1);
       break;
     case 'built':
@@ -1239,6 +1262,7 @@ function frame(now: number): void {
     now,
     reloads: reloadProgress(players, now),
     ghost,
+    difficulty,
   });
 
   els.countdown.hidden = view.time >= 0;

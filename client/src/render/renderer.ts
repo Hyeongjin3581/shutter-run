@@ -73,6 +73,17 @@ interface SpriteMeta {
   upper?: boolean;
 }
 
+/**
+ * 난이도별 시야(조명 층). 손전등(바라보는 쪽 부채꼴)과 몸 주변 빛만 보이고, 그 밖은 거의 안 보일 만큼 어둡다.
+ * around: 몸 주변 빛 반지름, cone: 손전등 길이, spread: 손전등 반각(라디안), dark: 빛 밖의 어둠(0~1). 단위는 타일.
+ * 보통은 매우 넓게, 어려움은 살짝 좁게, 매우 어려움은 더 좁게.
+ */
+const LIGHT_BY_DIFFICULTY: Record<string, { around: number; cone: number; spread: number; dark: number }> = {
+  NORMAL: { around: 4.6, cone: 15, spread: 0.85, dark: 0.93 },
+  HARD: { around: 3.6, cone: 12, spread: 0.62, dark: 0.94 },
+  VERY_HARD: { around: 2.7, cone: 9, spread: 0.42, dark: 0.96 },
+};
+
 /** 한 걸음 주기(왼발·오른발 한 번씩)에 나아가는 거리(타일) */
 const STRIDE_TILES = 0.95;
 /** 사격 반동이 이어지는 시간(ms) */
@@ -139,6 +150,8 @@ export interface Frame {
   reloads: Map<number, number>;
   /** 바리케이드 설치 모드: 마우스가 가리키는 칸(ok면 초록, 아니면 빨강) */
   ghost?: { tx: number; ty: number; ok: boolean } | null;
+  /** 난이도(NORMAL·HARD·VERY_HARD). 손전등 범위와 어둠 정도가 달라진다 */
+  difficulty?: string;
 }
 
 interface Sprites {
@@ -948,7 +961,8 @@ export class Renderer {
     const py = (y: number) => (y - cam.y) * unit + (this.cssH / 2) * dpr + shy;
     g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, W, H);
-    g.fillStyle = 'rgba(4, 6, 12, 0.58)';
+    const light = LIGHT_BY_DIFFICULTY[f.difficulty ?? 'NORMAL'] ?? LIGHT_BY_DIFFICULTY.NORMAL;
+    g.fillStyle = `rgba(3, 4, 8, ${light.dark})`;
     g.fillRect(0, 0, W, H);
     g.globalCompositeOperation = 'destination-out';
     const hole = (x: number, y: number, r: number, strength: number) => {
@@ -963,13 +977,13 @@ export class Renderer {
     };
     for (const p of f.players) {
       if (p.s !== 'A' && p.s !== 'D') continue;
-      hole(p.x, p.y, 4.2, 1);
-      // 손전등: 바라보는 쪽으로 길게 뻗는 부채꼴
-      const len = 10 * unit;
-      const spread = 0.45;
+      hole(p.x, p.y, light.around, 1);
+      // 손전등: 바라보는 쪽으로 길게 뻗는 부채꼴(난이도가 오를수록 짧고 좁다)
+      const len = light.cone * unit;
+      const spread = light.spread;
       const cone = g.createRadialGradient(px(p.x), py(p.y), unit * 0.5, px(p.x), py(p.y), len);
-      cone.addColorStop(0, 'rgba(0,0,0,0.95)');
-      cone.addColorStop(0.7, 'rgba(0,0,0,0.6)');
+      cone.addColorStop(0, 'rgba(0,0,0,1)');
+      cone.addColorStop(0.75, 'rgba(0,0,0,0.85)');
       cone.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = cone;
       g.beginPath();

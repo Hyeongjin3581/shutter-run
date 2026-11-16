@@ -91,6 +91,7 @@ export class InputController {
   }
 }
 
+/** 글자를 입력하는 중인가(채팅·닉네임). 소리 크기 막대(range)는 글 입력이 아니므로 게임 키를 막지 않는다 */
 function isTyping(target: EventTarget | null): boolean {
-  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+  return (target instanceof HTMLInputElement && target.type !== 'range') || target instanceof HTMLTextAreaElement;
 }

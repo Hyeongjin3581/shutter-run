@@ -885,6 +885,72 @@ body.in-game .page {
   border-radius: 8px;
 }
 
+/* 소리 버튼 + 크기 막대 묶음 */
+.volume-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 8px;
+  pointer-events: auto;
+  background: rgba(20, 22, 28, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+}
+
+.volume-box .mute-btn {
+  border: 0;
+  background: transparent;
+}
+
+/* 소리 크기 막대: 어두운 홈 + 노란 손잡이. HUD는 클릭을 통과시키지만 막대는 누를 수 있다 */
+.volume {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 90px;
+  height: 4px;
+  margin: 0;
+  padding: 0;
+  pointer-events: auto;
+  cursor: pointer;
+  background: linear-gradient(to right, var(--amber) var(--fill, 80%), rgba(255, 255, 255, 0.18) var(--fill, 80%));
+  border: 0;
+  border-radius: 999px;
+}
+
+.volume::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--amber);
+  border: 2px solid #1a1c22;
+  box-shadow: 0 0 6px rgba(240, 180, 60, 0.5);
+}
+
+.volume::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--amber);
+  border: 2px solid #1a1c22;
+}
+
+.volume:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 4px;
+}
+
+.pause-volume {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 4px 0 14px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
 /* 소리 켜기·끄기 버튼(일시정지 버튼과 같은 모양) */
 .mute-btn {
   font-size: 16px;

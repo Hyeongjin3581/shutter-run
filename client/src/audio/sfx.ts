@@ -14,12 +14,72 @@ const MAX_DISTANCE = 22;
 /** 동시에 울리는 소리 수 상한 */
 const MAX_VOICES = 24;
 const MUTE_KEY = 'shutter-run:mute';
+const VOLUME_KEY = 'shutter-run:volume';
+/** 처음 소리 크기(0~1) */
+const DEFAULT_VOLUME = 0.8;
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let noiseBuffer: AudioBuffer | null = null;
 let voices = 0;
 let muted = loadMuted();
+let volume = loadVolume();
+
+/** 저장된 소리 크기 문자열 → 0~1. 없거나 이상하면 기본값 */
+export function parseVolume(raw: string | null): number {
+  if (raw === null || raw.trim() === '') return DEFAULT_VOLUME;
+  const v = Number(raw);
+  return Number.isFinite(v) ? clampVolume(v) : DEFAULT_VOLUME;
+}
+
+/** 0~1로 자른다 */
+export function clampVolume(v: number): number {
+  return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : DEFAULT_VOLUME;
+}
+
+function loadVolume(): number {
+  try {
+    return parseVolume(localStorage.getItem(VOLUME_KEY));
+  } catch {
+    return DEFAULT_VOLUME;
+  }
+}
+
+/** 지금 실제로 걸 전체 음량(끔이면 0) */
+function targetGain(): number {
+  return muted ? 0 : MASTER_VOLUME * volume;
+}
+
+function applyGain(): void {
+  if (master && ctx) master.gain.setTargetAtTime(targetGain(), ctx.currentTime, 0.02);
+}
+
+/** 소리 크기(0~1) */
+export function getVolume(): number {
+  return volume;
+}
+
+/**
+ * 소리 크기 바꾸기(0~1, 브라우저에 기억). 꺼 둔 상태에서 0보다 크게 올리면 다시 켠다.
+ * 0으로 내리면 사실상 무음이지만 '끔' 표시와는 따로 둔다.
+ */
+export function setVolume(v: number): void {
+  volume = clampVolume(v);
+  try {
+    localStorage.setItem(VOLUME_KEY, String(volume));
+  } catch {
+    // 저장할 수 없으면 이번 접속에서만 적용된다.
+  }
+  if (muted && volume > 0) {
+    muted = false;
+    try {
+      localStorage.setItem(MUTE_KEY, '0');
+    } catch {
+      // 위와 같음
+    }
+  }
+  applyGain();
+}
 
 function loadMuted(): boolean {
   try {
@@ -42,7 +102,7 @@ export function toggleMute(): boolean {
   } catch {
     // 저장할 수 없으면 이번 접속에서만 적용된다.
   }
-  if (master && ctx) master.gain.setTargetAtTime(muted ? 0 : MASTER_VOLUME, ctx.currentTime, 0.02);
+  applyGain();
   return muted;
 }
 
@@ -77,7 +137,7 @@ function audio(): AudioContext | null {
   comp.attack.value = 0.003;
   comp.release.value = 0.15;
   master = ctx.createGain();
-  master.gain.value = muted ? 0 : MASTER_VOLUME;
+  master.gain.value = targetGain();
   comp.connect(master).connect(ctx.destination);
   (master as GainNode & { input?: AudioNode }).input = comp;
   // 흰 소음 1초짜리를 한 번 만들어 두고 계속 다시 쓴다

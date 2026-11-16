@@ -318,19 +318,22 @@ class FeatureTest {
 	}
 
 	@Test
-	void 바주카포는_맞은_곳_4x4_안의_좀비를_모두_맞힌다() {
+	void 바주카포는_맞은_곳_6x6_안의_좀비를_모두_맞힌다() {
 		World w = new World(ROOM, new Random(1));
 		w.spawn(1); // (1.5, 4.5)
 		w.giveGun(1, Gun.BAZOOKA);
-		Zombie first = w.placeZombie(8.5, 4.5, 0);
-		Zombie inside = w.placeZombie(9.5, 6.0, 0); // 맞은 곳에서 가로 1, 세로 1.5 → 범위 안
+		Zombie first = w.placeZombie(8.5, 4.5, 0); // 오른쪽으로 쏘면 이 좀비에서 터진다(터진 곳 y = 4.5)
+		Zombie inside = w.placeZombie(9.5, 6.0, 0); // 맞은 곳에서 가로 약 1.4, 세로 1.5 → 범위 안
+		Zombie far = w.placeZombie(9.0, 7.3, 0); // 세로 2.8 → 6×6(±3) 안
 		Zombie tank = w.placeZombie(7.0, 3.0, 0, ZombieType.TANK); // 범위 안이지만 체력 24
-		Zombie outside = w.placeZombie(11.5, 4.5, 0); // 가로 3 → 범위 밖
+		Zombie outside = w.placeZombie(9.0, 1.2, 0); // 세로 3.3 → 범위 밖
 
 		w.setInput(1, 1, 0, 0, 0, true);
 		w.step(T);
 
-		assertThat(w.zombies()).doesNotContain(first, inside).contains(tank, outside);
+		assertThat(Gun.BAZOOKA.magazine()).isEqualTo(3);
+		assertThat(Gun.BAZOOKA.blastHalf()).isEqualTo(3.0);
+		assertThat(w.zombies()).doesNotContain(first, inside, far).contains(tank, outside);
 		assertThat(tank.hp()).isEqualTo(ZombieType.TANK.hp() - Gun.BAZOOKA.damage());
 		assertThat(outside.hp()).isEqualTo(ZombieType.NORMAL.hp());
 		assertThat(w.drainEvents()).anyMatch(e -> e.kind().equals("blast"));
