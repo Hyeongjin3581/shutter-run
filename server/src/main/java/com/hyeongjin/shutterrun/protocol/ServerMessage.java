@@ -66,12 +66,12 @@ public sealed interface ServerMessage {
 	/**
 	 * 게임 중 매 틱(초당 20번) 보내는 상태.
 	 * time: 라운드 시작 후 초(카운트다운 중에는 음수), wave: 시작된 웨이브 수, exit: 셔터가 열렸는가, p: 맵 위의 인간들.
-	 * ex: 열린 탈출구 후보 번호(열리기 전에는 -1).
+	 * ex: 열린 탈출구 후보 번호(열리기 전에는 -1). pa: 방장이 일시정지했으면 true(시간·좀비·입력이 모두 멈춤).
 	 * z: 좀비를 [id, x, y, 종류, 상태, ...] 평평한 배열로 보낸다(종류: ZombieType 순서, 상태: Zombie.flags). 수백 마리일 수 있어서
 	 * {"id":..,"x":..,"y":..} 객체로 쓰면 키 이름만으로 마리당 15바이트쯤 더 든다(설계 문서 5.2).
 	 * it: 바닥의 아이템 [id, x, y, 종류(ItemType 순서), ...], b: 바리케이드 [tx, ty, 체력%, ...], sp: 스피터 침 [x, y, ...]
 	 */
-	record Snapshot(long tick, String phase, double time, int wave, boolean exit, int ex, List<SnapPlayer> p,
+	record Snapshot(long tick, String phase, double time, int wave, boolean exit, int ex, boolean pa, List<SnapPlayer> p,
 			List<Number> z, List<Number> it, List<Integer> b, List<Double> sp) implements ServerMessage {
 	}
 

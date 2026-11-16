@@ -50,8 +50,20 @@ public sealed interface Command {
 	record SelectMap(ClientConnection conn, String mapId) implements Command {
 	}
 
-	/** 바리케이드 세우기 */
-	record Build(ClientConnection conn) implements Command {
+	/** 바리케이드 세우기. tx·ty가 null이면 바라보는 방향 바로 앞 칸 */
+	record Build(ClientConnection conn, Integer tx, Integer ty) implements Command {
+
+		public Build(ClientConnection conn) {
+			this(conn, null, null);
+		}
+	}
+
+	/** 일시정지·재개(방장) */
+	record Pause(ClientConnection conn, boolean on) implements Command {
+	}
+
+	/** 이번 판 그만두기(방장) */
+	record Abort(ClientConnection conn) implements Command {
 	}
 
 	/** 채팅 한 줄(정리 전 원문) */

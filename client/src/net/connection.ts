@@ -152,9 +152,19 @@ export class GameConnection {
     this.send({ t: 'map', map });
   }
 
-  /** 바라보는 칸에 바리케이드 세우기 */
-  build(): void {
-    this.send({ t: 'build' });
+  /** 바리케이드 세우기: 고른 칸(tx, ty). 없으면 바라보는 칸 바로 앞 */
+  build(tx?: number, ty?: number): void {
+    this.send({ t: 'build', tx, ty });
+  }
+
+  /** 일시정지·재개(방장) */
+  pause(on: boolean): void {
+    this.send({ t: 'pause', on });
+  }
+
+  /** 이번 판 그만두기(방장) */
+  abort(): void {
+    this.send({ t: 'abort' });
   }
 
   /** 방 채팅 한 줄 */

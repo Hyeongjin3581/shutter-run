@@ -115,13 +115,25 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 			case ClientMessage.Build b -> {
 				Room room = state.room;
 				if (room != null) {
-					room.offer(new Command.Build(state.conn));
+					room.offer(new Command.Build(state.conn, b.tx(), b.ty()));
 				}
 			}
 			case ClientMessage.Chat c -> {
 				Room room = state.room;
 				if (room != null) {
 					room.offer(new Command.Chat(state.conn, c.text()));
+				}
+			}
+			case ClientMessage.Pause pz -> {
+				Room room = state.room;
+				if (room != null) {
+					room.offer(new Command.Pause(state.conn, pz.on()));
+				}
+			}
+			case ClientMessage.Abort ab -> {
+				Room room = state.room;
+				if (room != null) {
+					room.offer(new Command.Abort(state.conn));
 				}
 			}
 			case ClientMessage.Ping ping -> {

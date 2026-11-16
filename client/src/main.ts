@@ -80,6 +80,13 @@ const els = {
   gameChatLog: $<HTMLUListElement>('#game-chat-log'),
   gameChatForm: $<HTMLFormElement>('#game-chat-form'),
   gameChatInput: $<HTMLInputElement>('#game-chat-input'),
+  pauseBtn: $<HTMLButtonElement>('#pause-btn'),
+  pauseMenu: $<HTMLDivElement>('#pause-menu'),
+  pauseText: $<HTMLParagraphElement>('#pause-text'),
+  pauseActions: $<HTMLDivElement>('#pause-actions'),
+  resumeBtn: $<HTMLButtonElement>('#resume-btn'),
+  abortBtn: $<HTMLButtonElement>('#abort-btn'),
+  buildHint: $<HTMLDivElement>('#build-hint'),
   mapDesc: $<HTMLParagraphElement>('#map-desc'),
   result: $<HTMLDivElement>('#result'),
   resultTitle: $<HTMLHeadingElement>('#result-title'),
@@ -546,7 +553,7 @@ function renderLobby(hostId: number, players: LobbyPlayer[]): void {
       li.style.setProperty('--pc', playerColor(p.color));
       const avatar = document.createElement('i');
       avatar.className = 'avatar';
-      avatar.style.backgroundImage = `url(/assets/kenney/player${(p.color % 8) + 1}.png)`;
+      avatar.style.backgroundImage = `url(/assets/art/survivors/s${(p.color % 8) + 1}.png)`;
       const box = document.createElement('div');
       box.className = 'player-name';
       const name = document.createElement('span');
@@ -652,6 +659,11 @@ function setPhase(next: Phase): void {
   phase = next;
   // 대기실·결과 화면에서는 스냅숏이 오지 않으므로 여기서 예측을 멈춘다(다음 판 스냅숏에서 새 위치로 다시 시작).
   if (phase === 'LOBBY' || phase === 'RESULT') predictor?.deactivate();
+  if (phase === 'LOBBY' || phase === 'RESULT') {
+    setBuildMode(false);
+    snapPaused = false;
+    renderPause();
+  }
   if (phase === 'LOBBY') {
     input.enabled = false;
     closeGameChat();
@@ -731,7 +743,7 @@ function handleEvent(e: GameEventMsg): void {
       renderer.addRing(e.x1! + 0.5, e.y1! + 0.5, now, '#d9b36c', 0.5);
       break;
     case 'blast': // 바주카포 폭발(범위 4×4)
-      renderer.addExplosion(e.x1!, e.y1!, now);
+      renderer.addBlast(e.x1!, e.y1!, now, 1);
       break;
     case 'built':
       break;
@@ -775,7 +787,89 @@ function showResult(winner: 'HUMANS' | 'ZOMBIES', rows: ResultPlayer[]): void {
 // ---------------------------------------------------------------- 총 슬롯·맵·난이도
 
 input.onReload = () => connection?.reload();
-input.onBuild = () => connection?.build();
+// ---------------------------------------------------------------- 바리케이드 설치 모드(6 키)
+// 6을 누르면 마우스가 가리키는 칸에 반투명 바리케이드가 보이고(세울 수 있으면 초록, 없으면 빨강), 클릭하면 그 칸에 세운다.
+// 우클릭·Esc·6을 다시 누르면 그만둔다. 바리케이드가 다 떨어지면 저절로 끝난다. 최종 판단(거리·빈 칸)은 서버가 한다.
+let buildMode = false;
+let ghost: { tx: number; ty: number; ok: boolean } | null = null;
+const BUILD_RANGE = 3;
+
+function setBuildMode(on: boolean): void {
+  buildMode = on;
+  els.buildHint.hidden = !on;
+  if (!on) ghost = null;
+  if (on) input.release(); // 들고 있던 방아쇠를 놓는다
+}
+
+input.onBuild = () => {
+  if (buildMode) return setBuildMode(false);
+  if (!serverMe || serverMe.w <= 0) {
+    pushFeed('바리케이드가 없습니다 — 좀비가 떨어뜨린 것을 주우세요', 'bad');
+    return;
+  }
+  setBuildMode(true);
+};
+
+input.onCanvasClick = (button) => {
+  if (!buildMode) return false;
+  if (button === 2) {
+    setBuildMode(false);
+    return true;
+  }
+  if (button !== 0) return true;
+  if (ghost?.ok) {
+    connection?.build(ghost.tx, ghost.ty);
+    if ((serverMe?.w ?? 0) <= 1) setBuildMode(false);
+  } else {
+    pushFeed(`여기에는 세울 수 없습니다 — 내 위치에서 ${BUILD_RANGE}칸 안의 빈 바닥만`, 'bad');
+  }
+  return true;
+};
+
+/** 마우스가 가리키는 칸이 세울 만한 곳인지(화면 쪽 짐작. 사람·좀비와 겹치는지는 서버가 본다) */
+function ghostAt(wx: number, wy: number, from: { x: number; y: number }): { tx: number; ty: number; ok: boolean } {
+  const tx = Math.floor(wx);
+  const ty = Math.floor(wy);
+  const map = maps.find((m) => m.id === currentMapId);
+  const onExit = !!map?.exits.some(([x, y, w, h]) => tx >= x && tx < x + w && ty >= y && ty < y + h);
+  const near = Math.hypot(tx + 0.5 - from.x, ty + 0.5 - from.y) <= BUILD_RANGE;
+  const ownTile = tx === Math.floor(from.x) && ty === Math.floor(from.y);
+  const ok = near && !ownTile && !onExit && !!wallGrid && !wallGrid.isWall(tx, ty);
+  return { tx, ty, ok };
+}
+
+// ---------------------------------------------------------------- 일시정지(방장)
+// 오른쪽 위 버튼(또는 Esc)으로 멈추면 모두에게 일시정지 화면이 뜬다. 방장은 재개 또는 메인 화면으로(이번 판 끝내기).
+let snapPaused = false;
+
+function renderPause(): void {
+  const iAmHost = hostId === myId;
+  const playing = snapPhase === 'PLAYING' && phase === 'PLAYING';
+  els.pauseBtn.hidden = !iAmHost || !playing || snapPaused;
+  els.pauseMenu.hidden = !snapPaused || !playing;
+  els.pauseActions.hidden = !iAmHost;
+  els.pauseText.textContent = iAmHost
+    ? '재개하면 멈춘 곳부터 이어서 합니다. 메인 화면으로 가면 이번 판이 끝납니다.'
+    : '방장이 게임을 멈췄습니다. 다시 시작할 때까지 기다려 주세요.';
+}
+
+els.pauseBtn.addEventListener('click', () => connection?.pause(true));
+els.resumeBtn.addEventListener('click', () => connection?.pause(false));
+els.abortBtn.addEventListener('click', () => {
+  connection?.abort();
+  // 끝내기 요청이 먼저 나가도록 잠깐 기다렸다가 방에서 나간다
+  window.setTimeout(() => els.leaveBtn.click(), 150);
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || els.game.hidden) return;
+  if (e.target instanceof HTMLInputElement) return; // 채팅 입력 중이면 채팅이 처리
+  if (buildMode) {
+    setBuildMode(false);
+    return;
+  }
+  if (hostId === myId && snapPhase === 'PLAYING') connection?.pause(!snapPaused);
+});
 
 /** 난이도 버튼. 방장만 누를 수 있고, 나머지는 현재 난이도만 본다. */
 function renderDifficulty(): void {
@@ -927,6 +1021,14 @@ let lastViewTime: number | undefined;
 function onSnapForPrediction(snap: Snap): void {
   snapPhase = snap.phase;
   serverMe = snap.p.find((p) => p.id === myId) ?? null;
+  if (snapPaused !== !!snap.pa) {
+    snapPaused = !!snap.pa;
+    if (snapPaused) {
+      input.release();
+      setBuildMode(false);
+    }
+  }
+  renderPause();
   // 재장전 시작·끝을 기록한다(서버는 "재장전 중"만 알려 주므로 시작 시각과 총의 재장전 시간으로 진행을 계산)
   const now = performance.now();
   for (const p of snap.p) {
@@ -949,7 +1051,7 @@ function onSnapForPrediction(snap: Snap): void {
 
 /** 50ms마다 한 번: 입력을 보내고 같은 입력으로 내 캐릭터를 한 틱 미리 움직인다. */
 function inputTick(): void {
-  if (!predictor?.active || !connection || !rules || !serverMe) return;
+  if (!predictor?.active || !connection || !rules || !serverMe || snapPaused) return; // 멈춘 동안은 보내지도, 움직이지도 않는다
   const { mx, my } = input.direction();
   // 화면이 지금 그리는 시각을 같이 보낸다: 서버는 그 시각의 좀비 위치로 명중을 판정한다(보이는 대로 맞게)
   const seq = connection.input(mx, my, currentAim, input.firing(), lastViewTime, currentAimDist);
@@ -1038,6 +1140,7 @@ function frame(now: number): void {
     radius: rules.playerRadius,
     now,
     reloads: reloadProgress(players, now),
+    ghost,
   });
 
   els.countdown.hidden = view.time >= 0;
@@ -1078,12 +1181,14 @@ function frame(now: number): void {
     els.spectate.textContent = state + (mineAny ? watching : '');
   }
 
-  input.enabled = controllable && phase !== 'RESULT';
+  input.enabled = controllable && phase !== 'RESULT' && !snapPaused;
+  if (buildMode && (!controllable || !serverMe || serverMe.w <= 0)) setBuildMode(false);
   if (predicted && input.mouse) {
     // 조준: 마우스가 가리키는 월드 좌표와 (예측한) 내 캐릭터 사이의 각도. 다음 입력에 실어 보낸다.
     const w = renderer.screenToWorld(cam, input.mouse.x, input.mouse.y);
     currentAim = Math.atan2(w.y - predicted.y, w.x - predicted.x);
     currentAimDist = Math.hypot(w.x - predicted.x, w.y - predicted.y);
+    ghost = buildMode ? ghostAt(w.x, w.y, predicted) : null;
   }
 }
 requestAnimationFrame(frame);

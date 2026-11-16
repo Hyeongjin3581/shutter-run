@@ -482,6 +482,65 @@ class RoomTest {
 	}
 
 	@Test
+	void 방장이_멈추면_시간과_움직임이_멈추고_다시_시작하면_이어서_간다() {
+		FakeConnection a = join("a", "형진");
+		FakeConnection b = join("b", "민수");
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS + 20);
+
+		room.offer(new Command.Pause(b, true)); // 방장이 아니면 못 멈춘다
+		room.tick();
+		assertThat(b.last("error").get("code").asString()).isEqualTo("NOT_HOST");
+
+		room.offer(new Command.Pause(a, true));
+		room.tick();
+		JsonNode before = a.last("snap");
+		assertThat(before.get("pa").asBoolean()).isTrue();
+		double y0 = before.get("p").get(0).get("y").asDouble();
+		room.offer(new Command.Input(a, 1, 0, -1, 0, false)); // 멈춘 동안 걸어도
+		ticks(40);
+		JsonNode during = a.last("snap");
+		assertThat(during.get("time").asDouble()).isEqualTo(before.get("time").asDouble());
+		assertThat(during.get("p").get(0).get("y").asDouble()).isEqualTo(y0);
+
+		room.offer(new Command.Pause(a, false));
+		ticks(20);
+		JsonNode after = a.last("snap");
+		assertThat(after.get("pa").asBoolean()).isFalse();
+		assertThat(after.get("time").asDouble()).isGreaterThan(before.get("time").asDouble());
+	}
+
+	@Test
+	void 방장이_판을_그만두면_결과_뒤_대기실로_간다() {
+		FakeConnection a = startSolo();
+
+		room.offer(new Command.Abort(a));
+		room.tick();
+
+		assertThat(a.last("result")).isNotNull();
+		assertThat(room.phase()).isEqualTo(RoomPhase.RESULT);
+		ticks(Room.RESULT_TICKS + 1);
+		assertThat(room.phase()).isEqualTo(RoomPhase.LOBBY);
+	}
+
+	@Test
+	void 마우스로_고른_칸에_바리케이드를_세우되_멀면_거절한다() {
+		FakeConnection a = startSolo();
+		Human h = room.worldForTest().humans().iterator().next();
+		room.worldForTest().giveBarricades(h.playerId(), 2);
+		int tx = (int) Math.floor(h.x());
+		int ty = (int) Math.floor(h.y()) - 2; // 위로 2칸(시작 지점 위는 비어 있음)
+
+		room.offer(new Command.Build(a, tx, ty));
+		room.tick();
+		assertThat(room.worldForTest().terrain().isBarricade(tx, ty)).isTrue();
+
+		room.offer(new Command.Build(a, tx + 10, ty)); // 너무 멀다
+		room.tick();
+		assertThat(a.last("error").get("code").asString()).isEqualTo("BUILD_BLOCKED");
+	}
+
+	@Test
 	void 바리케이드가_없으면_세울_수_없다고_알려_준다() {
 		FakeConnection a = startSolo();
 

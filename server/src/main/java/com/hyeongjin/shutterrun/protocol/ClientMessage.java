@@ -19,6 +19,8 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 		@JsonSubTypes.Type(value = ClientMessage.SelectMap.class, name = "map"),
 		@JsonSubTypes.Type(value = ClientMessage.Build.class, name = "build"),
 		@JsonSubTypes.Type(value = ClientMessage.Chat.class, name = "chat"),
+		@JsonSubTypes.Type(value = ClientMessage.Pause.class, name = "pause"),
+		@JsonSubTypes.Type(value = ClientMessage.Abort.class, name = "abort"),
 })
 public sealed interface ClientMessage {
 
@@ -61,8 +63,16 @@ public sealed interface ClientMessage {
 	record SelectMap(String map) implements ClientMessage {
 	}
 
-	/** 바라보는 칸에 바리케이드 세우기(6 키) */
-	record Build() implements ClientMessage {
+	/** 바리케이드 세우기(6 키 → 설치 모드에서 클릭한 칸 tx, ty). 칸이 없으면 바라보는 방향 바로 앞 칸 */
+	record Build(Integer tx, Integer ty) implements ClientMessage {
+	}
+
+	/** 일시정지(on=true)·재개(on=false). 방장만, 게임 중에만 */
+	record Pause(boolean on) implements ClientMessage {
+	}
+
+	/** 이번 판 그만두기(방장만). 결과 화면 뒤 모두 대기실로 돌아간다 */
+	record Abort() implements ClientMessage {
 	}
 
 	/** 방 채팅(대기실·게임 중 모두). 서버가 정리(100글자)하고 방 전원에게 보낸다. */

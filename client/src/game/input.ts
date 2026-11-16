@@ -25,8 +25,13 @@ export class InputController {
   onGunKey: (index: number) => void = () => {};
   /** R 키(재장전) */
   onReload: () => void = () => {};
-  /** 6 키(바리케이드 세우기). 1~5 총 슬롯 옆의 여섯 번째 슬롯 */
+  /** 6 키(바리케이드 설치 모드 켜고 끄기). 1~5 총 슬롯 옆의 여섯 번째 슬롯 */
   onBuild: () => void = () => {};
+  /**
+   * 캔버스 클릭을 발사 대신 다른 일(바리케이드 설치)에 쓰고 싶을 때. true를 돌려주면 그 클릭은 발사로 쓰지 않는다.
+   * button: 0 왼쪽, 2 오른쪽
+   */
+  onCanvasClick: (button: number) => boolean = () => false;
 
   constructor(canvas: HTMLCanvasElement) {
     window.addEventListener('keydown', (e) => {
@@ -49,8 +54,9 @@ export class InputController {
       this.mouse = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
     canvas.addEventListener('mousedown', (e) => {
-      if (e.button !== 0) return;
       e.preventDefault(); // 글자 선택·끌기 같은 브라우저 기본 동작 대신 발사만
+      if (this.onCanvasClick(e.button)) return;
+      if (e.button !== 0) return;
       this.mouseDown = true;
     });
     window.addEventListener('mouseup', (e) => {

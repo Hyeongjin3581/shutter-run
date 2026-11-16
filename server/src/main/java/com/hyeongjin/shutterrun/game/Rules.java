@@ -44,6 +44,8 @@ public final class Rules {
 	public static final double BARRICADE_HP = 6.0;
 	public static final int MAX_BARRICADES_HELD = 20;
 	public static final double BARRICADE_PLACE_DISTANCE = 1.1;
+	/** 마우스로 고른 칸에 세울 때: 내 위치에서 그 칸 중심까지 이 거리 안이어야 한다 */
+	public static final double BARRICADE_BUILD_RANGE = 3.0;
 
 	/**
 	 * 사격 판정 지연 보정: 화면은 좀비를 실제보다 조금 늦게(보간 지연 + 왕복 지연) 그린다. 서버는 쏜 사람이 "보던 시각"으로

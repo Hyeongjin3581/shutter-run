@@ -19,7 +19,9 @@ export type ClientMsg =
   | { t: 'reload' }
   | { t: 'difficulty'; level: DifficultyId }
   | { t: 'map'; map: string }
-  | { t: 'build' }
+  | { t: 'build'; tx?: number; ty?: number }
+  | { t: 'pause'; on: boolean }
+  | { t: 'abort' }
   | { t: 'chat'; text: string };
 
 /** color: 플레이어 색 번호(0~7). 방 안에서 겹치지 않는다. */
@@ -122,6 +124,8 @@ export interface Snap {
   exit: boolean;
   /** 열린 탈출구 후보 번호(열리기 전 -1) */
   ex: number;
+  /** 방장이 일시정지했으면 true */
+  pa: boolean;
   p: SnapPlayer[];
   /** 좀비: [id, x, y, 종류, 상태, ...] (상태 비트: 1 비명으로 빨라짐, 2 돌진 준비, 4 돌진 중) */
   z: number[];

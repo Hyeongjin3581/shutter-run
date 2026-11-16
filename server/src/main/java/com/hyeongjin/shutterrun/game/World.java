@@ -355,11 +355,26 @@ public final class World {
 	 */
 	public boolean placeBarricade(int playerId) {
 		Human h = humans.get(playerId);
-		if (h == null || !h.isTargetable() || h.barricades <= 0) {
+		if (h == null) {
 			return false;
 		}
 		int tx = (int) Math.floor(h.x + Math.cos(h.aim) * Rules.BARRICADE_PLACE_DISTANCE);
 		int ty = (int) Math.floor(h.y + Math.sin(h.aim) * Rules.BARRICADE_PLACE_DISTANCE);
+		return placeBarricadeAt(playerId, tx, ty);
+	}
+
+	/**
+	 * 마우스로 고른 칸(tx, ty)에 바리케이드를 세운다(6 키 → 설치 모드 → 클릭).
+	 * 그 칸 중심이 내 위치에서 BARRICADE_BUILD_RANGE 안이어야 하고, 내가 서 있는 칸이 아니어야 하며, 빈 바닥이어야 한다.
+	 */
+	public boolean placeBarricadeAt(int playerId, int tx, int ty) {
+		Human h = humans.get(playerId);
+		if (h == null || !h.isTargetable() || h.barricades <= 0) {
+			return false;
+		}
+		if (Math.hypot(tx + 0.5 - h.x, ty + 0.5 - h.y) > Rules.BARRICADE_BUILD_RANGE) {
+			return false;
+		}
 		if ((tx == (int) Math.floor(h.x) && ty == (int) Math.floor(h.y)) || !tileClear(tx, ty)) {
 			return false;
 		}

@@ -5,7 +5,9 @@ import type { MapView } from '../net/protocol';
  * Canvas 그리기는 이 파일에 모은다(설계 문서 9-(c)). 서버와 무관하게 이 파일만 바꾸면 화면이 바뀐다.
  * 월드 좌표 단위는 타일이고, 맵은 1타일 = mapTilePx 해상도로 미리 그려 둔 뒤 화면 크기에 맞게 확대·축소한다.
  *
- * 그래픽: Kenney "Top-down Shooter" 팩(CC0, public/assets/kenney/LICENSE.txt)의 캐릭터·좀비·바닥 타일·상자.
+ * 그래픽: 생존자 8명은 직접 만든 AI 그림(public/assets/art/survivors, 메인 그림과 같은 그림체).
+ * 좀비 7종도 직접 만든 AI 그림(public/assets/art/zombies).
+ * 바닥 타일·상자는 Kenney "Top-down Shooter" 팩(CC0, public/assets/kenney/LICENSE.txt).
  * 벽, 탈출 셔터, 아이템 아이콘, 화면 밖 표시는 코드로 직접 그린다.
  */
 
@@ -13,10 +15,31 @@ import type { MapView } from '../net/protocol';
 const VIEW_TILES_X = 20;
 /** 캐릭터 그림 높이(타일). 충돌 원(지름 0.7)보다 조금 크게 그려야 팔·총까지 자연스럽게 보인다. */
 const SPRITE_TILES = 0.85;
+/** 일반 좀비 그림의 세로 폭(팔·다리 포함, 타일). 종류별 scale을 곱한다 */
+const ZOMBIE_TILES = 1.0;
 /** 화면 밖 표시(화살표)를 화면 가장자리에서 얼마나 안쪽에 그릴지(CSS px) */
 const EDGE_INSET = 30;
 
 const ASSET_BASE = '/assets/kenney/';
+const SURVIVOR_BASE = '/assets/art/survivors/';
+const ZOMBIE_BASE = '/assets/art/zombies/';
+
+/** 생존자 그림 배율: 그림 몇 px가 1타일인가(8장 모두 같은 배율로 줄여 두었다) */
+const SURVIVOR_PX_PER_TILE = 170;
+/**
+ * 생존자 그림마다 몸 중심(px, py)과 두 손 사이 가운데(hx, hy). 그림은 오른쪽(+x)을 본다.
+ * 몸 중심은 충돌 원의 중심, 손 가운데는 총을 쥐여 줄 자리다(그림에서 자동으로 잰 값).
+ */
+const SURVIVOR_META: { px: number; py: number; hx: number; hy: number }[] = [
+  { px: 131, py: 71, hx: 221, hy: 75 },
+  { px: 132, py: 86, hx: 222, hy: 90 },
+  { px: 152, py: 77, hx: 242, hy: 81 },
+  { px: 148, py: 77, hx: 238, hy: 81 },
+  { px: 132, py: 66, hx: 222, hy: 70 },
+  { px: 147, py: 110, hx: 237, hy: 114 },
+  { px: 159, py: 88, hx: 249, hy: 92 },
+  { px: 136, py: 53, hx: 226, hy: 57 },
+];
 
 const COLORS = {
   background: '#0e1014',
@@ -60,11 +83,13 @@ export interface Frame {
   now: number;
   /** 재장전 중인 플레이어 id → 진행(0~1). 머리 위 회색 막대로 보여 준다 */
   reloads: Map<number, number>;
+  /** 바리케이드 설치 모드: 마우스가 가리키는 칸(ok면 초록, 아니면 빨강) */
+  ghost?: { tx: number; ty: number; ok: boolean } | null;
 }
 
 interface Sprites {
   players: HTMLImageElement[];
-  zombie: HTMLImageElement;
+  zombies: HTMLImageElement[];
   floors: HTMLImageElement[];
   crate: HTMLImageElement;
 }
@@ -79,26 +104,27 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 async function loadSprites(): Promise<Sprites> {
-  const [players, zombie, floors, crate] = await Promise.all([
-    Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((i) => loadImage(`${ASSET_BASE}player${i}.png`))),
-    loadImage(`${ASSET_BASE}zombie.png`),
+  const [players, zombies, floors, crate] = await Promise.all([
+    Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((i) => loadImage(`${SURVIVOR_BASE}s${i}.png`))),
+    Promise.all([1, 2, 3, 4, 5, 6, 7].map((i) => loadImage(`${ZOMBIE_BASE}z${i}.png`))),
     Promise.all(['07', '08', '09', '10'].map((n) => loadImage(`${ASSET_BASE}floor_${n}.png`))),
     loadImage(`${ASSET_BASE}crate.png`),
   ]);
-  return { players, zombie, floors, crate };
+  return { players, zombies, floors, crate };
 }
 
 /**
- * 좀비 종류별 모습(서버 ZombieType 순서). 그림은 Kenney 좀비 한 장을 쓰고 색 필터와 크기로 구분한다.
+ * 좀비 종류별 모습(서버 ZombieType 순서). 종류마다 직접 만든 AI 그림 한 장(public/assets/art/zombies/z1~z7.png, 오른쪽을 봄).
+ * px, py: 그림에서 몸 중심(px), span: 그림의 세로 폭(px, 팔·다리 포함), scale: 화면 크기(일반 좀비 = 1 → 세로 폭 1타일).
  */
 export const ZOMBIE_STYLES = [
-  { filter: 'none', scale: 1.0 }, // 일반
-  { filter: 'hue-rotate(-75deg) saturate(1.8)', scale: 0.85 }, // 러너: 붉고 작음
-  { filter: 'brightness(0.6) saturate(0.7) contrast(1.2)', scale: 1.5 }, // 탱커: 어둡고 큼
-  { filter: 'hue-rotate(35deg) saturate(2.2) brightness(1.15)', scale: 1.2 }, // 부머: 누렇고 부풂
-  { filter: 'hue-rotate(85deg) saturate(2.6) brightness(1.1)', scale: 1.0 }, // 스피터: 형광 초록
-  { filter: 'hue-rotate(200deg) saturate(1.8) brightness(1.05)', scale: 0.95 }, // 비명: 보라
-  { filter: 'sepia(1) hue-rotate(-35deg) saturate(3) brightness(0.85)', scale: 1.3 }, // 돌격: 적갈색, 큼
+  { px: 118, py: 58, span: 132, scale: 1.0 }, // 일반: 파란 셔츠
+  { px: 118, py: 43, span: 115, scale: 0.9 }, // 러너: 마른 몸, 운동화
+  { px: 141, py: 88, span: 169, scale: 1.45 }, // 탱커: 거대한 근육
+  { px: 110, py: 77, span: 150, scale: 1.25 }, // 부머: 초록 혹이 난 뚱뚱한 몸
+  { px: 110, py: 52, span: 125, scale: 1.0 }, // 스피터: 보라색 독주머니 팔
+  { px: 118, py: 58, span: 111, scale: 0.95 }, // 비명: 입을 크게 벌림
+  { px: 164, py: 59, span: 123, scale: 1.15 }, // 돌격: 어깨 보호대, 앞으로 숙인 자세
 ];
 
 /** 아이템 아이콘(서버 ItemType 순서) */
@@ -141,8 +167,20 @@ export class Renderer {
   private tracers: Tracer[] = [];
   private readonly hitAt = new Map<number, number>();
   private blood: { x: number; y: number; r: number; rot: number }[] = [];
-  private explosions: { x: number; y: number; at: number }[] = [];
   private rings: { x: number; y: number; at: number; color: string; radius: number }[] = [];
+  /** 폭발(바주카포·부머): 섬광 → 불덩이 → 충격파 고리. scale 1 = 바주카포(범위 4×4) */
+  private blasts: { x: number; y: number; at: number; scale: number }[] = [];
+  /** 작은 입자: 불꽃·연기·파편·탄피·피 튐 */
+  private particles: Particle[] = [];
+  /** 바닥에 남는 그을음 */
+  private scorches: { x: number; y: number; r: number; rot: number }[] = [];
+  /** 잠깐 켜지는 빛(총구 화염·폭발). 어두운 조명 층에 구멍을 낸다 */
+  private flashes: { x: number; y: number; at: number; dur: number; radius: number }[] = [];
+  /** 화면 흔들림(폭발) */
+  private shake = { until: 0, dur: 1, amp: 0 };
+  private lastDrawAt = 0;
+  /** 조명 층(화면 크기). 어둡게 칠한 뒤 빛이 닿는 곳만 지운다 */
+  private readonly lightLayer = document.createElement('canvas');
   private readonly lastZombiePos = new Map<number, { x: number; y: number }>();
   private sprites: Sprites | null = null;
   private readonly ready: Promise<void>;
@@ -192,10 +230,76 @@ export class Renderer {
 
   addShot(x1: number, y1: number, x2: number, y2: number, now: number): void {
     this.tracers.push({ x1, y1, x2, y2, at: now });
+    const d = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const dx = (x2 - x1) / d;
+    const dy = (y2 - y1) / d;
+    // 총구 빛
+    this.flashes.push({ x: x1 + dx * 0.6, y: y1 + dy * 0.6, at: now, dur: 70, radius: 2.6 });
+    // 탄피: 오른쪽 옆으로 튕겨 나가 바닥에 잠깐 남는다
+    const side = 2.2 + Math.random() * 1.4;
+    this.addParticle({
+      kind: 'casing', x: x1 + dx * 0.25 - dy * 0.15, y: y1 + dy * 0.25 + dx * 0.15,
+      vx: -dy * side - dx * 0.8 + (Math.random() - 0.5), vy: dx * side - dy * 0.8 + (Math.random() - 0.5),
+      life: 900, max: 900, size: 0.05, color: '#d9a441', rot: Math.random() * 6, vr: (Math.random() - 0.5) * 30,
+    });
   }
 
   markHit(zombieId: number, now: number): void {
     this.hitAt.set(zombieId, now);
+    // 피 튐: 맞은 좀비 자리에서 작은 핏방울이 사방으로
+    const p = this.lastZombiePos.get(zombieId);
+    if (!p) return;
+    for (let i = 0; i < 7; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = 1.5 + Math.random() * 3;
+      this.addParticle({
+        kind: 'blood', x: p.x, y: p.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        life: 380, max: 380, size: 0.05 + Math.random() * 0.05, color: '#b3121b', rot: 0, vr: 0,
+      });
+    }
+  }
+
+  private addParticle(pt: Particle): void {
+    this.particles.push(pt);
+    if (this.particles.length > MAX_PARTICLES) this.particles.splice(0, this.particles.length - MAX_PARTICLES);
+  }
+
+  /**
+   * 큰 폭발(바주카포 scale 1, 부머 0.75): 섬광, 불덩이, 충격파 고리, 불꽃·파편, 연기, 바닥 그을음, 화면 흔들림, 주변을 밝히는 빛.
+   */
+  addBlast(x: number, y: number, now: number, scale = 1): void {
+    this.blasts.push({ x, y, at: now, scale });
+    this.flashes.push({ x, y, at: now, dur: 450, radius: 7 * scale });
+    this.scorches.push({ x, y, r: 1.1 * scale, rot: Math.random() * Math.PI });
+    if (this.scorches.length > 40) this.scorches.shift();
+    this.shake = { until: now + 420, dur: 420, amp: 0.28 * scale };
+    for (let i = 0; i < 34 * scale; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = (5 + Math.random() * 9) * scale;
+      this.addParticle({
+        kind: 'spark', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        life: 380 + Math.random() * 300, max: 680, size: 0.05 + Math.random() * 0.06,
+        color: Math.random() < 0.5 ? '#ffd166' : '#ff7b3a', rot: 0, vr: 0,
+      });
+    }
+    for (let i = 0; i < 10 * scale; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = 2 + Math.random() * 4;
+      this.addParticle({
+        kind: 'debris', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        life: 700, max: 700, size: 0.07 + Math.random() * 0.07, color: '#3a3330', rot: Math.random() * 6,
+        vr: (Math.random() - 0.5) * 20,
+      });
+    }
+    for (let i = 0; i < 12 * scale; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = 0.4 + Math.random() * 1.4;
+      this.addParticle({
+        kind: 'smoke', x: x + Math.cos(a) * 0.4, y: y + Math.sin(a) * 0.4, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 0.2,
+        life: 1100 + Math.random() * 600, max: 1700, size: (0.5 + Math.random() * 0.5) * scale, color: '#3b3d42',
+        rot: 0, vr: 0,
+      });
+    }
   }
 
   /** 죽은 좀비 자리에 핏자국을 남긴다(마지막으로 그린 위치 기준). */
@@ -206,9 +310,9 @@ export class Renderer {
     if (this.blood.length > MAX_BLOOD) this.blood.shift();
   }
 
-  /** 부머 폭발: 반경 2타일 원이 퍼지며 사라진다. */
+  /** 부머 폭발: 바주카포보다 조금 작은 폭발 + 핏자국 */
   addExplosion(x: number, y: number, now: number): void {
-    this.explosions.push({ x, y, at: now });
+    this.addBlast(x, y, now, 0.75);
     this.blood.push({ x, y, r: 0.9, rot: 0 });
   }
 
@@ -220,18 +324,15 @@ export class Renderer {
   /** 도감용: 좀비 종류 한 마리를 작은 캔버스에 그린다(스프라이트를 아직 못 불러왔으면 불러온 뒤 그린다). */
   drawZombieIcon(canvas: HTMLCanvasElement, type: number): void {
     void this.ready.then(() => {
-      const img = this.sprites!.zombie;
+      const img = this.sprites!.zombies[type] ?? this.sprites!.zombies[0];
       const g = canvas.getContext('2d')!;
-      const style = ZOMBIE_STYLES[type] ?? ZOMBIE_STYLES[0];
-      const size = Math.min(canvas.width, canvas.height) * 0.5 * Math.min(style.scale, 1.3);
       g.clearRect(0, 0, canvas.width, canvas.height);
       g.save();
       g.translate(canvas.width / 2, canvas.height / 2);
-      g.rotate(-Math.PI / 2); // 위를 보게
-      g.filter = style.filter;
+      g.rotate(-Math.PI / 2); // 위를 보게(돌린 뒤에는 그림 가로가 캔버스 세로)
       g.imageSmoothingQuality = 'high';
-      const k = size / img.height;
-      g.drawImage(img, -(img.height / 2 - 4) * k, -size / 2, img.width * k, size);
+      const k = Math.min(canvas.height / img.width, canvas.width / img.height) * 0.92;
+      g.drawImage(img, (-img.width / 2) * k, (-img.height / 2) * k, img.width * k, img.height * k);
       g.restore();
     });
   }
@@ -249,7 +350,10 @@ export class Renderer {
   }
 
   clearEffects(): void {
-    this.explosions = [];
+    this.blasts = [];
+    this.particles = [];
+    this.scorches = [];
+    this.flashes = [];
     this.tracers = [];
     this.blood = [];
     this.rings = [];
@@ -274,9 +378,20 @@ export class Renderer {
     ctx.fillStyle = COLORS.background;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
+    const dt = this.lastDrawAt ? Math.min(50, Math.max(0, now - this.lastDrawAt)) : 0;
+    this.lastDrawAt = now;
+    // 폭발 화면 흔들림: 처음 세게, 금방 잦아든다
+    let shx = 0;
+    let shy = 0;
+    if (now < this.shake.until) {
+      const k = (this.shake.until - now) / this.shake.dur;
+      const amp = this.shake.amp * k * k * cam.scale * dpr;
+      shx = (Math.random() * 2 - 1) * amp;
+      shy = (Math.random() * 2 - 1) * amp;
+    }
     // 월드 → 화면 변환: 카메라 위치가 화면 중앙에 오도록
     const s = cam.scale * dpr;
-    ctx.setTransform(s, 0, 0, s, (this.cssW / 2 - cam.x * cam.scale) * dpr, (this.cssH / 2 - cam.y * cam.scale) * dpr);
+    ctx.setTransform(s, 0, 0, s, (this.cssW / 2 - cam.x * cam.scale) * dpr + shx, (this.cssH / 2 - cam.y * cam.scale) * dpr + shy);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
@@ -286,15 +401,26 @@ export class Renderer {
     const exit = this.map && f.exitIndex >= 0 ? this.map.exits[f.exitIndex] : undefined;
     if (exit) this.drawOpenExit(exit, now);
 
-    // 핏자국(바닥에 남는 그림)
+    // 핏자국·그을음(바닥에 남는 그림)
     ctx.fillStyle = 'rgba(120, 20, 20, 0.55)';
     for (const b of this.blood) {
       ctx.beginPath();
       ctx.ellipse(b.x, b.y, b.r, b.r * 0.7, b.rot, 0, Math.PI * 2);
       ctx.fill();
     }
+    for (const sc of this.scorches) {
+      const grad = ctx.createRadialGradient(sc.x, sc.y, 0, sc.x, sc.y, sc.r);
+      grad.addColorStop(0, 'rgba(10, 8, 6, 0.75)');
+      grad.addColorStop(0.6, 'rgba(25, 18, 12, 0.45)');
+      grad.addColorStop(1, 'rgba(25, 18, 12, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(sc.x, sc.y, sc.r, sc.r * 0.85, sc.rot, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     this.drawBarricades(f.barricades);
+    if (f.ghost) this.drawGhost(f.ghost, now);
     for (const it of f.items) this.drawItem(it, now);
 
     // 화면 밖 좀비는 건너뛴다(수백 마리일 수 있으므로).
@@ -324,7 +450,12 @@ export class Renderer {
       ctx.fill();
     }
 
+    this.updateParticles(dt);
+    this.drawParticles();
     this.drawEffects(now);
+
+    // 조명: 화면 전체를 어둡게 하고 사람 주변·손전등·탈출구·폭발 빛이 닿는 곳만 밝게
+    this.drawLighting(cam, f, exit, dpr, shx, shy, now);
 
     // 여기부터 화면 좌표계(글자 크기가 확대와 무관하게 일정)
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -378,6 +509,24 @@ export class Renderer {
     }
   }
 
+  /** 설치 모드의 미리보기 바리케이드: 반투명 상자 + 초록(세울 수 있음)/빨강(없음) 테두리가 숨 쉬듯 깜빡인다 */
+  private drawGhost(gh: { tx: number; ty: number; ok: boolean }, now: number): void {
+    const ctx = this.ctx;
+    const crate = this.sprites?.crate;
+    const pulse = 0.55 + 0.25 * Math.sin(now / 160);
+    ctx.save();
+    ctx.globalAlpha = 0.5;
+    if (crate) ctx.drawImage(crate, gh.tx + 0.04, gh.ty + 0.04, 0.92, 0.92);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = gh.ok ? `rgba(89, 214, 138, ${0.25 * pulse})` : `rgba(229, 72, 77, ${0.3 * pulse})`;
+    ctx.fillRect(gh.tx, gh.ty, 1, 1);
+    ctx.strokeStyle = gh.ok ? `rgba(120, 255, 170, ${pulse})` : `rgba(255, 90, 90, ${pulse})`;
+    ctx.lineWidth = 0.07;
+    ctx.setLineDash([0.18, 0.1]);
+    ctx.strokeRect(gh.tx + 0.04, gh.ty + 0.04, 0.92, 0.92);
+    ctx.restore();
+  }
+
   private drawItem(it: ViewItem, now: number): void {
     const ctx = this.ctx;
     const bob = Math.sin(now / 300 + it.id) * 0.05;
@@ -393,19 +542,18 @@ export class Renderer {
     ctx.restore();
   }
 
-  /** 오른쪽(+x)을 보는 그림을 방향 각도만큼 돌려 그린다. pivotX: 그림에서 몸 중심의 가로 위치(px) */
-  private drawSprite(img: HTMLImageElement, x: number, y: number, angle: number, pivotX: number, scale = 1): void {
+  /** 오른쪽(+x)을 보는 그림을 방향 각도만큼 돌려 그린다. (px, py): 그림에서 몸 중심, k: 그림 1px의 타일 크기 */
+  private drawSprite(img: HTMLImageElement, x: number, y: number, angle: number, px: number, py: number, k: number): void {
     const ctx = this.ctx;
-    const k = (SPRITE_TILES * scale) / img.height; // 그림 px → 타일
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    ctx.drawImage(img, -pivotX * k, -img.height * k / 2, img.width * k, img.height * k);
+    ctx.drawImage(img, -px * k, -py * k, img.width * k, img.height * k);
     ctx.restore();
   }
 
   private drawZombie(z: ViewZombie, flash: boolean, now: number): void {
-    const img = this.sprites?.zombie;
+    const img = this.sprites?.zombies[z.type] ?? this.sprites?.zombies[0];
     if (!img) return;
     const ctx = this.ctx;
     const style = ZOMBIE_STYLES[z.type] ?? ZOMBIE_STYLES[0];
@@ -431,11 +579,13 @@ export class Renderer {
         ctx.fill();
       }
     }
+    // 발밑 그림자
+    drawShadow(ctx, z.x, z.y, 0.34 * style.scale);
     // 맞은 직후에는 밝게 번쩍인다. 돌진 준비 중에는 떨린다.
     const shake = z.f & 2 ? Math.sin(now / 25) * 0.04 : 0;
-    ctx.filter = flash ? 'brightness(2.2) saturate(0.4)' : style.filter;
-    // 좀비 그림은 몸이 왼쪽, 내민 팔이 오른쪽이라 몸 중심은 그림 높이의 절반 지점쯤이다.
-    this.drawSprite(img, z.x + shake, z.y, z.a, img.height / 2 - 4, style.scale);
+    if (flash) ctx.filter = 'brightness(2.2) saturate(0.4)';
+    // 그림의 세로 폭(팔·다리 포함)이 ZOMBIE_TILES × scale 타일이 되게
+    this.drawSprite(img, z.x + shake, z.y, z.a, style.px, style.py, (ZOMBIE_TILES * style.scale) / style.span);
     ctx.filter = 'none';
   }
 
@@ -467,18 +617,22 @@ export class Renderer {
       }
     }
     if (!img) return;
+    if (p.s !== 'I') drawShadow(ctx, p.x, p.y, 0.36);
     ctx.globalAlpha = p.s === 'A' ? 1 : 0.55;
     if (p.s === 'I') ctx.filter = 'grayscale(1) brightness(0.7)';
-    // 캐릭터 그림은 머리(몸)가 왼쪽, 총이 오른쪽으로 나와 있어 몸 중심 = 그림 높이의 절반 지점
-    this.drawSprite(img, p.x, p.y, p.a, img.height / 2);
-    // 손에 든 총: 총마다 모양이 다르다(그림 위에 코드로 덧그림)
+    // 생존자 그림: 몸 중심(px, py)이 캐릭터 위치에 오게 돌려 그린다
+    const m = SURVIVOR_META[color % 8];
+    const k = 1 / SURVIVOR_PX_PER_TILE;
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.a);
+    ctx.drawImage(img, -m.px * k, -m.py * k, img.width * k, img.height * k);
+    // 손에 든 총: 총마다 모양이 다르다(그림 위에 코드로 덧그림). drawGun의 손 자리(0.25, 0.18)를 그림의 두 손 가운데로 옮긴다
     if (p.s !== 'I') {
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.a);
+      ctx.translate((m.hx - m.px) * k - 0.25, (m.hy - m.py) * k - 0.18);
       drawGun(ctx, p.g);
-      ctx.restore();
     }
+    ctx.restore();
     ctx.filter = 'none';
     ctx.globalAlpha = 1;
   }
@@ -488,33 +642,78 @@ export class Renderer {
     // 탄 궤적: 쏜 지점에서 맞은 곳(또는 벽·사거리 끝)까지 짧게 번쩍인다.
     this.tracers = this.tracers.filter((t) => now - t.at < TRACER_MS);
     ctx.lineCap = 'round';
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter'; // 빛나는 것들은 더해서 밝게
     for (const t of this.tracers) {
       const k = 1 - (now - t.at) / TRACER_MS;
-      ctx.strokeStyle = `rgba(255, 230, 150, ${0.85 * k})`;
-      ctx.lineWidth = 0.06;
+      const len = Math.hypot(t.x2 - t.x1, t.y2 - t.y1) || 1;
+      const dx = (t.x2 - t.x1) / len;
+      const dy = (t.y2 - t.y1) / len;
+      // 탄 궤적: 바깥 번짐 + 밝은 심
+      ctx.strokeStyle = `rgba(255, 170, 60, ${0.35 * k})`;
+      ctx.lineWidth = 0.16;
       ctx.beginPath();
-      ctx.moveTo(t.x1, t.y1);
+      ctx.moveTo(t.x1 + dx * 0.5, t.y1 + dy * 0.5);
       ctx.lineTo(t.x2, t.y2);
       ctx.stroke();
-      ctx.fillStyle = `rgba(255, 210, 90, ${k})`;
-      ctx.beginPath();
-      ctx.arc(t.x1 + (t.x2 - t.x1) * 0.04, t.y1 + (t.y2 - t.y1) * 0.04, 0.12 * k + 0.04, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    for (const [id, at] of this.hitAt) if (now - at > HIT_FLASH_MS) this.hitAt.delete(id);
-
-    // 부머 폭발: 0.4초 동안 반경 2타일까지 퍼지는 원
-    this.explosions = this.explosions.filter((e) => now - e.at < 400);
-    for (const e of this.explosions) {
-      const k = (now - e.at) / 400;
-      ctx.fillStyle = `rgba(255, 170, 60, ${0.55 * (1 - k)})`;
-      ctx.beginPath();
-      ctx.arc(e.x, e.y, 0.4 + 1.6 * k, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = `rgba(255, 240, 200, ${0.8 * (1 - k)})`;
-      ctx.lineWidth = 0.08;
+      ctx.strokeStyle = `rgba(255, 245, 210, ${0.95 * k})`;
+      ctx.lineWidth = 0.05;
       ctx.stroke();
+      // 총구 화염: 별 모양 + 둥근 빛
+      const mx = t.x1 + dx * 0.62;
+      const my = t.y1 + dy * 0.62;
+      const glow = ctx.createRadialGradient(mx, my, 0, mx, my, 0.55 * k + 0.1);
+      glow.addColorStop(0, `rgba(255, 250, 220, ${k})`);
+      glow.addColorStop(0.4, `rgba(255, 190, 70, ${0.8 * k})`);
+      glow.addColorStop(1, 'rgba(255, 120, 30, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(mx, my, 0.55 * k + 0.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = `rgba(255, 230, 150, ${k})`;
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = Math.atan2(dy, dx) + (i * Math.PI) / 4;
+        const r = (i % 2 === 0 ? 0.42 : 0.14) * (0.6 + 0.4 * k) * (i === 0 ? 1.5 : 1);
+        ctx.lineTo(mx + Math.cos(a) * r, my + Math.sin(a) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
     }
+    // 폭발: 섬광 → 불덩이 → 충격파 고리
+    this.blasts = this.blasts.filter((b) => now - b.at < 800);
+    for (const b of this.blasts) {
+      const t = now - b.at;
+      if (t < 120) {
+        ctx.fillStyle = `rgba(255, 250, 225, ${1 - t / 120})`;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, 3.2 * b.scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (t < 600) {
+        const k = t / 600;
+        const r = b.scale * (0.6 + 2.1 * (1 - (1 - k) * (1 - k)));
+        const fire = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, r);
+        fire.addColorStop(0, `rgba(255, 255, 230, ${1 - k})`);
+        fire.addColorStop(0.25, `rgba(255, 210, 90, ${0.95 * (1 - k)})`);
+        fire.addColorStop(0.6, `rgba(255, 110, 30, ${0.75 * (1 - k)})`);
+        fire.addColorStop(1, 'rgba(160, 30, 10, 0)');
+        ctx.fillStyle = fire;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (t < 750) {
+        const k = t / 750;
+        ctx.strokeStyle = `rgba(255, 225, 170, ${0.85 * (1 - k)})`;
+        ctx.lineWidth = 0.28 * (1 - k) + 0.03;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.scale * (0.5 + 3.3 * (1 - (1 - k) * (1 - k))), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    for (const [id, at] of this.hitAt) if (now - at > HIT_FLASH_MS) this.hitAt.delete(id);
 
     // 퍼지는 고리: 0.6초
     this.rings = this.rings.filter((r) => now - r.at < 600);
@@ -526,6 +725,121 @@ export class Renderer {
       ctx.arc(r.x, r.y, 0.3 + r.radius * k, 0, Math.PI * 2);
       ctx.stroke();
     }
+  }
+
+  private updateParticles(dt: number): void {
+    const sec = dt / 1000;
+    for (const pt of this.particles) {
+      pt.life -= dt;
+      pt.x += pt.vx * sec;
+      pt.y += pt.vy * sec;
+      pt.rot += pt.vr * sec;
+      // 종류별로 느려지는 정도가 다르다(연기는 천천히 퍼지고, 탄피·파편은 바닥에서 금방 멈춘다)
+      const drag = pt.kind === 'smoke' ? 0.9 : pt.kind === 'spark' ? 0.86 : 0.8;
+      const f = Math.pow(drag, dt / 16);
+      pt.vx *= f;
+      pt.vy *= f;
+      if (pt.kind === 'smoke') pt.size += 0.6 * sec;
+    }
+    this.particles = this.particles.filter((pt) => pt.life > 0);
+  }
+
+  private drawParticles(): void {
+    const ctx = this.ctx;
+    for (const pt of this.particles) {
+      const k = Math.max(0, pt.life / pt.max);
+      if (pt.kind === 'smoke') {
+        ctx.fillStyle = withAlpha(pt.color, 0.45 * k);
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (pt.kind === 'casing' || pt.kind === 'debris') {
+        ctx.save();
+        ctx.translate(pt.x, pt.y);
+        ctx.rotate(pt.rot);
+        ctx.globalAlpha = Math.min(1, k * 2);
+        ctx.fillStyle = pt.color;
+        ctx.fillRect(-pt.size, -pt.size / 2, pt.size * 2, pt.size);
+        ctx.restore();
+      } else if (pt.kind === 'blood') {
+        ctx.fillStyle = withAlpha(pt.color, 0.9 * k);
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // 불꽃: 움직이는 방향으로 늘어난 빛줄기
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = withAlpha(pt.color, k);
+        ctx.lineWidth = pt.size;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(pt.x, pt.y);
+        ctx.lineTo(pt.x - pt.vx * 0.03, pt.y - pt.vy * 0.03);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }
+
+  /**
+   * 조명 층: 화면 크기 캔버스를 어둡게 칠하고, 빛이 닿는 곳(살아 있는 사람 주변, 바라보는 쪽 손전등 부채꼴,
+   * 열린 탈출구, 총구 화염·폭발)만 지운 뒤 화면 위에 덮는다. 표지 그림처럼 어두운 창고에 빛 웅덩이가 생긴다.
+   */
+  private drawLighting(cam: Camera, f: Frame, exit: [number, number, number, number] | undefined, dpr: number, shx: number, shy: number, now: number): void {
+    const W = this.canvas.width;
+    const H = this.canvas.height;
+    if (W === 0 || H === 0) return;
+    const L = this.lightLayer;
+    if (L.width !== W || L.height !== H) {
+      L.width = W;
+      L.height = H;
+    }
+    const g = L.getContext('2d')!;
+    const unit = cam.scale * dpr;
+    const px = (x: number) => (x - cam.x) * unit + (this.cssW / 2) * dpr + shx;
+    const py = (y: number) => (y - cam.y) * unit + (this.cssH / 2) * dpr + shy;
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = 'rgba(4, 6, 12, 0.58)';
+    g.fillRect(0, 0, W, H);
+    g.globalCompositeOperation = 'destination-out';
+    const hole = (x: number, y: number, r: number, strength: number) => {
+      const grad = g.createRadialGradient(px(x), py(y), 0, px(x), py(y), r * unit);
+      grad.addColorStop(0, `rgba(0,0,0,${strength})`);
+      grad.addColorStop(0.55, `rgba(0,0,0,${strength * 0.75})`);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(px(x), py(y), r * unit, 0, Math.PI * 2);
+      g.fill();
+    };
+    for (const p of f.players) {
+      if (p.s !== 'A' && p.s !== 'D') continue;
+      hole(p.x, p.y, 4.2, 1);
+      // 손전등: 바라보는 쪽으로 길게 뻗는 부채꼴
+      const len = 10 * unit;
+      const spread = 0.45;
+      const cone = g.createRadialGradient(px(p.x), py(p.y), unit * 0.5, px(p.x), py(p.y), len);
+      cone.addColorStop(0, 'rgba(0,0,0,0.95)');
+      cone.addColorStop(0.7, 'rgba(0,0,0,0.6)');
+      cone.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = cone;
+      g.beginPath();
+      g.moveTo(px(p.x), py(p.y));
+      g.arc(px(p.x), py(p.y), len, p.a - spread, p.a + spread);
+      g.closePath();
+      g.fill();
+    }
+    if (exit) hole(exit[0] + exit[2] / 2, exit[1] + exit[3] / 2, 4.5, 0.9);
+    this.flashes = this.flashes.filter((fl) => now - fl.at < fl.dur);
+    for (const fl of this.flashes) hole(fl.x, fl.y, fl.radius, 1 - (now - fl.at) / fl.dur);
+    // 쓰러진 사람도 살짝 보이게
+    for (const p of f.players) if (p.s === 'I') hole(p.x, p.y, 1.6, 0.6);
+    this.ctx.save();
+    this.ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.ctx.drawImage(L, 0, 0);
+    this.ctx.restore();
   }
 
   // ---------------------------------------------------------------- 화면 좌표계 그림
@@ -669,6 +983,33 @@ export class Renderer {
 }
 
 // ---------------------------------------------------------------- 공용 도형
+
+const MAX_PARTICLES = 400;
+
+interface Particle {
+  kind: 'spark' | 'smoke' | 'debris' | 'casing' | 'blood';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  life: number;
+  max: number;
+  size: number;
+  color: string;
+  rot: number;
+  vr: number;
+}
+
+/** 발밑 그림자(빛이 위에서 비치는 느낌으로 살짝 아래·오른쪽에) */
+function drawShadow(g: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  const grad = g.createRadialGradient(x + 0.05, y + 0.1, 0, x + 0.05, y + 0.1, r * 1.25);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 0.45)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  g.fillStyle = grad;
+  g.beginPath();
+  g.ellipse(x + 0.05, y + 0.1, r * 1.25, r, 0, 0, Math.PI * 2);
+  g.fill();
+}
 
 /**
  * 손에 든 총(캐릭터 기준 좌표, +x가 바라보는 방향, 단위 타일). 캐릭터 그림의 손은 몸 중심에서 앞으로 약 0.25, 오른쪽으로 약 0.18.
@@ -958,6 +1299,62 @@ function buildMapLayer(map: MapView, sprites: Sprites): HTMLCanvasElement {
   g.fillStyle = COLORS.floorShade; // 어두운 분위기
   g.fillRect(0, 0, layer.width, layer.height);
 
+  // 1-1) 바닥 장식: 기름 얼룩, 흩어진 종이, 금(좌표 해시로 매번 같은 자리에)
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      if (at(x, y) === '#') continue;
+      const v = ((x * 2654435761) ^ (y * 40503)) >>> 0;
+      const cx = (x + 0.2 + ((v >> 4) % 60) / 100) * T;
+      const cy = (y + 0.2 + ((v >> 10) % 60) / 100) * T;
+      if (v % 23 === 0) {
+        g.fillStyle = 'rgba(8, 8, 10, 0.32)';
+        g.beginPath();
+        g.ellipse(cx, cy, T * 0.45, T * 0.3, (v % 7) * 0.5, 0, Math.PI * 2);
+        g.fill();
+      } else if (v % 29 === 1) {
+        g.save();
+        g.translate(cx, cy);
+        g.rotate((v % 13) * 0.4);
+        g.fillStyle = 'rgba(225, 222, 210, 0.55)';
+        g.fillRect(-T * 0.16, -T * 0.21, T * 0.32, T * 0.42);
+        g.fillStyle = 'rgba(120, 120, 120, 0.4)';
+        for (let k = 0; k < 4; k++) g.fillRect(-T * 0.11, -T * 0.14 + k * T * 0.08, T * 0.22, T * 0.02);
+        g.restore();
+      } else if (v % 37 === 2) {
+        g.strokeStyle = 'rgba(10, 10, 12, 0.4)';
+        g.lineWidth = Math.max(1, T * 0.02);
+        g.beginPath();
+        g.moveTo(cx - T * 0.3, cy - T * 0.1);
+        g.lineTo(cx - T * 0.05, cy + T * 0.05);
+        g.lineTo(cx + T * 0.1, cy - T * 0.05);
+        g.lineTo(cx + T * 0.35, cy + T * 0.15);
+        g.stroke();
+      }
+    }
+  }
+
+  // 1-2) 벽 그림자: 벽 바로 아래·오른쪽 바닥을 어둡게(벽에 높이가 있는 것처럼)
+  const sh = T * 0.42;
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      if (at(x, y) === '#') continue;
+      if (at(x, y - 1) === '#') {
+        const grad = g.createLinearGradient(0, y * T, 0, y * T + sh);
+        grad.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        g.fillStyle = grad;
+        g.fillRect(x * T, y * T, T, sh);
+      }
+      if (at(x - 1, y) === '#') {
+        const grad = g.createLinearGradient(x * T, 0, x * T + sh * 0.7, 0);
+        grad.addColorStop(0, 'rgba(0, 0, 0, 0.38)');
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        g.fillStyle = grad;
+        g.fillRect(x * T, y * T, sh * 0.7, T);
+      }
+    }
+  }
+
   // 2) 시작 지점
   for (let y = 0; y < map.h; y++) {
     for (let x = 0; x < map.w; x++) {
@@ -974,11 +1371,22 @@ function buildMapLayer(map: MapView, sprites: Sprites): HTMLCanvasElement {
     for (let x = 0; x < map.w; x++) {
       if (at(x, y) !== '#') continue;
       if (!wallTiles[y * map.w + x]) {
+        // 화물: 아래·오른쪽으로 그림자를 깔고 상자
+        g.fillStyle = 'rgba(0, 0, 0, 0.4)';
+        g.fillRect(x * T + T * 0.12, y * T + T * 0.14, T, T);
         g.drawImage(sprites.crate, x * T, y * T, T, T);
         continue;
       }
-      g.fillStyle = COLORS.wall;
+      // 벽: 위가 밝고 아래가 어두운 철판(입체감) + 가는 이음매
+      const wall = g.createLinearGradient(0, y * T, 0, (y + 1) * T);
+      wall.addColorStop(0, '#565b66');
+      wall.addColorStop(1, '#33363e');
+      g.fillStyle = wall;
       g.fillRect(x * T, y * T, T, T);
+      g.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      g.fillRect(x * T, y * T, T, Math.max(1, T * 0.06));
+      g.fillStyle = 'rgba(0, 0, 0, 0.25)';
+      g.fillRect(x * T + T * 0.49, y * T, Math.max(1, T * 0.03), T);
       // 바닥과 맞닿은 면에만 주황 테두리
       g.fillStyle = COLORS.wallEdge;
       if (at(x, y - 1) !== '#') g.fillRect(x * T, y * T, T, edge);

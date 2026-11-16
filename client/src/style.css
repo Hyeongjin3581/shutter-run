@@ -276,7 +276,7 @@ body.in-game .brand {
   display: block;
   width: 30px;
   height: 30px;
-  background: url(/assets/kenney/player1.png) center / contain no-repeat;
+  background: url(/assets/art/survivors/s1.png) center / contain no-repeat;
   transform: rotate(-90deg);
 }
 
@@ -821,6 +821,89 @@ body.in-game .page {
   font-size: 14px;
   pointer-events: none;
   text-shadow: 0 1px 2px #000;
+}
+
+.hud-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* 일시정지 버튼(방장): HUD는 클릭을 통과시키지만 이 버튼만 누를 수 있다 */
+.pause-btn {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  pointer-events: auto;
+  background: rgba(20, 22, 28, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+}
+
+.pause-btn i {
+  display: block;
+  width: 5px;
+  height: 14px;
+  background: var(--text);
+  border-radius: 1px;
+}
+
+.pause-menu {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(5, 6, 9, 0.6);
+  backdrop-filter: blur(2px);
+  border-radius: 8px;
+}
+
+.pause-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 300px;
+  padding: 22px 26px;
+  text-align: center;
+  background: linear-gradient(180deg, var(--panel-2), var(--panel));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+}
+
+.pause-card h2 {
+  font-size: 26px;
+  letter-spacing: 0.05em;
+  color: var(--amber);
+}
+
+.pause-card p {
+  margin: 0;
+}
+
+.pause-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.build-hint {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1b1405;
+  background: rgba(240, 180, 60, 0.92);
+  border-radius: 999px;
+  pointer-events: none;
 }
 
 #hud-time {

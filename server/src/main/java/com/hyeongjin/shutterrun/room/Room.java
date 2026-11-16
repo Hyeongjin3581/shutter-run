@@ -91,6 +91,8 @@ public final class Room {
 	private int hostId;
 	private int nextPlayerId = 1;
 	private boolean lobbyDirty;
+	/** 방장이 일시정지했는가. 멈춘 동안은 world.step을 부르지 않고 시작 틱을 한 틱씩 미뤄 라운드 시각도 멈춘다 */
+	private boolean paused;
 	private long emptySinceTick = 0;
 	private int consecutiveFailures;
 	private final Set<Player> profileDirty = new HashSet<>();
@@ -199,9 +201,13 @@ public final class Room {
 			updatePhase();
 			List<GameEvent> events = List.of();
 			if (phase == RoomPhase.PLAYING) {
-				world.step(roundTime());
-				events = world.drainEvents();
-				applyEvents(events);
+				if (paused) {
+					playStartTick++; // 라운드 시각(roundTime)이 그대로 머문다
+				} else {
+					world.step(roundTime());
+					events = world.drainEvents();
+					applyEvents(events);
+				}
 			}
 			if (lobbyDirty) {
 				broadcast(lobbyMessage());
@@ -249,6 +255,8 @@ public final class Room {
 				case Command.SelectMap m -> handleMap(m);
 				case Command.Build b -> handleBuild(b);
 				case Command.Chat c -> handleChat(c);
+				case Command.Pause pz -> handlePause(pz);
+				case Command.Abort ab -> handleAbort(ab);
 			}
 		}
 	}
@@ -452,11 +460,55 @@ public final class Room {
 		if (h == null || !h.isTargetable()) {
 			return;
 		}
+		if (paused) {
+			return;
+		}
 		if (h.barricades() <= 0) {
 			send(p.conn, new ServerMessage.ErrorMessage("NO_BARRICADE", "바리케이드가 없습니다 — 좀비가 떨어뜨린 것을 주우세요"));
-		} else if (!world.placeBarricade(p.id)) {
-			send(p.conn, new ServerMessage.ErrorMessage("BUILD_BLOCKED", "그 자리에는 세울 수 없습니다"));
+			return;
 		}
+		boolean placed = b.tx() == null || b.ty() == null ? world.placeBarricade(p.id)
+				: world.placeBarricadeAt(p.id, b.tx(), b.ty());
+		if (!placed) {
+			send(p.conn, new ServerMessage.ErrorMessage("BUILD_BLOCKED",
+					"그 자리에는 세울 수 없습니다(내 위치에서 " + (int) Rules.BARRICADE_BUILD_RANGE + "칸 안의 빈 바닥만)"));
+		}
+	}
+
+	/** 일시정지·재개: 방장만, 게임 중(PLAYING)에만. 멈춘 동안 모두에게 스냅숏 pa=true가 간다 */
+	private void handlePause(Command.Pause pz) {
+		Player p = findByConn(pz.conn());
+		if (p == null) {
+			return;
+		}
+		if (p.id != hostId) {
+			send(p.conn, new ServerMessage.ErrorMessage("NOT_HOST", "방장만 게임을 멈출 수 있습니다"));
+			return;
+		}
+		if (phase != RoomPhase.PLAYING || paused == pz.on()) {
+			return;
+		}
+		paused = pz.on();
+		if (!paused) {
+			// 멈춘 동안 눌러 둔 방향·방아쇠가 다시 시작하자마자 반영되지 않게 모두 놓는다
+			for (Human h : world.humans()) {
+				world.stop(h.playerId());
+			}
+		}
+		systemChat(paused ? p.name + "님이 게임을 멈췄습니다" : p.name + "님이 게임을 다시 시작했습니다");
+	}
+
+	/** 이번 판 그만두기: 방장만. 결과(시간 초과 처리) 뒤 모두 대기실로 */
+	private void handleAbort(Command.Abort ab) {
+		Player p = findByConn(ab.conn());
+		if (p == null || p.id != hostId) {
+			return;
+		}
+		if (phase != RoomPhase.PLAYING && phase != RoomPhase.COUNTDOWN) {
+			return;
+		}
+		systemChat(p.name + "님이 이번 판을 끝냈습니다");
+		endRound();
 	}
 
 	/** 맵은 방장만, 대기실에서만 바꿀 수 있다. 바꾸면 그 맵으로 게임 상태를 새로 만든다. */
@@ -600,6 +652,7 @@ public final class Room {
 			anyEscaped |= h.isEscaped();
 			rows.add(new ServerMessage.ResultPlayer(p.id, p.name, outcome, p.kills, p.earned));
 		}
+		paused = false;
 		broadcast(new ServerMessage.Result(anyEscaped ? "HUMANS" : "ZOMBIES", rows));
 		world.clear();
 		phase = RoomPhase.RESULT;
@@ -623,6 +676,7 @@ public final class Room {
 		}
 		if (hostRemoved) {
 			hostId = pickNextHost();
+			paused = false; // 멈춘 방장이 나가 버리면 아무도 풀 수 없으므로 다시 시작한다
 		}
 	}
 
@@ -757,7 +811,7 @@ public final class Room {
 			sp.add(round2(s.y()));
 		}
 		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(time), world.wave(), world.isExitOpen(),
-				world.isExitOpen() ? world.exitIndex() : -1, list, z, it, b, sp);
+				world.isExitOpen() ? world.exitIndex() : -1, paused, list, z, it, b, sp);
 	}
 
 	/** 전송량을 줄이기 위해 소수 둘째 자리까지만 보낸다(설계 문서 5.2). */
