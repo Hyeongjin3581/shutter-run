@@ -531,6 +531,32 @@ body.in-game .brand {
   border-color: #6b6f7a;
 }
 
+.skin {
+  position: relative;
+}
+
+/* 아직 안 산 스킨: 흐리게 + 오른쪽 위 가격표 */
+.skin.locked i {
+  filter: grayscale(0.7) brightness(0.7);
+}
+
+.skin.locked span {
+  color: var(--muted);
+}
+
+.skin-price {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: rgba(240, 180, 60, 0.18);
+  color: var(--amber);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 800;
+}
+
 .skin.on {
   border-color: var(--amber);
   box-shadow: 0 0 0 1px var(--amber), 0 0 14px rgba(240, 180, 60, 0.25);

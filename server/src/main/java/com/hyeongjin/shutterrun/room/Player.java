@@ -4,6 +4,7 @@ import java.util.EnumSet;
 import java.util.List;
 
 import com.hyeongjin.shutterrun.game.Gun;
+import com.hyeongjin.shutterrun.game.Rules;
 import com.hyeongjin.shutterrun.profile.ProfileData;
 
 /**
@@ -19,8 +20,10 @@ final class Player {
 	final String token;
 	/** 플레이어 색 번호(0~7). 방에 있는 사람끼리 겹치지 않게 입장할 때 정한다. 화면의 캐릭터·이름표·화면 밖 표시에 쓴다. */
 	final int color;
-	/** 캐릭터 그림 번호(0~7). 사람이 고르며 겹쳐도 된다(구분은 색 고리·이름표로). 처음에는 색 번호와 같다 */
+	/** 캐릭터 그림 번호(0~7). 사람이 고르며 겹쳐도 된다(구분은 색 고리·이름표로). 처음에는 무료 스킨 중 하나(색 번호 % 4) */
 	int skin;
+	/** 산 유료 스킨(비트 묶음, 프로필에 저장) */
+	int ownedSkins;
 	Role role = Role.HUMAN;
 
 	/** 현재 접속. 연결이 끊긴 동안은 null */
@@ -48,10 +51,11 @@ final class Player {
 		this.name = name;
 		this.token = token;
 		this.color = color;
-		this.skin = color;
+		this.skin = color % Rules.FREE_SKINS;
 		this.conn = conn;
 		this.profileToken = profile.token();
 		this.credits = profile.credits();
+		this.ownedSkins = profile.skins();
 	}
 
 	boolean isConnected() {
@@ -63,6 +67,17 @@ final class Player {
 	}
 
 	ProfileData profile() {
-		return new ProfileData(profileToken, credits);
+		return new ProfileData(profileToken, credits, ownedSkins);
+	}
+
+	/** 쓸 수 있는 스킨인가: 무료이거나 산 것 */
+	boolean ownsSkin(int s) {
+		int price = Rules.skinPrice(s);
+		return price == 0 || (price > 0 && (ownedSkins & (1 << s)) != 0);
+	}
+
+	/** 쓸 수 있는 스킨 번호 전부(무료 포함, 작은 순) */
+	List<Integer> ownedSkinList() {
+		return java.util.stream.IntStream.range(0, Rules.SKIN_COUNT).filter(this::ownsSkin).boxed().toList();
 	}
 }

@@ -275,7 +275,7 @@ public final class Room {
 				}
 				returning.conn = conn;
 				returning.disconnectedAtTick = Player.CONNECTED;
-				if (validSkin(join.skin())) {
+				if (validSkin(join.skin()) && returning.ownsSkin(join.skin())) {
 					returning.skin = join.skin();
 				}
 				world.resetInput(returning.id);
@@ -308,8 +308,8 @@ public final class Room {
 		List<String> taken = players.values().stream().map(p -> p.name).toList();
 		Player player = new Player(nextPlayerId++, Nicknames.uniquify(name.get(), taken),
 				UUID.randomUUID().toString(), freeColor(), conn, profile);
-		if (validSkin(join.skin())) {
-			player.skin = join.skin();
+		if (validSkin(join.skin()) && player.ownsSkin(join.skin())) {
+			player.skin = join.skin(); // 안 산 유료 스킨이면 기본(무료) 스킨 그대로
 		}
 		players.put(player.id, player);
 		if (hostId == 0) {
@@ -327,13 +327,28 @@ public final class Room {
 		return skin != null && skin >= 0 && skin < Rules.SKIN_COUNT;
 	}
 
-	/** 캐릭터 그림 바꾸기: 언제든 된다(능력치와 무관). 대기실 목록으로 모두에게 알린다 */
+	/**
+	 * 캐릭터 그림 바꾸기: 언제든 된다(능력치와 무관). 대기실 목록으로 모두에게 알린다.
+	 * 안 산 유료 스킨이면 크레딧으로 바로 산다(프로필에 저장). 크레딧이 모자라면 SKIN_LOCKED.
+	 */
 	private void handleSkin(Command.Skin sk) {
 		Player p = findByConn(sk.conn());
 		if (p == null || !validSkin(sk.skin()) || p.skin == sk.skin()) {
 			return;
 		}
-		p.skin = sk.skin();
+		int s = sk.skin();
+		if (!p.ownsSkin(s)) {
+			int price = Rules.skinPrice(s);
+			if (p.credits < price) {
+				send(p.conn, new ServerMessage.ErrorMessage("SKIN_LOCKED",
+						"크레딧이 부족합니다 (필요 " + price + ", 보유 " + p.credits + ")"));
+				return;
+			}
+			p.credits -= price;
+			p.ownedSkins |= 1 << s;
+			profileDirty.add(p); // 저장하고 바뀐 크레딧·스킨 목록(me)을 보낸다
+		}
+		p.skin = s;
 		lobbyDirty = true;
 	}
 
@@ -770,7 +785,7 @@ public final class Room {
 	}
 
 	private ServerMessage.Me me(Player p) {
-		return new ServerMessage.Me(p.credits, p.loadoutNames());
+		return new ServerMessage.Me(p.credits, p.loadoutNames(), p.ownedSkinList());
 	}
 
 	/** 방에 있는 사람이 쓰지 않는 가장 작은 색 번호 */

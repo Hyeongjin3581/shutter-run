@@ -196,7 +196,7 @@ export type ServerMsg =
     }
   | { t: 'lobby'; phase: Phase; host: number; difficulty: DifficultyId; map: string; players: LobbyPlayer[] }
   /** loadout: 대기실·관전 중에 사서 다음 판 시작 때 들고 갈 총 */
-  | { t: 'me'; credits: number; loadout: GunId[] }
+  | { t: 'me'; credits: number; loadout: GunId[]; skins?: number[] }
   | Snap
   | GameEventMsg
   | { t: 'result'; winner: 'HUMANS' | 'ZOMBIES'; players: ResultPlayer[] }

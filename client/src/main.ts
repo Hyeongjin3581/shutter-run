@@ -19,7 +19,7 @@ import {
   type Snap,
   type SnapPlayer,
 } from './net/protocol';
-import { playerColor, Renderer, SKIN_NAMES, skinUrl } from './render/renderer';
+import { playerColor, Renderer, SKIN_NAMES, SKIN_ORDER, SKIN_PRICES, skinUrl } from './render/renderer';
 
 // 화면 흐름: 처음 화면(닉네임) → 방 만들기 또는 링크로 입장 → 대기실 → 게임.
 // 방 링크는 /?room=K7QX2M 형태. 쿼리 파라미터라서 서버에 "모든 경로를 index.html로" 설정이 필요 없다(설계 문서 3.1).
@@ -256,25 +256,55 @@ els.createBtn.addEventListener('click', () => void createAndEnter(false, els.cre
 let mySkin = loadSkin() ?? 0;
 
 /** 메인 화면과 대기실의 캐릭터 고르기 칸(같은 목록을 두 곳에 그린다) */
+/** 무료 스킨(0~3번). 서버가 보유 목록(me.skins)을 보내기 전까지는 이것만 가진 것으로 본다 */
+const FREE_SKINS = SKIN_PRICES.map((p, i) => (p === 0 ? i : -1)).filter((i) => i >= 0);
+/** 내가 가진 스킨(무료 포함). 크레딧처럼 프로필에 저장돼 서버가 알려 준다 */
+let ownedSkins = new Set<number>(FREE_SKINS);
+
 function renderSkinPickers(): void {
   for (const box of [els.homeSkins, els.lobbySkins]) {
     box.replaceChildren(
-      ...SKIN_NAMES.map((label, i) => {
+      ...SKIN_ORDER.map((i) => {
+        const label = SKIN_NAMES[i];
+        const owned = ownedSkins.has(i);
+        const price = SKIN_PRICES[i];
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = i === mySkin ? 'skin on' : 'skin';
-        b.title = label;
+        b.className = (i === mySkin ? 'skin on' : 'skin') + (owned ? '' : ' locked');
+        b.title = owned ? label : `${label} — ${price} 크레딧`;
         b.setAttribute('aria-pressed', String(i === mySkin));
         const pic = document.createElement('i');
         pic.style.backgroundImage = `url(${skinUrl(i)})`;
         const name = document.createElement('span');
         name.textContent = label;
         b.append(pic, name);
+        if (!owned) {
+          // 아직 안 산 스킨: 자물쇠와 가격
+          const tagEl = document.createElement('em');
+          tagEl.className = 'skin-price';
+          tagEl.textContent = `🔒 ${price}`;
+          b.append(tagEl);
+        }
         b.addEventListener('click', () => {
-          mySkin = i;
-          saveSkin(i);
-          connection?.skin(i); // 방에 있으면 바로 바뀐다(게임 중에도)
-          renderSkinPickers();
+          if (owned) {
+            mySkin = i;
+            saveSkin(i);
+            connection?.skin(i); // 방에 있으면 바로 바뀐다(게임 중에도)
+            renderSkinPickers();
+            return;
+          }
+          // 안 산 스킨: 크레딧은 서버(프로필)에 있으므로 방에 들어가 있어야 살 수 있다
+          if (!connection) {
+            showNotice(`${label} 스킨은 ${price} 크레딧입니다 — 방에 들어가서 살 수 있습니다`);
+            return;
+          }
+          if (me.credits < price) {
+            showNotice(`크레딧이 부족합니다 (필요 ${price}, 보유 ${me.credits})`);
+            return;
+          }
+          if (window.confirm(`'${label}' 스킨을 ${price} 크레딧에 살까요? (보유 ${me.credits})`)) {
+            connection.skin(i); // 서버가 크레딧을 빼고 보유 목록·대기실 목록을 다시 보내 준다
+          }
         });
         return b;
       }),
@@ -518,8 +548,9 @@ function handleMessage(msg: ServerMsg): void {
         colors.set(p.id, p.color);
         skins.set(p.id, p.skin);
         if (p.id === myId && p.skin !== mySkin) {
-          // 고른 적이 없으면 서버가 정해 준 그림(색 번호와 같은 그림)을 내 선택으로 보여 준다
+          // 서버가 정한 그림(고른 적이 없거나, 아직 안 산 스킨을 기억하고 있었거나, 방금 산 스킨)을 내 선택으로 맞춘다
           mySkin = p.skin;
+          saveSkin(p.skin);
           renderSkinPickers();
         }
       }
@@ -534,7 +565,9 @@ function handleMessage(msg: ServerMsg): void {
     case 'me':
       me.credits = msg.credits;
       me.loadout = msg.loadout ?? [];
+      ownedSkins = new Set(msg.skins ?? FREE_SKINS);
       renderCredits();
+      renderSkinPickers();
       break;
     case 'snap':
       buffer?.push(msg, performance.now());
@@ -723,6 +756,7 @@ function setPhase(next: Phase): void {
     if (phase === 'COUNTDOWN' && prev !== 'COUNTDOWN') {
       renderer.clearEffects();
       els.result.hidden = true;
+      showNotice(null); // 대기실에서 띄운 알림(크레딧 부족 등)이 게임 화면에 남지 않게
     }
     if (phase === 'RESULT') input.enabled = false;
     show('game');

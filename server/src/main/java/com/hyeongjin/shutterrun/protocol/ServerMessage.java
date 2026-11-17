@@ -60,7 +60,8 @@ public sealed interface ServerMessage {
 	}
 
 	/** 나에게만 보내는 내 정보. credits: 크레딧, loadout: 다음 판 시작 때 들고 갈 산 총. 바뀔 때마다 보낸다. */
-	record Me(int credits, List<String> loadout) implements ServerMessage {
+	/** skins: 쓸 수 있는 스킨 번호(무료 0~3 + 산 것) */
+	record Me(int credits, List<String> loadout, List<Integer> skins) implements ServerMessage {
 	}
 
 	/**

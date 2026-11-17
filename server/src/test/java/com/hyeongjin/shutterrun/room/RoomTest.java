@@ -59,22 +59,98 @@ class RoomTest {
 	}
 
 	@Test
-	void 스킨은_입장할_때_고르고_언제든_바꿀_수_있으며_범위_밖이면_무시한다() {
+	void 무료_스킨은_입장할_때_고르고_언제든_바꿀_수_있으며_범위_밖이면_무시한다() {
 		FakeConnection a = new FakeConnection("a");
-		room.offer(new Command.Join(a, "형진", null, ProfileData.fresh(UUID.randomUUID().toString()), 5));
+		room.offer(new Command.Join(a, "형진", null, ProfileData.fresh(UUID.randomUUID().toString()), 2));
 		room.tick();
-		FakeConnection b = join("b", "민수"); // 고르지 않으면 색 번호와 같은 그림
+		FakeConnection b = join("b", "민수"); // 고르지 않으면 무료 스킨(색 번호 % 4)
 		JsonNode lobby = b.last("lobby");
-		assertThat(lobby.get("players").get(0).get("skin").asInt()).isEqualTo(5);
+		assertThat(lobby.get("players").get(0).get("skin").asInt()).isEqualTo(2);
 		assertThat(lobby.get("players").get(1).get("skin").asInt())
-				.isEqualTo(lobby.get("players").get(1).get("color").asInt());
+				.isEqualTo(lobby.get("players").get(1).get("color").asInt() % Rules.FREE_SKINS);
 
-		room.offer(new Command.Skin(b, 6));
+		room.offer(new Command.Skin(b, 3));
 		room.offer(new Command.Skin(a, 99)); // 범위 밖: 그대로
 		room.tick();
 		lobby = a.last("lobby");
-		assertThat(lobby.get("players").get(0).get("skin").asInt()).isEqualTo(5);
-		assertThat(lobby.get("players").get(1).get("skin").asInt()).isEqualTo(6);
+		assertThat(lobby.get("players").get(0).get("skin").asInt()).isEqualTo(2);
+		assertThat(lobby.get("players").get(1).get("skin").asInt()).isEqualTo(3);
+		// 무료 스킨은 처음부터 내 목록에 있다
+		assertThat(a.last("me").get("skins").toString()).isEqualTo("[0,1,2,3]");
+	}
+
+	@Test
+	void 유료_스킨은_크레딧으로_사고_다음_접속에도_남는다() throws Exception {
+		String token = UUID.randomUUID().toString();
+		FakeConnection a = new FakeConnection("a");
+		room.offer(new Command.Join(a, "형진", null, new ProfileData(token, 1000)));
+		room.tick();
+
+		room.offer(new Command.Skin(a, 4)); // 정장 300
+		room.tick();
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(700);
+		assertThat(a.last("me").get("skins").toString()).isEqualTo("[0,1,2,3,4]");
+		assertThat(a.last("lobby").get("players").get(0).get("skin").asInt()).isEqualTo(4);
+
+		// 이미 산 스킨은 다시 골라도 크레딧이 안 줄어든다
+		room.offer(new Command.Skin(a, 0));
+		room.tick();
+		room.offer(new Command.Skin(a, 4));
+		room.tick();
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(700);
+
+		// 프로필에 저장되어 다른 방에서도 쓸 수 있다
+		profiles.shutdown();
+		ProfileData saved = store.find(token).orElseThrow();
+		assertThat(saved.credits()).isEqualTo(700);
+		Room other = new Room("ZZZZZZ", new MessageCodec(), MAP, new ProfileService(store), closedRooms::add);
+		FakeConnection again = new FakeConnection("again");
+		other.offer(new Command.Join(again, "형진", null, saved, 4));
+		other.tick();
+		assertThat(again.last("lobby").get("players").get(0).get("skin").asInt()).isEqualTo(4);
+		assertThat(again.last("me").get("skins").toString()).isEqualTo("[0,1,2,3,4]");
+	}
+
+	@Test
+	void 크레딧이_모자라면_유료_스킨을_못_사고_그대로다() {
+		FakeConnection a = joinWithCredits("a", "형진", 120);
+		int before = a.last("lobby").get("players").get(0).get("skin").asInt();
+
+		room.offer(new Command.Skin(a, 5)); // 여우 소녀 800
+		room.tick();
+
+		assertThat(a.last("error").get("code").asString()).isEqualTo("SKIN_LOCKED");
+		assertThat(a.last("error").get("msg").asString()).contains("800").contains("120");
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(120);
+		assertThat(a.last("lobby").get("players").get(0).get("skin").asInt()).isEqualTo(before);
+	}
+
+	@Test
+	void 안_산_유료_스킨으로_들어오면_무료_스킨이_된다() {
+		FakeConnection a = new FakeConnection("a");
+		room.offer(new Command.Join(a, "형진", null, new ProfileData(UUID.randomUUID().toString(), 5000), 6));
+		room.tick();
+		int skin = a.last("lobby").get("players").get(0).get("skin").asInt();
+		assertThat(skin).isBetween(0, Rules.FREE_SKINS - 1);
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(5000); // 입장만으로는 사지 않는다
+	}
+
+	@Test
+	void 색_번호가_4_이상이어도_기본_스킨은_무료다() {
+		FakeConnection first = join("c0", "사람0");
+		for (int i = 1; i < 8; i++) {
+			join("c" + i, "사람" + i);
+		}
+		JsonNode players = first.last("lobby").get("players");
+		assertThat(players.size()).isEqualTo(8);
+		boolean sawHighColor = false;
+		for (JsonNode p : players) {
+			int color = p.get("color").asInt();
+			sawHighColor |= color >= Rules.FREE_SKINS;
+			assertThat(p.get("skin").asInt()).isEqualTo(color % Rules.FREE_SKINS);
+			assertThat(Rules.skinPrice(p.get("skin").asInt())).isZero();
+		}
+		assertThat(sawHighColor).isTrue();
 	}
 
 	@Test

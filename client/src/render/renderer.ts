@@ -54,6 +54,12 @@ const SURVIVOR_META: SpriteMeta[] = [
 /** 고를 수 있는 캐릭터(스킨) 이름. 번호 = 그림 s(번호+1).png */
 export const SKIN_NAMES = ['조끼', '초록 재킷', '군복', '후드티', '정장', '여우 소녀', '천사', '근육맨'];
 
+/** 스킨 가격(크레딧). 0~3번은 무료, 나머지는 한 번 사면 계속 쓴다(서버 Rules.SKIN_PRICES와 같은 값) */
+export const SKIN_PRICES = [0, 0, 0, 0, 300, 800, 500, 100];
+
+/** 고르기 화면에 보여 주는 순서: 무료 4개 → 싼 것부터(근육맨 · 정장 · 천사 · 여우 소녀) */
+export const SKIN_ORDER = [0, 1, 2, 3, 7, 4, 6, 5];
+
 /** 스킨 그림 주소(대기실 카드·고르기 화면에서도 쓴다) */
 export function skinUrl(skin: number): string {
   return `/assets/art/survivors/s${(((skin % 8) + 8) % 8) + 1}.png`;
@@ -83,6 +89,10 @@ const LIGHT_BY_DIFFICULTY: Record<string, { around: number; cone: number; spread
   HARD: { around: 3.6, cone: 12, spread: 0.62, dark: 0.94 },
   VERY_HARD: { around: 2.7, cone: 9, spread: 0.42, dark: 0.96 },
 };
+
+/** 좀비 시체가 남는 시간(ms)과 최대 수 */
+const CORPSE_MS = 8000;
+const MAX_CORPSES = 60;
 
 /** 한 걸음 주기(왼발·오른발 한 번씩)에 나아가는 거리(타일) */
 const STRIDE_TILES = 0.95;
@@ -154,7 +164,58 @@ export interface Frame {
   difficulty?: string;
 }
 
+/**
+ * 동작별 그림(선택). public/assets/art/poses.json에 있는 것만 불러온다:
+ * { "s1": { "move": {px,py,hx,hy}, "shoot": {...}, ... }, "z3": { "dead": {...} } }
+ * 그림 파일은 survivors/s1_move.png, zombies/z3_dead.png 처럼 '기본 그림 이름_동작'.
+ * 없는 동작은 기본 그림(s1.png 등)과 코드 동작(흔들림·반동·움찔)으로 대신한다.
+ * 생존자 동작: idle(가만히) · move(걷기, idle과 번갈아) · shoot(사격) · hurt(피격) · dead(쓰러짐)
+ * 좀비 동작: idle · move · attack(할퀴기, idle과 번갈아) · hurt · dead(시체로 잠시 남음)
+ */
+type PoseName = 'idle' | 'move' | 'shoot' | 'hurt' | 'dead' | 'attack';
+
+interface PoseFrame {
+  img: HTMLImageElement;
+  /** 몸 중심(그림 px) */
+  px: number;
+  py: number;
+  /** 두 손 가운데(그림 px). 생존자는 여기에 총을 쥐여 준다 */
+  hx: number;
+  hy: number;
+}
+
+type PoseMeta = Record<string, Partial<Record<PoseName, { px: number; py: number; hx?: number; hy?: number }>>>;
+
+async function loadPoses(): Promise<Map<string, PoseFrame>> {
+  const poses = new Map<string, PoseFrame>();
+  let meta: PoseMeta = {};
+  try {
+    const res = await fetch('/assets/art/poses.json', { cache: 'no-cache' });
+    if (res.ok) meta = (await res.json()) as PoseMeta;
+  } catch {
+    return poses; // 동작 그림이 없으면 기본 그림만 쓴다
+  }
+  const jobs: Promise<void>[] = [];
+  for (const [key, frames] of Object.entries(meta)) {
+    const dir = key.startsWith('z') ? ZOMBIE_BASE : SURVIVOR_BASE;
+    for (const [pose, m] of Object.entries(frames ?? {})) {
+      if (!m) continue;
+      jobs.push(
+        loadImage(`${dir}${key}_${pose}.png`)
+          .then((img) => {
+            poses.set(`${key}:${pose}`, { img, px: m.px, py: m.py, hx: m.hx ?? m.px, hy: m.hy ?? m.py });
+          })
+          .catch(() => {}),
+      );
+    }
+  }
+  await Promise.all(jobs);
+  return poses;
+}
+
 interface Sprites {
+  /** 동작별 그림. 키는 's1:move', 'z3:dead' */
+  poses: Map<string, PoseFrame>;
   players: HTMLImageElement[];
   zombies: HTMLImageElement[];
   floors: HTMLImageElement[];
@@ -174,14 +235,15 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 }
 
 async function loadSprites(): Promise<Sprites> {
-  const [players, zombies, floors, crate, barrel] = await Promise.all([
+  const [poses, players, zombies, floors, crate, barrel] = await Promise.all([
+    loadPoses(),
     Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((i) => loadImage(`${SURVIVOR_BASE}s${i}.png`))),
     Promise.all([1, 2, 3, 4, 5, 6, 7].map((i) => loadImage(`${ZOMBIE_BASE}z${i}.png`))),
     Promise.all(FLOOR_FILES.map((f) => loadImage(`${FLOOR_BASE}${f}`))),
     loadImage(`${PROP_BASE}crate.png`),
     loadImage(`${PROP_BASE}barrel.png`),
   ]);
-  return { players, zombies, floors, crate, barrel };
+  return { poses, players, zombies, floors, crate, barrel };
 }
 
 /**
@@ -260,7 +322,9 @@ export class Renderer {
   private lastDrawAt = 0;
   /** 조명 층(화면 크기). 어둡게 칠한 뒤 빛이 닿는 곳만 지운다 */
   private readonly lightLayer = document.createElement('canvas');
-  private readonly lastZombiePos = new Map<number, { x: number; y: number }>();
+  private readonly lastZombiePos = new Map<number, { x: number; y: number; a: number; type: number }>();
+  /** 죽은 좀비의 시체(동작 그림 dead가 있을 때만). 잠시 남았다가 흐려진다 */
+  private corpses: { x: number; y: number; a: number; type: number; at: number }[] = [];
   private sprites: Sprites | null = null;
   private readonly ready: Promise<void>;
   private cssW = 0;
@@ -397,6 +461,34 @@ export class Renderer {
     if (!p) return;
     this.blood.push({ x: p.x, y: p.y, r: 0.3 + Math.random() * 0.2, rot: Math.random() * Math.PI });
     if (this.blood.length > MAX_BLOOD) this.blood.shift();
+    // 쓰러진 모습 그림이 있으면 시체로 잠시 남긴다
+    if (this.sprites?.poses.has(`z${p.type + 1}:dead`)) {
+      this.corpses.push({ x: p.x, y: p.y, a: p.a, type: p.type, at: performance.now() });
+      if (this.corpses.length > MAX_CORPSES) this.corpses.shift();
+    }
+  }
+
+  /** 동작 그림 찾기: 'z3:dead' 같은 키. 없으면 undefined */
+  private pose(key: string, pose: PoseName): PoseFrame | undefined {
+    return this.sprites?.poses.get(`${key}:${pose}`);
+  }
+
+  /** 시체: CORPSE_MS 동안 남고 마지막 1.5초에 흐려진다 */
+  private drawCorpses(now: number): void {
+    const ctx = this.ctx;
+    this.corpses = this.corpses.filter((c) => now - c.at < CORPSE_MS);
+    for (const c of this.corpses) {
+      const fr = this.pose(`z${c.type + 1}`, 'dead');
+      if (!fr) continue;
+      const style = ZOMBIE_STYLES[c.type] ?? ZOMBIE_STYLES[0];
+      const k = (ZOMBIE_TILES * style.scale) / style.span;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (CORPSE_MS - (now - c.at)) / 1500) * 0.95;
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.a);
+      ctx.drawImage(fr.img, -fr.px * k, -fr.py * k, fr.img.width * k, fr.img.height * k);
+      ctx.restore();
+    }
   }
 
   /** 부머 폭발: 바주카포보다 조금 작은 폭발 + 핏자국 */
@@ -439,6 +531,7 @@ export class Renderer {
   }
 
   clearEffects(): void {
+    this.corpses = [];
     this.motions.clear();
     this.recoilAt.clear();
     this.hurtAt.clear();
@@ -514,15 +607,20 @@ export class Renderer {
     this.drawBarricades(f.barricades);
     if (f.ghost) this.drawGhost(f.ghost, now);
     for (const it of f.items) this.drawItem(it, now);
+    this.drawCorpses(now);
 
     // 화면 밖 좀비는 건너뛴다(수백 마리일 수 있으므로).
     const halfW = this.cssW / cam.scale / 2 + 1;
     const halfH = this.cssH / cam.scale / 2 + 1;
     this.lastZombiePos.clear();
+    // 할퀴기 동작: 살아 있는 사람에게 붙어 있는 좀비
+    const targets = f.players.filter((p) => p.s === 'A');
     for (const z of f.zombies) {
-      this.lastZombiePos.set(z.id, { x: z.x, y: z.y });
+      this.lastZombiePos.set(z.id, { x: z.x, y: z.y, a: z.a, type: z.type });
       if (Math.abs(z.x - cam.x) > halfW || Math.abs(z.y - cam.y) > halfH) continue;
-      this.drawZombie(z, now - (this.hitAt.get(z.id) ?? -1e9) < HIT_FLASH_MS, now);
+      const reach = 0.75 * (ZOMBIE_STYLES[z.type]?.scale ?? 1) + 0.35;
+      const near = targets.some((p) => Math.abs(p.x - z.x) < reach && Math.abs(p.y - z.y) < reach && Math.hypot(p.x - z.x, p.y - z.y) < reach);
+      this.drawZombie(z, now - (this.hitAt.get(z.id) ?? -1e9) < HIT_FLASH_MS, now, near);
     }
 
     // 쓰러진 사람 → 산 사람 → 나 순서로 그려 살아 있는 캐릭터가 위에 보이게 한다. 탈출한 사람은 맵에서 빠진다.
@@ -679,7 +777,7 @@ export class Renderer {
     return mo;
   }
 
-  private drawZombie(z: ViewZombie, flash: boolean, now: number): void {
+  private drawZombie(z: ViewZombie, flash: boolean, now: number, near = false): void {
     const img = this.sprites?.zombies[z.type] ?? this.sprites?.zombies[0];
     if (!img) return;
     const ctx = this.ctx;
@@ -719,6 +817,11 @@ export class Renderer {
     const sway = Math.sin(mo.phase) * 0.12 * walk + Math.sin(now / 900 + z.id) * 0.03;
     const lurch = Math.sin(mo.phase * 2) * 0.03 * walk;
     const k = (ZOMBIE_TILES * style.scale) / style.span;
+    // 동작 그림 고르기: 맞음 > 할퀴기(가만히와 번갈아) > 걷기(가만히와 번갈아) > 가만히. 그림이 없으면 기본 그림
+    const key = `z${z.type + 1}`;
+    const want: PoseName =
+      hitK > 0.35 ? 'hurt' : near ? (Math.floor(now / 200 + z.id) % 2 ? 'attack' : 'idle') : walk > 0.3 && Math.sin(mo.phase) > 0 ? 'move' : 'idle';
+    const fr = this.pose(key, want) ?? this.pose(key, 'idle');
     ctx.save();
     ctx.translate(z.x + shake, z.y);
     ctx.rotate(z.a);
@@ -726,7 +829,8 @@ export class Renderer {
     if (style.upper) drawLegs(ctx, mo, z.a, style.legs, style.scale, 1.0);
     ctx.rotate(sway + 0.25 * hitK * Math.sin(z.id));
     if (flash) ctx.filter = 'brightness(2.2) saturate(0.4)';
-    ctx.drawImage(img, -style.px * k, -style.py * k, img.width * k, img.height * k);
+    if (fr) ctx.drawImage(fr.img, -fr.px * k, -fr.py * k, fr.img.width * k, fr.img.height * k);
+    else ctx.drawImage(img, -style.px * k, -style.py * k, img.width * k, img.height * k);
     ctx.filter = 'none';
     ctx.restore();
   }
@@ -760,8 +864,10 @@ export class Renderer {
     }
     if (!img) return;
     if (p.s !== 'I') drawShadow(ctx, p.x, p.y, 0.36);
-    ctx.globalAlpha = p.s === 'A' ? 1 : 0.55;
-    if (p.s === 'I') ctx.filter = 'grayscale(1) brightness(0.7)';
+    // 쓰러진 사람: 쓰러진 모습 그림이 있으면 그걸 또렷하게, 없으면 기본 그림을 흐리고 회색으로
+    const downFrame = p.s === 'I' ? this.pose(`s${(skin % 8) + 1}`, 'dead') : undefined;
+    ctx.globalAlpha = p.s === 'A' ? 1 : downFrame ? 0.9 : 0.55;
+    if (p.s === 'I') ctx.filter = downFrame ? 'saturate(0.6) brightness(0.85)' : 'grayscale(1) brightness(0.7)';
     // 생존자 그림: 몸 중심(px, py)이 캐릭터 위치에 오게 돌려 그린다
     const m = SURVIVOR_META[skin % 8];
     const k = 1 / SURVIVOR_PX_PER_TILE;
@@ -784,11 +890,17 @@ export class Renderer {
     ctx.rotate(sway);
     ctx.scale(breathe, breathe);
     if (hurt > 0 && alive) ctx.filter = `sepia(${hurt}) saturate(${1 + 4 * hurt}) hue-rotate(${-40 * hurt}deg) brightness(${1 + 0.25 * hurt})`;
-    ctx.drawImage(img, -m.px * k, -m.py * k, img.width * k, img.height * k);
+    // 동작 그림 고르기: 쓰러지면 쓰러짐, 맞으면 피격, 그 밖에는 늘 총을 겨눈 사격 자세(기본 모습).
+    // 사격 그림이 없으면 기본 그림(s1.png 등)을 쓴다. 걷기·사격 반동은 다리·흔들림·총 반동 코드로 표현한다.
+    const key = `s${(skin % 8) + 1}`;
+    const want: PoseName = !alive ? 'dead' : hurt > 0.35 ? 'hurt' : 'shoot';
+    const fr = this.pose(key, want) ?? (alive ? (this.pose(key, 'shoot') ?? this.pose(key, 'idle')) : undefined);
+    const f0 = fr ?? { img, px: m.px, py: m.py, hx: m.hx, hy: m.hy };
+    ctx.drawImage(f0.img, -f0.px * k, -f0.py * k, f0.img.width * k, f0.img.height * k);
     if (alive) ctx.filter = 'none';
     // 손에 든 총: 총마다 모양이 다르다(그림 위에 코드로 덧그림). drawGun의 손 자리(0.25, 0.18)를 그림의 두 손 가운데로 옮긴다
     if (alive) {
-      ctx.translate((m.hx - m.px) * k - 0.25 - 0.06 * recoil, (m.hy - m.py) * k - 0.18);
+      ctx.translate((f0.hx - f0.px) * k - 0.25 - 0.06 * recoil, (f0.hy - f0.py) * k - 0.18);
       ctx.rotate(-0.12 * recoil); // 총구가 살짝 들린다
       drawGun(ctx, p.g);
     }

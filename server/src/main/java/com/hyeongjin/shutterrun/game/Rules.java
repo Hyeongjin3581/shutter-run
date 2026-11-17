@@ -48,6 +48,18 @@ public final class Rules {
 	public static final double BARRICADE_BUILD_RANGE = 3.0;
 	/** 고를 수 있는 캐릭터 그림(스킨) 수 */
 	public static final int SKIN_COUNT = 8;
+	/** 무료 스킨 수: 0 조끼 · 1 초록 재킷 · 2 군복 · 3 후드티 */
+	public static final int FREE_SKINS = 4;
+	/**
+	 * 스킨 가격(크레딧, 번호 순). 0~3번은 무료, 유료는 4 정장 300 · 5 여우 소녀 800 · 6 천사 500 · 7 근육맨 100.
+	 * 한 번 사면 프로필에 남아 다음 접속에도 쓸 수 있다.
+	 */
+	private static final int[] SKIN_PRICES = { 0, 0, 0, 0, 300, 800, 500, 100 };
+
+	/** 스킨 가격(범위 밖이면 -1) */
+	public static int skinPrice(int skin) {
+		return skin >= 0 && skin < SKIN_PRICES.length ? SKIN_PRICES[skin] : -1;
+	}
 
 	/**
 	 * 사격 판정 지연 보정: 화면은 좀비를 실제보다 조금 늦게(보간 지연 + 왕복 지연) 그린다. 서버는 쏜 사람이 "보던 시각"으로

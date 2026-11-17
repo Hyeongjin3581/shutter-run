@@ -8,7 +8,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
  * Redis 저장소. 프로필 하나를 해시 하나로 저장한다.
- * key = shutter-run:profile:{token}, field = credits
+ * key = shutter-run:profile:{token}, field = credits, skins(산 유료 스킨 비트 묶음. 없으면 0)
  * (예전 버전이 남긴 owned 필드는 읽지 않는다. 총은 이제 판마다 주워서 쓴다.)
  * 30일 동안 접속이 없으면 자동으로 지워지도록 TTL을 건다(저장할 때마다 다시 30일).
  */
@@ -29,13 +29,15 @@ public class RedisProfileStore implements ProfileStore {
 		if (hash.isEmpty()) {
 			return Optional.empty();
 		}
-		return Optional.of(new ProfileData(token, parseInt(hash.get("credits"))));
+		return Optional.of(new ProfileData(token, parseInt(hash.get("credits")), parseInt(hash.get("skins"))));
 	}
 
 	@Override
 	public void save(ProfileData profile) {
 		String key = KEY_PREFIX + profile.token();
-		redis.opsForHash().putAll(key, Map.of("credits", Integer.toString(profile.credits())));
+		redis.opsForHash().putAll(key, Map.of(
+				"credits", Integer.toString(profile.credits()),
+				"skins", Integer.toString(profile.skins())));
 		redis.expire(key, TTL);
 	}
 
