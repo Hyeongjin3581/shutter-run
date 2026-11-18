@@ -43,6 +43,26 @@ export function loadSkin(): number | null {
   }
 }
 
+// 산 스킨 목록도 화면 표시용으로만 기억한다(진짜 보유 기록은 서버 프로필). 메인 화면에서 안 산 스킨이 선택된 것처럼 보이지 않게.
+const OWNED_SKINS_KEY = 'shutter-run:owned-skins';
+
+export function loadOwnedSkins(): number[] {
+  try {
+    const v = JSON.parse(localStorage.getItem(OWNED_SKINS_KEY) ?? '[]') as unknown;
+    return Array.isArray(v) ? v.filter((n): n is number => Number.isInteger(n) && n >= 0 && n < 9) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveOwnedSkins(skins: number[]): void {
+  try {
+    localStorage.setItem(OWNED_SKINS_KEY, JSON.stringify(skins));
+  } catch {
+    // 저장할 수 없으면 다음에 방에 들어갈 때 서버가 다시 알려 준다.
+  }
+}
+
 export function saveSkin(skin: number): void {
   try {
     localStorage.setItem(SKIN_KEY, String(skin));

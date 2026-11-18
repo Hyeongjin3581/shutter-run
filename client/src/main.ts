@@ -3,7 +3,7 @@ import { InputController } from './game/input';
 import { Predictor, WallGrid } from './game/predictor';
 import { SnapshotBuffer } from './game/snapshotBuffer';
 import { ApiError, createRoom, getCodex, getRoom, type Codex } from './net/api';
-import { GameConnection, loadSkin, saveSkin, type ConnectionStatus } from './net/connection';
+import { GameConnection, loadOwnedSkins, loadSkin, saveOwnedSkins, saveSkin, type ConnectionStatus } from './net/connection';
 import {
   GUN_ORDER,
   MAX_PLAYERS,
@@ -31,7 +31,6 @@ const els = {
   notice: $<HTMLParagraphElement>('#notice'),
   home: $<HTMLElement>('#home'),
   homeForm: $<HTMLFormElement>('#home-form'),
-  homeSkins: $<HTMLDivElement>('#home-skins'),
   lobbySkins: $<HTMLDivElement>('#lobby-skins'),
   name: $<HTMLInputElement>('#name'),
   roomInfo: $<HTMLParagraphElement>('#room-info'),
@@ -254,16 +253,19 @@ els.createBtn.addEventListener('click', () => void createAndEnter(false, els.cre
 // ---------------------------------------------------------------- 캐릭터(스킨) 고르기
 
 /** 내가 고른 캐릭터 그림 번호(브라우저에 기억). 고른 적이 없으면 0번을 선택한 것으로 보여 준다 */
-let mySkin = loadSkin() ?? 0;
+let mySkin = loadSkin() ?? 0; // 아래에서 산 목록에 없으면 0번으로 맞춘다
 
-/** 메인 화면과 대기실의 캐릭터 고르기 칸(같은 목록을 두 곳에 그린다) */
+/** 대기실의 캐릭터 고르기 칸 */
 /** 무료 스킨(0~3번). 서버가 보유 목록(me.skins)을 보내기 전까지는 이것만 가진 것으로 본다 */
 const FREE_SKINS = SKIN_PRICES.map((p, i) => (p === 0 ? i : -1)).filter((i) => i >= 0);
 /** 내가 가진 스킨(무료 포함). 크레딧처럼 프로필에 저장돼 서버가 알려 준다 */
-let ownedSkins = new Set<number>(FREE_SKINS);
+let ownedSkins = new Set<number>([...FREE_SKINS, ...loadOwnedSkins()]);
+// 기억해 둔 선택이 아직 안 산 스킨이면, 메인 화면에서도 무료 스킨이 선택된 것으로 보여 준다(방에 들어가면 서버도 같은 결정을 한다)
+if (!ownedSkins.has(mySkin)) mySkin = 0;
 
 function renderSkinPickers(): void {
-  for (const box of [els.homeSkins, els.lobbySkins]) {
+  // 캐릭터 고르기는 방(싱글·멀티)에 들어간 대기실에만 있다
+  for (const box of [els.lobbySkins]) {
     box.replaceChildren(
       ...SKIN_ORDER.map((i) => {
         const label = SKIN_NAMES[i];
@@ -581,6 +583,7 @@ function handleMessage(msg: ServerMsg): void {
       me.credits = msg.credits;
       me.loadout = msg.loadout ?? [];
       ownedSkins = new Set(msg.skins ?? FREE_SKINS);
+      saveOwnedSkins([...ownedSkins]);
       renderCredits();
       renderSkinPickers();
       break;
