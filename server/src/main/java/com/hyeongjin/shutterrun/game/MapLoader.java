@@ -15,12 +15,21 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class MapLoader {
 
-	/** JSON 파일 형식 */
-	record MapFile(String id, String name, String description, int w, int h, List<String> rows) {
+	/**
+	 * JSON 파일 형식.
+	 * levels(선택): 칸마다의 층. rows와 같은 크기의 문자열들이고 '0' = 1층(땅), '1' = 2층, 's' = 계단. 없으면 모두 1층.
+	 * 벽 칸의 값은 무시한다.
+	 */
+	record MapFile(String id, String name, String description, int w, int h, List<String> rows, List<String> levels) {
 
-		/** 설명 없이 만드는 테스트용 */
+		/** 설명·층 없이 만드는 테스트용 */
 		MapFile(String id, String name, int w, int h, List<String> rows) {
-			this(id, name, "", w, h, rows);
+			this(id, name, "", w, h, rows, null);
+		}
+
+		/** 층이 있는 맵을 만드는 테스트용 */
+		MapFile(String id, String name, int w, int h, List<String> rows, List<String> levels) {
+			this(id, name, "", w, h, rows, levels);
 		}
 	}
 
@@ -75,11 +84,12 @@ public final class MapLoader {
 		if (humans.isEmpty() || zombies.isEmpty() || exits.isEmpty()) {
 			throw new InvalidMapException("map needs at least one S, Z and E");
 		}
+		byte[] levels = parseLevels(f, walls);
 
 		List<GameMap.ExitZone> zones = exitZones(exits, w, h);
 		GameMap map = new GameMap(f.id(), f.name(), f.description() == null ? "" : f.description(), w, h, f.rows(),
-				walls, humans, zombies, exits, zones);
-		// 판마다 어느 후보가 열릴지 모르므로, 모든 시작 지점에서 모든 후보에 갈 수 있어야 한다.
+				walls, humans, zombies, exits, zones, levels);
+		// 판마다 어느 후보가 열릴지 모르므로, 모든 시작 지점에서 모든 후보에 갈 수 있어야 한다(층이 있으면 계단으로만 오르내린다).
 		for (GameMap.Tile s : humans) {
 			for (GameMap.ExitZone zone : zones) {
 				if (!canReach(map, s, zone)) {
@@ -88,6 +98,47 @@ public final class MapLoader {
 			}
 		}
 		return map;
+	}
+
+	/**
+	 * 층 줄들을 읽는다. 없으면 null(모두 1층).
+	 * 줄 수·길이·글자를 확인하고, 시작 지점(S)·좀비 출현 지점(Z)·탈출구(E)는 반드시 1층('0')이어야 한다.
+	 */
+	private static byte[] parseLevels(MapFile f, boolean[] walls) {
+		if (f.levels() == null) {
+			return null;
+		}
+		int w = f.w();
+		int h = f.h();
+		if (f.levels().size() != h) {
+			throw new InvalidMapException("levels row count must be h=" + h);
+		}
+		byte[] levels = new byte[w * h];
+		for (int y = 0; y < h; y++) {
+			String row = f.levels().get(y);
+			if (row == null || row.length() != w) {
+				throw new InvalidMapException(
+						"levels row " + y + " length " + (row == null ? 0 : row.length()) + " != w=" + w);
+			}
+			for (int x = 0; x < w; x++) {
+				char c = row.charAt(x);
+				byte level = switch (c) {
+					case '0' -> GameMap.LEVEL_GROUND;
+					case '1' -> GameMap.LEVEL_UPPER;
+					case 's' -> GameMap.LEVEL_STAIRS;
+					default -> throw new InvalidMapException("unknown level '" + c + "' at " + x + "," + y);
+				};
+				if (walls[y * w + x]) {
+					continue; // 벽 칸의 층은 무시한다
+				}
+				char tile = f.rows().get(y).charAt(x);
+				if (level != GameMap.LEVEL_GROUND && tile != '.') {
+					throw new InvalidMapException("'" + tile + "' must be on ground level at " + x + "," + y);
+				}
+				levels[y * w + x] = level;
+			}
+		}
+		return levels;
 	}
 
 	/**
@@ -136,7 +187,7 @@ public final class MapLoader {
 
 	private static final int[][] DIRS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
 
-	/** 시작 지점에서 상하좌우로만 움직여 탈출구 후보에 갈 수 있는지(BFS) */
+	/** 시작 지점에서 상하좌우로만 움직여 탈출구 후보에 갈 수 있는지(BFS). 1층과 2층 사이는 계단으로만 오간다. */
 	private static boolean canReach(GameMap map, GameMap.Tile start, GameMap.ExitZone zone) {
 		boolean[] seen = new boolean[map.width() * map.height()];
 		ArrayDeque<GameMap.Tile> queue = new ArrayDeque<>();
@@ -150,7 +201,7 @@ public final class MapLoader {
 			for (int[] d : DIRS) {
 				int nx = t.x() + d[0];
 				int ny = t.y() + d[1];
-				if (!map.isWall(nx, ny) && !seen[ny * map.width() + nx]) {
+				if (!map.isWall(nx, ny) && map.canPass(t.x(), t.y(), nx, ny) && !seen[ny * map.width() + nx]) {
 					seen[ny * map.width() + nx] = true;
 					queue.add(new GameMap.Tile(nx, ny));
 				}

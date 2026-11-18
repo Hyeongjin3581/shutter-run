@@ -31,6 +31,8 @@ export interface CodexMap {
   w: number;
   h: number;
   rows: string[];
+  /** 층(없거나 null이면 전부 1층): '0' = 1층, '1' = 2층, 's' = 계단. MapView.levels와 같은 형식 */
+  levels?: string[] | null;
   zombieSpawns: number;
   /** 탈출구 후보 [x, y, w, h] */
   exits: [number, number, number, number][];

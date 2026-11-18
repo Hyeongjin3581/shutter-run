@@ -340,7 +340,7 @@ class FeatureTest {
 	}
 
 	@Test
-	void 탄은_퍼지지_않고_사거리는_기관단총_미니건_소총_순이다() {
+	void 탄은_퍼지지_않고_사거리는_기관단총_MG3_소총_순이다() {
 		for (Gun g : Gun.values()) {
 			assertThat(g.spread()).isZero();
 		}

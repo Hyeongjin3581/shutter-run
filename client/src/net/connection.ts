@@ -21,6 +21,8 @@ const tokenKey = (room: string) => `shutter-run:token:${room}`;
 // 프로필 토큰(크레딧·보유 총을 찾는 열쇠)은 localStorage에 둔다. 브라우저를 껐다 켜도 남아야 하기 때문이다.
 // 값(크레딧 숫자)은 서버에만 있으므로 이 토큰을 고쳐도 크레딧이 늘지 않는다.
 const PROFILE_KEY = 'shutter-run:profile';
+/** 서버가 받아 주는 프로필 토큰 모양(소문자 UUID, 서버 ProfileService.TOKEN과 같은 규칙) */
+const PROFILE_TOKEN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function loadProfileToken(): string | null {
   try {
@@ -28,6 +30,19 @@ function loadProfileToken(): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * 서버가 welcome으로 알려 준 프로필 토큰을 브라우저에 남길지 정한다(크레딧이 사라지지 않게 하는 핵심).
+ * - 남긴 토큰이 없으면: 남긴다(첫 접속).
+ * - 남긴 토큰이 깨져 있으면(형식이 틀림): 서버는 그런 토큰을 매번 새 프로필로 바꿔 주므로, 그대로 두면 접속할 때마다
+ *   다른 프로필이 돼 번 크레딧을 다시 찾지 못한다. 서버가 준 토큰으로 바꿔 남긴다.
+ * - 남긴 토큰이 멀쩡하면: 건드리지 않는다. 서버는 형식이 맞는 토큰을 (저장소에 없어도) 그대로 써 주므로 보통은 같은 값이 돌아온다.
+ *   다른 값이 왔다면 임시 프로필(같은 브라우저의 다른 탭이 이미 같은 방에서 그 프로필을 쓰는 중)이나 서버 저장소 장애 때의
+ *   임시 값이라, 남기면 원래 프로필(크레딧)을 잃는다.
+ */
+export function shouldStoreProfileToken(stored: string | null): boolean {
+  return !stored || !PROFILE_TOKEN.test(stored);
 }
 
 // 고른 캐릭터 그림(스킨)도 브라우저에 기억한다. 그림만 바뀌므로 서버에 따로 저장하지 않는다.
@@ -127,10 +142,10 @@ export class GameConnection {
       }
       if (msg.t === 'welcome') {
         sessionStorage.setItem(tokenKey(this.room), msg.token);
-        // 이 연결이 쓰는 프로필 토큰. 처음 받은 경우에만 브라우저에 남긴다.
+        // 이 연결이 쓰는 프로필 토큰. 브라우저에 남긴 토큰이 없거나 깨져 있을 때만 남긴다(shouldStoreProfileToken 참고).
         // (같은 브라우저의 다른 탭이 이미 같은 방에서 그 프로필을 쓰고 있으면 서버가 임시 프로필을 주는데, 그건 저장하지 않는다)
         this.profileToken = msg.profile;
-        if (!loadProfileToken()) saveProfileToken(msg.profile);
+        if (shouldStoreProfileToken(loadProfileToken())) saveProfileToken(msg.profile);
         this.joined = true;
         this.attempt = 0;
         this.disconnectedAt = 0;

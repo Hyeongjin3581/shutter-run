@@ -33,6 +33,19 @@ class MapAndCollisionTest {
 	}
 
 	@Test
+	void 이탈리아_맵도_검증을_통과한다() {
+		GameMap map = MapLoader.loadResource("maps/italy.json");
+
+		assertThat(map.id()).isEqualTo("italy");
+		assertThat(map.name()).isEqualTo("이탈리아");
+		assertThat(map.width()).isEqualTo(48);
+		assertThat(map.height()).isEqualTo(32);
+		assertThat(map.humanSpawns()).hasSize(8);
+		assertThat(map.exitZones()).hasSize(2);
+		assertThat(map.hasLevels()).isTrue();
+	}
+
+	@Test
 	void 언덕_위_마을_맵도_검증을_통과한다() {
 		GameMap map = MapLoader.loadResource("maps/villa.json");
 
@@ -40,10 +53,47 @@ class MapAndCollisionTest {
 		assertThat(map.height()).isEqualTo(44);
 		assertThat(map.humanSpawns()).hasSize(16);
 		assertThat(map.exitZones()).hasSize(4);
-		// A(발코니 아파트)는 계단(2칸 폭) 하나로만 들어간다: 계단 바로 양옆은 벽
-		assertThat(map.isWall(39, 20)).isTrue();
-		assertThat(map.isWall(42, 20)).isTrue();
-		assertThat(map.isWall(40, 20)).isFalse();
+		assertThat(map.hasLevels()).isTrue();
+		assertThat(map.levels()).hasSize(44).allMatch(row -> row.length() == 64);
+
+		// A(발코니 아파트, 2층 38~49 × 12~22): 남쪽 계단(40~41 × 23~26, 양옆은 벽) 하나로만 올라간다
+		assertThat(map.levelAt(38, 12)).isEqualTo(GameMap.LEVEL_UPPER);
+		assertThat(map.levelAt(49, 22)).isEqualTo(GameMap.LEVEL_UPPER);
+		for (int y = 23; y <= 26; y++) {
+			assertThat(map.levelAt(40, y)).isEqualTo(GameMap.LEVEL_STAIRS);
+			assertThat(map.levelAt(41, y)).isEqualTo(GameMap.LEVEL_STAIRS);
+			assertThat(map.isWall(39, y)).isTrue();
+			assertThat(map.isWall(42, y)).isTrue();
+		}
+		assertThat(map.levelAt(40, 27)).isEqualTo(GameMap.LEVEL_GROUND); // 계단 아래는 언덕길
+		// 분수 광장(1층)과 발코니(2층)는 벽 없이 맞닿아 있지만(난간) 걸어서 넘을 수 없다
+		assertThat(map.isWall(37, 18)).isFalse();
+		assertThat(map.levelAt(37, 18)).isEqualTo(GameMap.LEVEL_GROUND);
+		assertThat(map.canPass(37, 18, 38, 18)).isFalse();
+
+		// B(성벽 담장길, 2층): 서쪽 계단(41~43 × 38~39)과 북쪽 계단(57~58 × 11~13) 양쪽으로 뚫려 있다
+		assertThat(map.levelAt(42, 38)).isEqualTo(GameMap.LEVEL_STAIRS);
+		assertThat(map.levelAt(50, 38)).isEqualTo(GameMap.LEVEL_UPPER);
+		assertThat(map.levelAt(57, 30)).isEqualTo(GameMap.LEVEL_UPPER);
+		assertThat(map.levelAt(57, 12)).isEqualTo(GameMap.LEVEL_STAIRS);
+		assertThat(map.levelAt(57, 10)).isEqualTo(GameMap.LEVEL_GROUND); // 항구
+
+		// 좀비 길찾기: 발코니 위의 사람에게는 광장 바로 옆 칸에서도 계단으로 돌아가야 한다
+		FlowField f = new FlowField(map);
+		f.update(new int[] { 18 * map.width() + 38 }); // 사람이 발코니 서쪽 끝 (38,18)
+		assertThat(f.distAt(39, 18)).isEqualTo(1);
+		assertThat(f.distAt(37, 18)).isNotEqualTo(FlowField.UNREACHABLE).isGreaterThan(15);
+		assertThat(f.distAt(57, 30)).isNotEqualTo(FlowField.UNREACHABLE); // 담장길에서도 올 수 있다
+	}
+
+	@Test
+	void 층이_없는_배포용_맵은_예전과_같다() {
+		for (String path : List.of("maps/warehouse.json", "maps/subway.json")) {
+			GameMap map = MapLoader.loadResource(path);
+			assertThat(map.hasLevels()).isFalse();
+			assertThat(map.levels()).isNull();
+			assertThat(new Terrain(map).forPosition(3.5, 3.5)).isInstanceOf(Terrain.class); // 층별 지형을 거치지 않는다
+		}
 	}
 
 	@Test

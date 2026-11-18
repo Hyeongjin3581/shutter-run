@@ -17,7 +17,7 @@ import java.util.Random;
  * 출현 위치: 맵의 아무 바닥 칸을 무작위로 고른다. 단,
  * - 누군가의 화면(카메라 범위) 안이면 안 된다 — 눈앞에서 갑자기 생기지 않게.
  * - 가장 가까운 사람에게서 길로 difficulty.spawnMinSteps 걸음 이상 떨어져야 한다(어려울수록 가깝다).
- * - 벽·바리케이드·탈출구 칸이 아니고 사람에게 갈 수 있는 칸이어야 한다.
+ * - 벽·바리케이드·탈출구 칸이 아니고 사람에게 갈 수 있는 칸이어야 한다. 층이 있는 맵에서는 1층(땅) 칸에서만 나온다.
  * 조건에 맞는 칸을 못 찾으면 맵의 예비 출현 지점(Z) 중 화면 밖인 곳을 쓴다.
  */
 final class WaveDirector {
@@ -117,8 +117,8 @@ final class WaveDirector {
 		for (int i = 0; i < SPAWN_TRIES; i++) {
 			int tx = 1 + random.nextInt(map.width() - 2);
 			int ty = 1 + random.nextInt(map.height() - 2);
-			if (terrain.isWall(tx, ty) || map.isExitTile(tx, ty)) {
-				continue;
+			if (terrain.isWall(tx, ty) || map.isExitTile(tx, ty) || map.levelAt(tx, ty) != GameMap.LEVEL_GROUND) {
+				continue; // 2층·계단에서는 생기지 않는다(좀비는 계단으로 올라와야 한다)
 			}
 			int d = world.spawnDistance(tx, ty);
 			if (d == FlowField.UNREACHABLE || d < difficulty.spawnMinSteps()) {

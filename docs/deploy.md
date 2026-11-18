@@ -102,8 +102,9 @@ nano ~/shutter-run/.env
 |---|---|
 | `DOMAIN` | 5단계의 도메인 |
 | `IMAGE` | `ghcr.io/<GitHub 아이디 소문자>/shutter-run:latest` (첫 배포 뒤 워크플로가 자동 갱신) |
-| `APP_STORE` | `redis` (그대로) |
 | `JAVA_TOOL_OPTIONS` | 1GB 서버는 그대로(`-Xmx384m -XX:+UseSerialGC`) |
+
+프로필 저장소는 compose에서 `redis`로 고정되어 있어 `.env`로 바꾸지 않는다(재배포해도 크레딧이 남는다). 배포 뒤 `https://도메인/api/status` 가 `{"store":"redis","storeOk":true}` 인지 확인한다.
 
 ## 7. GitHub에 배포용 값 넣기
 

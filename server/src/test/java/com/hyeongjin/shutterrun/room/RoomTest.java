@@ -667,6 +667,51 @@ class RoomTest {
 	}
 
 	@Test
+	void 층이_있는_맵만_welcome에_levels를_싣는다() {
+		GameMap villa = MapLoader.loadResource("maps/villa.json");
+		room = new Room("LEVELS", false, new MessageCodec(), List.of(MAP, villa), profiles, closedRooms::add);
+		FakeConnection a = join("a", "형진");
+
+		JsonNode maps = a.last("welcome").get("maps");
+		assertThat(maps.get(0).has("levels")).isFalse(); // 물류창고: 층 없음 → 필드 자체가 없다
+		JsonNode levels = maps.get(1).get("levels");
+		assertThat(levels.size()).isEqualTo(44);
+		assertThat(levels.get(12).asString()).hasSize(64).contains("1"); // 발코니 줄
+		assertThat(levels.get(23).asString().substring(40, 42)).isEqualTo("ss"); // 계단
+	}
+
+	@Test
+	void 저장된_적_없는_프로필_토큰으로_들어와도_같은_토큰을_쓰고_번_크레딧이_남는다() throws Exception {
+		String token = UUID.randomUUID().toString(); // 브라우저에 남아 있던 토큰(서버 저장소에는 없음)
+		FakeConnection a = new FakeConnection("a");
+		room.offer(new Command.Join(a, "형진", null, profiles.loadOrCreate(token)));
+		room.tick();
+		assertThat(a.last("welcome").get("profile").asString()).isEqualTo(token);
+
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS);
+		World world = room.worldForTest();
+		Human shooter = world.human(1);
+		world.placeZombie(shooter.x() + 3, shooter.y(), 0);
+		world.giveGun(1, Gun.RIFLE);
+		room.offer(new Command.Input(a, 1, 0, 0, 0, true));
+		room.tick();
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(Rules.CREDITS_PER_KILL);
+
+		room.close("SERVER_RESTART", "서버가 다시 시작됩니다"); // 재배포: 방이 닫힌다
+		profiles.shutdown();
+
+		// 서버가 다시 뜬 뒤 같은 브라우저(같은 토큰)로 새 방에 들어온다
+		ProfileService restarted = new ProfileService(store);
+		Room next = new Room("NEXT22", new MessageCodec(), MAP, restarted, closedRooms::add);
+		FakeConnection b = new FakeConnection("b");
+		next.offer(new Command.Join(b, "형진", null, restarted.loadOrCreate(token)));
+		next.tick();
+		assertThat(b.last("welcome").get("profile").asString()).isEqualTo(token);
+		assertThat(b.last("me").get("credits").asInt()).isEqualTo(Rules.CREDITS_PER_KILL);
+	}
+
+	@Test
 	void 맵은_방장만_대기실에서_바꿀_수_있다() {
 		GameMap subway = MapLoader.loadResource("maps/subway.json");
 		room = new Room("MAPS22", false, new MessageCodec(), List.of(MAP, subway), profiles, closedRooms::add);

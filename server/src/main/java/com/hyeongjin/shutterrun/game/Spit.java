@@ -16,9 +16,16 @@ public final class Spit {
 	double y;
 	final double vx;
 	final double vy;
+	/** 뱉은 좀비가 서 있던 층(GameMap.LEVEL_GROUND 또는 LEVEL_UPPER). 1층 침은 2층 칸에 막히고 2층 사람을 맞히지 못한다. */
+	final int level;
 	double traveled;
 
 	Spit(int zombieId, double x, double y, double dx, double dy) {
+		this(zombieId, x, y, dx, dy, GameMap.LEVEL_GROUND);
+	}
+
+	Spit(int zombieId, double x, double y, double dx, double dy, int level) {
+		this.level = level;
 		this.zombieId = zombieId;
 		this.x = x;
 		this.y = y;

@@ -73,7 +73,8 @@ public final class FlowFieldSteering implements ZombieSteering {
 		}
 
 		if (here <= 1) {
-			Human target = world.nearestTargetableHuman(z.x, z.y);
+			// 층이 있는 맵에서는 같은 층(또는 계단)의 사람만 직접 향한다. 난간 너머 다른 층의 사람은 흐름장(계단)으로 간다.
+			Human target = world.nearestReachableHuman(z.x, z.y);
 			if (target != null) {
 				setToward(out, target.x - z.x, target.y - z.y);
 				return;

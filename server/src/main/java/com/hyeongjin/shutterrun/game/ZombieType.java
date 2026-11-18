@@ -4,7 +4,7 @@ package com.hyeongjin.shutterrun.game;
  * 좀비 종류. 일반 좀비 외에 특수좀비 6종이 웨이브에 섞여 나온다(등장 웨이브·확률은 난이도에 따라 다름).
  * 스냅숏에서는 ordinal을 종류 코드로 보낸다(순서를 바꾸면 화면의 그림 순서도 바꿔야 한다).
  *
- * @param hp             체력(일반 6. 권총 피해 2, 기관단총·미니건 3, 소총 6)
+ * @param hp             체력(일반 6. 권총 피해 2, 기관단총·MG3 3, 소총 6)
  * @param speedFactor    웨이브 기본 속도에 곱하는 값
  * @param damage         인간에게 닿았을 때 체력 감소량
  * @param knockbackTaken 받는 넉백 비율(1 = 그대로)

@@ -41,6 +41,22 @@ public class RedisProfileStore implements ProfileStore {
 		redis.expire(key, TTL);
 	}
 
+	@Override
+	public String kind() {
+		return "redis";
+	}
+
+	/** PING에 PONG이 돌아오는가 */
+	@Override
+	public boolean healthy() {
+		try {
+			String pong = redis.execute((org.springframework.data.redis.core.RedisCallback<String>) c -> c.ping());
+			return "PONG".equalsIgnoreCase(pong);
+		} catch (RuntimeException e) {
+			return false;
+		}
+	}
+
 	private static int parseInt(Object v) {
 		try {
 			return v == null ? 0 : Integer.parseInt(v.toString());

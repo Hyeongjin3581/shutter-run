@@ -30,8 +30,12 @@ public sealed interface ServerMessage {
 			RulesView rules) implements ServerMessage {
 	}
 
-	/** exits: 탈출구 후보 [x, y, w, h] 목록. 판마다 이 중 하나가 열리며, 열리기 전에는 어느 것인지 알려 주지 않는다. */
-	record MapView(String id, String name, int w, int h, List<String> rows, List<int[]> exits) {
+	/**
+	 * exits: 탈출구 후보 [x, y, w, h] 목록. 판마다 이 중 하나가 열리며, 열리기 전에는 어느 것인지 알려 주지 않는다.
+	 * levels: 칸마다의 층(rows와 같은 크기의 문자열들. '0' = 1층, '1' = 2층, 's' = 계단). 층이 없는 맵은 null이고 JSON에서 빠진다.
+	 */
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	record MapView(String id, String name, int w, int h, List<String> rows, List<int[]> exits, List<String> levels) {
 	}
 
 	record RulesView(int tickRate, double playerRadius, double playerSpeed, int roundSeconds, int playerHp,

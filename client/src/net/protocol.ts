@@ -41,6 +41,11 @@ export interface MapView {
   w: number;
   h: number;
   rows: string[];
+  /**
+   * 층(없거나 null이면 전부 1층). rows와 같은 크기의 문자열 배열: '0' = 1층(땅), '1' = 2층, 's' = 계단. 벽 칸의 값은 무시.
+   * 1층과 2층은 계단으로만 오가고, 2층에서는 1층을 쏠 수 있지만 1층에서는 2층 칸이 탄을 막는다(판정은 서버).
+   */
+  levels?: string[] | null;
   /** 탈출구 후보 [x, y, w, h]. 셔터가 열릴 때 이 중 하나(snap.ex)가 공개된다. */
   exits: [number, number, number, number][];
 }
@@ -57,7 +62,7 @@ export interface GunInfo {
   /** -1이면 예비 탄 무한 */
   reserve: number;
   reload: number;
-  /** 관통(줄지어 선 좀비를 모두 맞힘) */
+  /** 관통(줄지어 선 좀비를 최대 2회 뚫는다 = 한 발에 최대 3마리) */
   pierce: boolean;
 }
 

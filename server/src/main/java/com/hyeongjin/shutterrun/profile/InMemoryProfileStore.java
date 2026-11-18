@@ -18,4 +18,9 @@ public class InMemoryProfileStore implements ProfileStore {
 	public void save(ProfileData profile) {
 		profiles.put(profile.token(), profile);
 	}
+
+	@Override
+	public String kind() {
+		return "memory";
+	}
 }

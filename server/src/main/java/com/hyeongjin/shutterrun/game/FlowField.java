@@ -94,15 +94,18 @@ public final class FlowField {
 		}
 	}
 
-	/** (cx, cy)에서 이웃 (nx, ny)로 한 걸음 갈 수 있는가. 대각선은 양옆이 모두 비어 있어야 한다. */
+	/**
+	 * (cx, cy)에서 이웃 (nx, ny)로 한 걸음 갈 수 있는가. 대각선은 양옆이 모두 비어 있어야 한다.
+	 * 층이 있는 맵에서는 1층과 2층 사이를 계단으로만 오갈 수 있다(GameMap.canPass).
+	 */
 	public boolean canStep(int cx, int cy, int nx, int ny) {
 		if (solid.isWall(nx, ny)) {
 			return false;
 		}
-		if (nx != cx && ny != cy) {
-			return !solid.isWall(nx, cy) && !solid.isWall(cx, ny);
+		if (nx != cx && ny != cy && (solid.isWall(nx, cy) || solid.isWall(cx, ny))) {
+			return false;
 		}
-		return true;
+		return map.canPass(cx, cy, nx, ny);
 	}
 
 	public int distAt(int tx, int ty) {

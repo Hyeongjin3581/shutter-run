@@ -131,7 +131,7 @@ class GameWebSocketTest {
 	}
 
 	@Test
-	void 도감은_좀비_7종과_맵_3개와_총_아이템을_돌려준다() throws Exception {
+	void 도감은_좀비_7종과_맵_4개와_총_아이템을_돌려준다() throws Exception {
 		HttpResponse<String> res = http.send(
 				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/codex")).build(),
 				HttpResponse.BodyHandlers.ofString());
@@ -139,12 +139,35 @@ class GameWebSocketTest {
 
 		assertThat(res.statusCode()).isEqualTo(200);
 		assertThat(codex.get("zombies").size()).isEqualTo(7);
-		assertThat(codex.get("maps").size()).isEqualTo(3);
+		assertThat(codex.get("maps").size()).isEqualTo(4);
+		assertThat(codex.get("maps").get(3).get("id").asString()).isEqualTo("italy");
 		assertThat(codex.get("maps").get(2).get("id").asString()).isEqualTo("villa");
+		assertThat(codex.get("maps").get(2).get("levels").size()).isEqualTo(44); // 층이 있는 맵만 levels를 싣는다
+		assertThat(codex.get("maps").get(0).has("levels")).isFalse();
+		JsonNode minigun = codex.get("guns").get(3);
+		assertThat(minigun.get("id").asString()).isEqualTo("MINIGUN"); // id는 그대로
+		assertThat(minigun.get("label").asString()).isEqualTo("MG3"); // 표시 이름만 MG3
 		assertThat(codex.get("maps").get(1).get("w").asInt()).isEqualTo(80);
 		assertThat(codex.get("maps").get(0).get("description").asString()).isNotBlank();
 		assertThat(codex.get("guns").size()).isEqualTo(5);
 		assertThat(codex.get("items").size()).isEqualTo(7);
+	}
+
+	@Test
+	void 상태_주소는_프로필_저장소_종류를_알려준다() throws Exception {
+		HttpResponse<String> res = http.send(
+				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/status")).build(),
+				HttpResponse.BodyHandlers.ofString());
+		JsonNode status = MAPPER.readTree(res.body());
+
+		assertThat(res.statusCode()).isEqualTo(200);
+		assertThat(status.get("store").asString()).isEqualTo("memory"); // 테스트는 기본값(memory). 운영 서버는 redis여야 한다
+		assertThat(status.get("storeOk").asBoolean()).isTrue();
+
+		HttpResponse<String> health = http.send(
+				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/healthz")).build(),
+				HttpResponse.BodyHandlers.ofString());
+		assertThat(health.body()).isEqualTo("ok"); // 배포 헬스 체크는 그대로
 	}
 
 	@Test

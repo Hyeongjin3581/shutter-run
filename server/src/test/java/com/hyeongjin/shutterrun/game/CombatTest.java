@@ -37,7 +37,7 @@ class CombatTest {
 	@CsvSource({ "PISTOL, 3", "SMG, 2", "RIFLE, 1", "MINIGUN, 2", "BAZOOKA, 1" })
 	void 총마다_좀비를_죽이는_데_필요한_발수가_다르다(Gun gun, int shots) {
 		World w = worldWithShooter(gun);
-		// 가까이 둔다: 탄이 퍼지는 총(미니건 ±8°)도 빗나가지 않는 거리(발수만 확인)
+		// 가까이 둔다: 탄이 퍼지는 총이 있어도 빗나가지 않는 거리(발수만 확인)
 		Zombie z = w.placeZombie(3.0, 2.5, 0);
 
 		int fired = 0;
@@ -55,7 +55,7 @@ class CombatTest {
 	}
 
 	@Test
-	void 소총은_줄지어_선_좀비를_모두_관통한다() {
+	void 소총은_줄지어_선_좀비를_세_마리까지_관통한다() {
 		World w = worldWithShooter(Gun.RIFLE);
 		Zombie a = w.placeZombie(4.5, 2.5, 0);
 		Zombie b = w.placeZombie(7.5, 2.5, 0);
@@ -68,6 +68,41 @@ class CombatTest {
 		assertThat(events.stream().filter(e -> e.kind().equals("shot")).count()).isEqualTo(1);
 		assertThat(events.stream().filter(e -> e.kind().equals("killed")).count()).isEqualTo(3);
 		assertThat(events.stream().filter(e -> e.kind().equals("hit")).count()).isEqualTo(2); // 첫 좀비는 shot에 실림
+	}
+
+	@Test
+	void 소총_탄은_두_번_뚫고_세_번째_좀비에서_멈춘다() {
+		World w = worldWithShooter(Gun.RIFLE);
+		Zombie a = w.placeZombie(4.5, 2.5, 0);
+		Zombie b = w.placeZombie(7.5, 2.5, 0);
+		Zombie c = w.placeZombie(10.5, 2.5, 0);
+		Zombie d = w.placeZombie(13.5, 2.5, 0); // 네 번째: 맞지 않는다
+
+		w.step(T);
+
+		assertThat(Gun.PIERCE_LIMIT).isEqualTo(2);
+		assertThat(Gun.RIFLE.maxHits()).isEqualTo(3);
+		assertThat(Gun.SMG.maxHits()).isEqualTo(1);
+		assertThat(w.zombies()).doesNotContain(a, b, c).contains(d);
+		assertThat(d.hp()).isEqualTo(ZombieType.NORMAL.hp());
+		List<GameEvent> events = w.drainEvents();
+		assertThat(events.stream().filter(e -> e.kind().equals("killed")).count()).isEqualTo(3);
+		assertThat(events.stream().filter(e -> e.kind().equals("hit")).count()).isEqualTo(2);
+		// 궤적은 세 번째 좀비에 닿은 곳(중심 10.5 − 반지름 0.35)에서 끝난다
+		GameEvent shot = events.stream().filter(e -> e.kind().equals("shot")).findFirst().orElseThrow();
+		assertThat(shot.x2()).isCloseTo(10.5 - Rules.ZOMBIE_RADIUS, within(0.02));
+	}
+
+	@Test
+	void 소총_탄이_세_마리보다_적게_맞으면_벽이나_사거리_끝까지_간다() {
+		World w = worldWithShooter(Gun.RIFLE);
+		w.placeZombie(4.5, 2.5, 0);
+		w.placeZombie(7.5, 2.5, 0);
+
+		w.step(T);
+
+		GameEvent shot = w.drainEvents().stream().filter(e -> e.kind().equals("shot")).findFirst().orElseThrow();
+		assertThat(shot.x2()).isGreaterThan(15.0); // 사거리 16: 쏜 곳 1.5 + 16 = 17.5, 벽은 x = 19
 	}
 
 	@Test
@@ -154,7 +189,7 @@ class CombatTest {
 		assertThat(w.drainEvents()).contains(GameEvent.killed(1, z.id(), ZombieType.NORMAL));
 	}
 
-	// ---------------------------------------------------------------- 탄창·재장전·미니건
+	// ---------------------------------------------------------------- 탄창·재장전·MG3
 
 	/** 방아쇠를 당긴 채 duration초 동안 매 틱 진행하고 쏜 발수를 센다(좀비 없음) */
 	private long holdTrigger(World w, double from, double duration) {

@@ -360,19 +360,34 @@ const TILE_COLORS: Record<string, [string, string]> = {
   E: ['#e0b04c', '탈출구 후보(판마다 한 곳만 열림)'],
 };
 
-/** 맵 타일을 그대로 작은 그림으로 그린다(서버가 쓰는 맵과 같다). px: 타일 하나의 크기 */
-function miniMap(rows: string[], w: number, h: number, px: number): HTMLCanvasElement {
+/** 층이 있는 맵의 바닥 색(levels의 '1' = 2층, 's' = 계단). 1층은 TILE_COLORS의 바닥색 그대로 */
+const LEVEL_COLORS: Record<string, [string, string]> = {
+  '1': ['#5b7099', '2층(1층을 내려다보며 쏠 수 있고, 좀비는 계단으로만 올라옴)'],
+  s: ['#b9a24c', '계단'],
+};
+
+/**
+ * 맵 타일을 그대로 작은 그림으로 그린다(서버가 쓰는 맵과 같다). px: 타일 하나의 크기.
+ * levels가 있으면 2층·계단 바닥을 다른 색으로 칠한다.
+ */
+function miniMap(rows: string[], w: number, h: number, px: number, levels?: string[] | null): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
   canvas.width = w * px;
   canvas.height = h * px;
   const g = canvas.getContext('2d')!;
   rows.forEach((row, y) =>
     [...row].forEach((ch, x) => {
-      g.fillStyle = (TILE_COLORS[ch] ?? TILE_COLORS['.'])[0];
+      const level = ch === '.' ? LEVEL_COLORS[levels?.[y]?.[x] ?? ''] : undefined;
+      g.fillStyle = (level ?? TILE_COLORS[ch] ?? TILE_COLORS['.'])[0];
       g.fillRect(x * px, y * px, px, px);
     }),
   );
   return canvas;
+}
+
+/** 맵에 2층이나 계단이 하나라도 있는가 */
+function hasLevels(levels?: string[] | null): boolean {
+  return !!levels && levels.some((row) => /[1s]/.test(row));
 }
 
 function renderMapCodex(c: Codex): HTMLElement {
@@ -384,10 +399,11 @@ function renderMapCodex(c: Codex): HTMLElement {
     const desc = document.createElement('p');
     desc.textContent = m.description;
     // 맵 파일의 타일을 그대로 작은 그림으로 그린다(서버가 쓰는 맵과 같다).
-    const canvas = miniMap(m.rows, m.w, m.h, 10);
+    const canvas = miniMap(m.rows, m.w, m.h, 10, m.levels);
     const legend = document.createElement('div');
     legend.className = 'legend';
-    for (const [color, label] of Object.values(TILE_COLORS).filter(([, l]) => l)) {
+    const legendItems = [...Object.values(TILE_COLORS), ...(hasLevels(m.levels) ? Object.values(LEVEL_COLORS) : [])];
+    for (const [color, label] of legendItems.filter(([, l]) => l)) {
       const item = document.createElement('span');
       const swatch = document.createElement('i');
       swatch.style.background = color;
@@ -861,7 +877,7 @@ function handleEvent(e: GameEventMsg): void {
       if (e.zombie !== undefined) zombieHit(zombieDist(e.zombie, e.x2, e.y2));
       break;
     }
-    case 'hit': // 관통탄(소총)이 첫 좀비 뒤에서 추가로 맞힌 좀비
+    case 'hit': // 관통탄(소총, 최대 2회 관통 = 한 발에 최대 3마리)이 첫 좀비 뒤에서 추가로 맞힌 좀비
       renderer.markHit(e.zombie!, now);
       zombieHit(zombieDist(e.zombie));
       break;
@@ -1076,7 +1092,7 @@ function renderMaps(): void {
       const size = document.createElement('span');
       size.className = 'map-size';
       size.textContent = `${m.w}×${m.h} · 탈출구 후보 ${m.exits.length}곳`;
-      btn.append(miniMap(m.rows, m.w, m.h, 4), name, size);
+      btn.append(miniMap(m.rows, m.w, m.h, 4, m.levels), name, size);
       btn.addEventListener('click', () => connection?.selectMap(m.id));
       return btn;
     }),
@@ -1119,7 +1135,7 @@ function renderShop(): void {
         const text = document.createElement('span');
         const label = document.createElement('span');
         label.className = 'shop-name';
-        label.textContent = g.label + (g.pierce ? ' · 관통' : '');
+        label.textContent = g.label + (g.pierce ? ' · 관통 2회' : '');
         const price = document.createElement('span');
         price.className = 'price';
         price.textContent = bought ? '다음 판에 들고 시작' : `${g.price.toLocaleString()} 크레딧`;

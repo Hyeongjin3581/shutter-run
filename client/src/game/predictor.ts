@@ -7,6 +7,9 @@
  *
  * 서버 쪽 코드: TileCollider.move / overlapsWall, World.setInput(정규화), World.moveHumans(속도 × DT, 바리케이드도 벽).
  * 같은 double 연산 순서를 따르므로 같은 입력이면 같은 결과가 나온다(차이는 스냅숏의 소수 둘째 자리 반올림뿐).
+ *
+ * 높낮이(1층·2층·계단)도 서버와 같은 규칙이다: 움직이는 것의 층은 "움직이기 전 중심이 있는 칸의 층"이고,
+ * 1층에 있으면 2층 칸이, 2층에 있으면 1층 칸이 벽처럼 막는다. 계단 위에서는 진짜 벽·바리케이드만 막는다.
  */
 
 const EPS = 1e-6;
@@ -21,7 +24,15 @@ export interface WallMap {
   w: number;
   h: number;
   rows: string[];
+  /** 층: '0' = 1층(땅), '1' = 2층, 's' = 계단. 없으면 전부 1층. 벽 칸의 값은 무시한다 */
+  levels?: string[] | null;
 }
+
+/** 칸의 층 */
+export const LEVEL_GROUND = 0;
+export const LEVEL_UPPER = 1;
+export const LEVEL_STAIRS = 2;
+export type Level = typeof LEVEL_GROUND | typeof LEVEL_UPPER | typeof LEVEL_STAIRS;
 
 /**
  * 맵 문자열의 벽('#') + 스냅숏으로 받은 바리케이드 격자. 맵 밖은 벽으로 본다(서버 Terrain.isWall과 같음).
@@ -29,6 +40,8 @@ export interface WallMap {
 export class WallGrid {
   private readonly walls: Uint8Array;
   private readonly barricades: Uint8Array;
+  /** 칸마다 층(LEVEL_*). 층이 없는 맵은 null — 그러면 예전과 완전히 같게 움직인다 */
+  private readonly levels: Uint8Array | null;
 
   constructor(readonly map: WallMap) {
     this.walls = new Uint8Array(map.w * map.h);
@@ -37,6 +50,39 @@ export class WallGrid {
       const row = map.rows[y] ?? '';
       for (let x = 0; x < map.w; x++) if (row[x] === '#') this.walls[y * map.w + x] = 1;
     }
+    let levels: Uint8Array | null = null;
+    if (map.levels) {
+      for (let y = 0; y < map.h; y++) {
+        const row = map.levels[y] ?? '';
+        for (let x = 0; x < map.w; x++) {
+          const c = row[x];
+          if ((c !== '1' && c !== 's') || this.walls[y * map.w + x] === 1) continue;
+          levels ??= new Uint8Array(map.w * map.h);
+          levels[y * map.w + x] = c === '1' ? LEVEL_UPPER : LEVEL_STAIRS;
+        }
+      }
+    }
+    this.levels = levels;
+  }
+
+  /** (x, y)가 있는 칸의 층. 맵 밖·벽·층이 없는 맵은 1층 */
+  levelAt(x: number, y: number): Level {
+    if (!this.levels) return LEVEL_GROUND;
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    if (tx < 0 || ty < 0 || tx >= this.map.w || ty >= this.map.h) return LEVEL_GROUND;
+    return this.levels[ty * this.map.w + tx] as Level;
+  }
+
+  /**
+   * level 층에 있는 것이 이 칸에 들어갈 수 없는가: 벽·바리케이드이거나, 다른 층 칸(1층 ↔ 2층)이다.
+   * 계단 칸은 어느 층에서든 들어갈 수 있고, 계단 위(level = 계단)에서는 진짜 벽·바리케이드만 막는다.
+   */
+  blocks(tx: number, ty: number, level: Level): boolean {
+    if (this.isWall(tx, ty)) return true;
+    if (!this.levels || level === LEVEL_STAIRS) return false;
+    const tl = this.levels[ty * this.map.w + tx];
+    return tl !== LEVEL_STAIRS && tl !== level;
   }
 
   /** 스냅숏의 b([tx, ty, 체력%, ...])로 바리케이드를 다시 채운다. */
@@ -56,26 +102,33 @@ export class WallGrid {
   }
 }
 
-/** 중심 (x, y), 반지름 r인 정사각형이 벽 타일과 겹치는가(서버 TileCollider.overlapsWall) */
-export function overlapsWall(grid: WallGrid, x: number, y: number, r: number): boolean {
+/**
+ * 중심 (x, y), 반지름 r인 정사각형이 벽 타일(또는 level 층에서 못 들어가는 칸)과 겹치는가(서버 TileCollider.overlapsWall).
+ * level을 주지 않으면 (x, y)가 있는 칸의 층으로 본다.
+ */
+export function overlapsWall(grid: WallGrid, x: number, y: number, r: number, level: Level = grid.levelAt(x, y)): boolean {
   const x0 = Math.floor(x - r);
   const x1 = Math.floor(x + r);
   const y0 = Math.floor(y - r);
   const y1 = Math.floor(y + r);
   for (let ty = y0; ty <= y1; ty++) {
-    for (let tx = x0; tx <= x1; tx++) if (grid.isWall(tx, ty)) return true;
+    for (let tx = x0; tx <= x1; tx++) if (grid.blocks(tx, ty, level)) return true;
   }
   return false;
 }
 
-/** (x, y)에서 (dx, dy)만큼 움직인 결과. x 먼저, 그다음 y(축 분리, 서버 TileCollider.move) */
+/**
+ * (x, y)에서 (dx, dy)만큼 움직인 결과. x 먼저, 그다음 y(축 분리, 서버 TileCollider.move).
+ * 층은 움직이기 전 위치의 칸으로 정하고, 이번 이동(x·y 둘 다)에 그 층을 쓴다.
+ */
 export function moveCircle(grid: WallGrid, x: number, y: number, r: number, dx: number, dy: number): [number, number] {
+  const level = grid.levelAt(x, y);
   let nx = x + dx;
-  if (dx !== 0 && overlapsWall(grid, nx, y, r)) {
+  if (dx !== 0 && overlapsWall(grid, nx, y, r, level)) {
     nx = dx > 0 ? Math.floor(nx + r) - r - EPS : Math.floor(nx - r) + 1 + r + EPS;
   }
   let ny = y + dy;
-  if (dy !== 0 && overlapsWall(grid, nx, ny, r)) {
+  if (dy !== 0 && overlapsWall(grid, nx, ny, r, level)) {
     ny = dy > 0 ? Math.floor(ny + r) - r - EPS : Math.floor(ny - r) + 1 + r + EPS;
   }
   return [nx, ny];
@@ -204,10 +257,12 @@ export class Predictor {
    * 겹친 채로 다시 계산하면 벽을 따라 미끄러지는 이동이 막히므로, 0.01 안쪽에서 겹치지 않는 가장 가까운 점으로 옮긴다.
    */
   private unround(x: number, y: number): [number, number] {
-    if (!overlapsWall(this.grid, x, y, this.radius)) return [x, y];
+    // 층은 받은 위치의 칸으로 정한다(0.01 옮기는 동안 바뀌지 않게) — 2층 난간에 붙어 있던 위치도 같은 방식으로 푼다
+    const level = this.grid.levelAt(x, y);
+    if (!overlapsWall(this.grid, x, y, this.radius, level)) return [x, y];
     const d = 0.01;
     for (const [ox, oy] of [[-d, 0], [d, 0], [0, -d], [0, d], [-d, -d], [d, -d], [-d, d], [d, d]]) {
-      if (!overlapsWall(this.grid, x + ox, y + oy, this.radius)) return [x + ox, y + oy];
+      if (!overlapsWall(this.grid, x + ox, y + oy, this.radius, level)) return [x + ox, y + oy];
     }
     return [x, y];
   }

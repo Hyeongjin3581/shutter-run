@@ -33,9 +33,13 @@ public class CodexController {
 			int damage, double knockbackTaken, int credits, int firstWave, double dropFactor) {
 	}
 
-	/** exits: 탈출구 후보 [x, y, w, h]. 판마다 이 중 한 곳이 셔터가 열릴 때 공개된다. */
+	/**
+	 * exits: 탈출구 후보 [x, y, w, h]. 판마다 이 중 한 곳이 셔터가 열릴 때 공개된다.
+	 * levels: 칸마다의 층('0' 1층, '1' 2층, 's' 계단). 층이 없는 맵은 null이고 JSON에서 빠진다.
+	 */
+	@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
 	public record MapEntry(String id, String name, String description, int w, int h, List<String> rows,
-			int zombieSpawns, List<int[]> exits) {
+			int zombieSpawns, List<int[]> exits, List<String> levels) {
 	}
 
 	/** price: 크레딧 가격, drop: 일반 좀비 한 마리가 이 총을 떨어뜨릴 확률(권총은 둘 다 0 = 기본 지급) */
@@ -55,7 +59,8 @@ public class CodexController {
 		List<MapEntry> maps = roomManager.maps().stream()
 				.map(m -> new MapEntry(m.id(), m.name(), m.description(), m.width(), m.height(), m.rows(),
 						m.zombieSpawns().size(),
-						m.exitZones().stream().map(z -> new int[] { z.x(), z.y(), z.w(), z.h() }).toList()))
+						m.exitZones().stream().map(z -> new int[] { z.x(), z.y(), z.w(), z.h() }).toList(),
+						m.levels()))
 				.toList();
 		List<GunEntry> guns = Arrays.stream(Gun.values())
 				.map(g -> {

@@ -710,7 +710,9 @@ public final class Room {
 			if (!p.isConnected() && currentTick - p.disconnectedAtTick >= RECONNECT_GRACE_TICKS) {
 				it.remove();
 				world.remove(p.id);
-				profileDirty.remove(p);
+				if (profileDirty.remove(p)) {
+					profiles.saveAsync(p.profile()); // 아직 저장 전인 변경이 있으면(직전 틱이 실패한 경우) 버리지 않고 저장한다
+				}
 				hostRemoved |= p.id == hostId;
 				lobbyDirty = true;
 				systemChat(p.name + "님이 나갔습니다");
@@ -756,6 +758,11 @@ public final class Room {
 			return;
 		}
 		closed = true;
+		// 아직 저장 큐에 넣지 않은 프로필 변경(크레딧·스킨)을 남기고 닫는다. 서버 종료(재배포) 때도 이 길로 온다.
+		for (Player p : profileDirty) {
+			profiles.saveAsync(p.profile());
+		}
+		profileDirty.clear();
 		String json = codec.encode(new ServerMessage.ErrorMessage(code, msg));
 		for (Player p : players.values()) {
 			if (p.conn != null) {
@@ -787,7 +794,8 @@ public final class Room {
 
 	static ServerMessage.MapView mapView(GameMap map) {
 		List<int[]> exits = map.exitZones().stream().map(z -> new int[] { z.x(), z.y(), z.w(), z.h() }).toList();
-		return new ServerMessage.MapView(map.id(), map.name(), map.width(), map.height(), map.rows(), exits);
+		return new ServerMessage.MapView(map.id(), map.name(), map.width(), map.height(), map.rows(), exits,
+				map.levels());
 	}
 
 	private ServerMessage.Me me(Player p) {

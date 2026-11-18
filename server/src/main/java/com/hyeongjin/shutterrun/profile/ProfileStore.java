@@ -11,4 +11,12 @@ public interface ProfileStore {
 	Optional<ProfileData> find(String token);
 
 	void save(ProfileData profile);
+
+	/** 저장소 종류("memory" 또는 "redis"). 상태 주소(/api/status)에 보여 준다. */
+	String kind();
+
+	/** 지금 저장소를 쓸 수 있는가(Redis면 접속 확인). 예외를 던지지 않는다. */
+	default boolean healthy() {
+		return true;
+	}
 }

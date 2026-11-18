@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>셔터 런 맵 편집기</title>
+<!--
+  셔터 런 맵 편집기 (파일 하나, 설치할 것 없음).
+  - 이 파일을 브라우저(크롬·엣지)로 열면 된다. 저장한 JSON은 서버가 읽는 맵 파일(server/src/main/resources/maps/*.json)과 같은 형식이다.
+  - rows: 칸 종류('#' 벽, '.' 바닥, 'S' 시작, 'Z' 좀비 출현, 'E' 탈출구) / levels: 층('0' 1층, '1' 2층, 's' 계단) / notes: 메모(서버는 무시)
+-->
+<style>
+  :root {
+    --bg: #0e1014; --panel: #171a21; --line: #2a2f3a; --text: #e6e8ee; --muted: #8d95a5;
+    --amber: #f0b43c; --ok: #5fc98a; --warn: #f0b43c; --err: #ef6b62;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 14px/1.45 "Pretendard", "Malgun Gothic", system-ui, sans-serif;
+    display: grid; grid-template-columns: 290px 1fr; grid-template-rows: auto 1fr auto;
+  }
+  header {
+    grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    padding: 8px 12px; background: var(--panel); border-bottom: 1px solid var(--line);
+  }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; color: var(--amber); }
+  header .sp { flex: 1; }
+  button, select, input, textarea {
+    font: inherit; color: var(--text); background: #222733; border: 1px solid var(--line); border-radius: 6px;
+  }
+  button { padding: 5px 10px; cursor: pointer; }
+  button:hover { border-color: #4a5266; }
+  button.primary { background: #7a5a16; border-color: #a87c1f; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  input[type="text"], input[type="number"], textarea { padding: 4px 6px; width: 100%; }
+  aside {
+    background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; padding: 10px 12px;
+  }
+  aside h2 { font-size: 12px; color: var(--muted); margin: 14px 0 6px; font-weight: 700; letter-spacing: 0.04em; }
+  aside h2:first-child { margin-top: 0; }
+  .brushes, .tools { display: grid; gap: 4px; }
+  .tools { grid-template-columns: 1fr 1fr; }
+  .brush, .tool { display: flex; align-items: center; gap: 8px; text-align: left; padding: 5px 8px; }
+  .brush i { width: 18px; height: 18px; border-radius: 3px; border: 1px solid rgba(255, 255, 255, 0.25); flex: none; }
+  .brush kbd, .tool kbd { margin-left: auto; color: var(--muted); font: 11px monospace; }
+  .brush.on, .tool.on { border-color: var(--amber); background: #33301f; }
+  .row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+  .row label { flex: none; width: 44px; color: var(--muted); font-size: 12px; }
+  .row.size input { width: 54px; flex: none; }
+  .row.size button { flex: none; white-space: nowrap; }
+  #checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; }
+  #checks li { padding: 4px 8px; border-radius: 6px; background: #1d212a; border-left: 3px solid var(--ok); }
+  #checks li.warn { border-left-color: var(--warn); }
+  #checks li.err { border-left-color: var(--err); }
+  #notes { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12.5px; }
+  #notes li { display: flex; gap: 6px; align-items: flex-start; padding: 4px 8px; background: #1d212a; border-radius: 6px; }
+  #notes li span { flex: 1; word-break: break-all; }
+  #notes li button { padding: 0 6px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+  main { overflow: auto; position: relative; background: #0a0b0e; }
+  #stage { position: relative; margin: 16px; display: inline-block; }
+  #stage canvas { display: block; }
+  #over { position: absolute; left: 0; top: 0; cursor: crosshair; touch-action: none; }
+  footer {
+    grid-column: 1 / -1; padding: 5px 12px; background: var(--panel); border-top: 1px solid var(--line);
+    color: var(--muted); font-size: 12.5px; display: flex; gap: 16px;
+  }
+  footer b { color: var(--text); font-weight: 600; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; width: min(640px, 92vw); }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+  dialog textarea { height: 300px; font: 12px monospace; }
+  dialog .row { justify-content: flex-end; margin: 10px 0 0; }
+  #toast {
+    position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); background: #2b3140; border: 1px solid #4a5266;
+    padding: 8px 14px; border-radius: 8px; opacity: 0; pointer-events: none; transition: opacity 0.2s;
+  }
+  #toast.on { opacity: 1; }
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr auto; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); max-height: 40vh; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>셔터 런 맵 편집기</h1>
+  <button id="btn-new" title="빈 맵으로 시작">새 맵</button>
+  <button id="btn-open" title="맵 JSON 파일 열기 (파일을 화면에 끌어다 놓아도 됩니다)">파일 열기</button>
+  <select id="presets" title="프로젝트에 있는 맵 불러오기" hidden><option value="">기존 맵 불러오기…</option></select>
+  <button id="btn-paste" title="JSON 글자를 붙여 넣어 불러오기">붙여넣기로 열기</button>
+  <span class="sp"></span>
+  <button id="btn-undo" title="되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
+  <button id="btn-redo" title="다시 하기 (Ctrl+Y)">↷ 다시</button>
+  <label title="확대·축소 (Ctrl+휠)">크기 <input id="zoom" type="range" min="8" max="36" step="2" value="16" style="width:110px;vertical-align:middle"></label>
+  <button id="btn-copy" title="JSON을 복사해서 대화창에 붙여 넣을 수 있습니다">복사</button>
+  <button id="btn-save" class="primary" title="JSON 파일로 저장 (Ctrl+S)">저장</button>
+</header>
+
+<aside>
+  <h2>칠할 것</h2>
+  <div class="brushes" id="brushes"></div>
+
+  <h2>도구</h2>
+  <div class="tools" id="tools"></div>
+  <p class="hint">마우스 오른쪽 버튼: 그 칸과 같은 것을 고릅니다. 맨 바깥 테두리는 항상 벽입니다.</p>
+
+  <h2>맵 정보</h2>
+  <div class="row"><label for="m-id">id</label><input id="m-id" type="text" placeholder="영문 소문자 (파일 이름)"></div>
+  <div class="row"><label for="m-name">이름</label><input id="m-name" type="text" placeholder="게임에 보이는 이름"></div>
+  <div class="row"><label for="m-desc">설명</label><textarea id="m-desc" rows="3" placeholder="도감에 보이는 설명"></textarea></div>
+  <div class="row size">
+    <label>크기</label>
+    <input id="m-w" type="number" min="8" max="120"> × <input id="m-h" type="number" min="8" max="120">
+    <button id="btn-resize">바꾸기</button>
+  </div>
+
+  <h2>검사</h2>
+  <ul id="checks"></ul>
+
+  <h2>메모 <span style="font-weight:400">(Claude에게 전할 말)</span></h2>
+  <ul id="notes"></ul>
+  <p class="hint">'메모' 도구로 칸을 누르면 "여기에 계단", "이 방을 더 넓게"처럼 적을 수 있습니다. 저장 파일에 함께 들어갑니다.</p>
+
+  <h2>Claude에게 전하는 법</h2>
+  <p class="hint" style="margin-top:0">
+    ① <b>저장</b>을 눌러 프로젝트의 <code>server/src/main/resources/maps</code> 폴더에 저장하고 "맵 저장했어"라고 말하거나,<br>
+    ② <b>복사</b>를 눌러 대화창에 붙여 넣으면 됩니다.
+  </p>
+</aside>
+
+<main id="main"><div id="stage"><canvas id="base"></canvas><canvas id="over"></canvas></div></main>
+
+<footer>
+  <span id="st-pos">칸 위에 마우스를 올려 보세요</span>
+  <span id="st-count"></span>
+  <span id="st-file"></span>
+</footer>
+
+<dialog id="dlg-paste">
+  <b>맵 JSON 붙여넣기</b>
+  <p class="hint">맵 파일 내용 전체를 붙여 넣으세요.</p>
+  <textarea id="paste-text" spellcheck="false"></textarea>
+  <div class="row"><button id="paste-cancel">취소</button><button id="paste-ok" class="primary">불러오기</button></div>
+</dialog>
+<input id="file-input" type="file" accept=".json,application/json" hidden>
+<div id="toast"></div>
+
+<script>
+'use strict';
+
+// ---------------------------------------------------------------- 정의
+const BRUSHES = [
+  { id: 'wall', label: '벽', key: '1', t: '#', l: '0', color: '#8a7558' },
+  { id: 'floor', label: '1층 바닥', key: '2', t: '.', l: '0', color: '#3b3a36' },
+  { id: 'upper', label: '2층 바닥', key: '3', t: '.', l: '1', color: '#6f86b3' },
+  { id: 'stairs', label: '계단 (1층↔2층)', key: '4', t: '.', l: 's', color: '#c9b458' },
+  { id: 'spawn', label: '시작 지점', key: '5', t: 'S', l: '0', color: '#3f9b63' },
+  { id: 'zombie', label: '좀비 예비 출현', key: '6', t: 'Z', l: '0', color: '#b8433f' },
+  { id: 'exit', label: '탈출구 후보', key: '7', t: 'E', l: '0', color: '#e0a92e' },
+];
+const TOOLS = [
+  { id: 'brush', label: '붓', key: 'B' },
+  { id: 'rect', label: '사각형', key: 'R' },
+  { id: 'fill', label: '채우기', key: 'F' },
+  { id: 'note', label: '메모', key: 'N' },
+];
+const PRESET_DIR = '../server/src/main/resources/maps/';
+const PRESETS = ['warehouse', 'subway', 'villa', 'italy'];
+const STORE_KEY = 'shutter-run:map-editor';
+const RULER = 20; // 위·왼쪽 눈금 자리(px)
+
+// ---------------------------------------------------------------- 상태
+/** @type {{id:string,name:string,description:string,w:number,h:number,t:string[],l:string[],notes:{x:number,y:number,text:string}[]}} */
+let map = blank(48, 32);
+let brush = BRUSHES[0];
+let tool = 'brush';
+let T = 16;
+let undoStack = [];
+let redoStack = [];
+let fileHandle = null;
+let hover = null; // {x, y}
+let drag = null; // {x0, y0, x1, y1, button}
+
+const $ = (id) => document.getElementById(id);
+const base = $('base');
+const over = $('over');
+const bg = base.getContext('2d');
+const og = over.getContext('2d');
+
+function blank(w, h) {
+  const t = new Array(w * h).fill('.');
+  const l = new Array(w * h).fill('0');
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (x === 0 || y === 0 || x === w - 1 || y === h - 1) t[y * w + x] = '#';
+  return { id: 'newmap', name: '새 맵', description: '', w, h, t, l, notes: [] };
+}
+
+const idx = (x, y) => y * map.w + x;
+const inside = (x, y) => x >= 0 && y >= 0 && x < map.w && y < map.h;
+const isBorder = (x, y) => x === 0 || y === 0 || x === map.w - 1 || y === map.h - 1;
+const isWall = (x, y) => !inside(x, y) || map.t[idx(x, y)] === '#';
+
+function brushOf(x, y) {
+  const t = map.t[idx(x, y)];
+  const l = map.l[idx(x, y)];
+  if (t === '#') return BRUSHES[0];
+  if (t === 'S') return BRUSHES[4];
+  if (t === 'Z') return BRUSHES[5];
+  if (t === 'E') return BRUSHES[6];
+  return l === '1' ? BRUSHES[2] : l === 's' ? BRUSHES[3] : BRUSHES[1];
+}
+
+// ---------------------------------------------------------------- 불러오기·내보내기
+function toJson() {
+  const rows = [];
+  const levels = [];
+  for (let y = 0; y < map.h; y++) {
+    rows.push(map.t.slice(y * map.w, (y + 1) * map.w).join(''));
+    levels.push(map.l.slice(y * map.w, (y + 1) * map.w).map((c, x) => (map.t[y * map.w + x] === '#' ? '0' : c)).join(''));
+  }
+  const out = {
+    id: map.id, name: map.name, description: map.description, w: map.w, h: map.h,
+    legend: { '#': 'wall', '.': 'floor', S: 'humanSpawn', Z: 'zombieSpawn', E: 'exit' },
+    rows,
+  };
+  if (levels.some((r) => /[1s]/.test(r))) {
+    out.levelLegend = { 0: '1층(땅)', 1: '2층(높은 곳)', s: '계단' };
+    out.levels = levels;
+  }
+  if (map.notes.length) out.notes = map.notes;
+  return JSON.stringify(out, null, 2);
+}
+
+function fromJson(text) {
+  const f = JSON.parse(text);
+  if (!Array.isArray(f.rows) || !f.rows.length) throw new Error('rows가 없습니다');
+  const h = f.rows.length;
+  const w = f.rows[0].length;
+  const m = blank(w, h);
+  m.id = String(f.id ?? 'newmap');
+  m.name = String(f.name ?? '');
+  m.description = String(f.description ?? '');
+  for (let y = 0; y < h; y++) {
+    if (f.rows[y].length !== w) throw new Error(`${y}번째 줄 길이가 다릅니다 (${f.rows[y].length} ≠ ${w})`);
+    for (let x = 0; x < w; x++) {
+      const c = f.rows[y][x];
+      if (!'#.SZE'.includes(c)) throw new Error(`모르는 칸 '${c}' (${x}, ${y})`);
+      m.t[y * w + x] = c;
+      const lc = f.levels?.[y]?.[x] ?? '0';
+      m.l[y * w + x] = c === '.' && (lc === '1' || lc === 's') ? lc : '0';
+    }
+  }
+  if (Array.isArray(f.notes)) {
+    m.notes = f.notes.filter((n) => Number.isInteger(n.x) && Number.isInteger(n.y)).map((n) => ({ x: n.x, y: n.y, text: String(n.text ?? '') }));
+  }
+  return m;
+}
+
+function load(text, label) {
+  let m;
+  try {
+    m = fromJson(text);
+  } catch (e) {
+    toast('불러오지 못했습니다: ' + e.message);
+    return false;
+  }
+  pushUndo();
+  map = m;
+  syncMeta();
+  resizeCanvas();
+  changed();
+  if (label) toast(label + ' 불러왔습니다');
+  return true;
+}
+
+async function openFile() {
+  if (window.showOpenFilePicker) {
+    try {
+      const [h] = await window.showOpenFilePicker({ types: [{ description: '맵 JSON', accept: { 'application/json': ['.json'] } }] });
+      const file = await h.getFile();
+      if (load(await file.text(), file.name)) setFile(h, file.name);
+    } catch (e) { /* 취소 */ }
+    return;
+  }
+  $('file-input').click();
+}
+
+async function saveFile() {
+  const text = toJson();
+  const name = (map.id || 'map') + '.json';
+  if (window.showSaveFilePicker) {
+    try {
+      if (!fileHandle) {
+        fileHandle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: '맵 JSON', accept: { 'application/json': ['.json'] } }] });
+      }
+      const w = await fileHandle.createWritable();
+      await w.write(text);
+      await w.close();
+      // 일부 환경(앱 안의 브라우저 창 등)에서는 파일만 만들어지고 내용이 안 써진다 → 크기를 확인한다
+      const written = await fileHandle.getFile();
+      if (written.size === 0) throw new Error('empty file');
+      setFile(fileHandle, fileHandle.name);
+      toast(fileHandle.name + ' 저장했습니다');
+      return;
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      fileHandle = null; // 이 브라우저에서는 직접 저장이 안 된다 → 내려받기로
+      window.alert('이 브라우저에서는 파일에 바로 저장하지 못했습니다(빈 파일이 생겼을 수 있습니다).
+내려받기로 다시 시도합니다. 그래도 안 되면 "복사"를 눌러 대화창에 붙여 넣어 주세요.');
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast(name + ' 내려받았습니다 (다운로드 폴더)');
+}
+
+function setFile(handle, name) {
+  fileHandle = handle;
+  $('st-file').innerHTML = name ? '파일 <b>' + escapeHtml(name) + '</b>' : '';
+}
+
+async function copyJson() {
+  const text = toJson();
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (e) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+  }
+  toast('복사했습니다 — 대화창에 붙여 넣으세요');
+}
+
+function autosave() {
+  try { localStorage.setItem(STORE_KEY, toJson()); } catch (e) { /* 저장소를 못 쓰는 환경 */ }
+}
+
+// ---------------------------------------------------------------- 되돌리기
+function snapshot() {
+  return { id: map.id, name: map.name, description: map.description, w: map.w, h: map.h, t: map.t.slice(), l: map.l.slice(), notes: map.notes.map((n) => ({ ...n })) };
+}
+function pushUndo() {
+  undoStack.push(snapshot());
+  if (undoStack.length > 100) undoStack.shift();
+  redoStack = [];
+}
+function undo() {
+  if (!undoStack.length) return;
+  redoStack.push(snapshot());
+  map = undoStack.pop();
+  syncMeta(); resizeCanvas(); changed();
+}
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(snapshot());
+  map = redoStack.pop();
+  syncMeta(); resizeCanvas(); changed();
+}
+
+// ---------------------------------------------------------------- 칠하기
+function paint(x, y, b) {
+  if (!inside(x, y) || isBorder(x, y)) return;
+  map.t[idx(x, y)] = b.t;
+  map.l[idx(x, y)] = b.l;
+}
+function paintRect(x0, y0, x1, y1, b) {
+  for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) paint(x, y, b);
+}
+function paintLine(x0, y0, x1, y1, b) {
+  const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+  for (let i = 0; i <= n; i++) paint(Math.round(x0 + ((x1 - x0) * i) / n), Math.round(y0 + ((y1 - y0) * i) / n), b);
+}
+function floodFill(x, y, b) {
+  if (!inside(x, y) || isBorder(x, y)) return;
+  const from = brushOf(x, y);
+  if (from === b) return;
+  const stack = [[x, y]];
+  while (stack.length) {
+    const [cx, cy] = stack.pop();
+    if (!inside(cx, cy) || isBorder(cx, cy) || brushOf(cx, cy) !== from) continue;
+    paint(cx, cy, b);
+    stack.push([cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]);
+  }
+}
+
+function tileAt(e) {
+  const r = over.getBoundingClientRect();
+  return { x: Math.floor((e.clientX - r.left - RULER) / T), y: Math.floor((e.clientY - r.top - RULER) / T) };
+}
+
+over.addEventListener('contextmenu', (e) => e.preventDefault());
+over.addEventListener('pointerdown', (e) => {
+  const p = tileAt(e);
+  if (!inside(p.x, p.y)) return;
+  if (e.button === 2) { // 오른쪽 버튼: 그 칸과 같은 것 고르기
+    setBrush(brushOf(p.x, p.y));
+    return;
+  }
+  if (e.button !== 0) return;
+  if (tool === 'note') {
+    const old = map.notes.find((n) => n.x === p.x && n.y === p.y);
+    const text = window.prompt(`(${p.x}, ${p.y}) 칸에 남길 메모`, old ? old.text : '');
+    if (text === null) return;
+    pushUndo();
+    map.notes = map.notes.filter((n) => !(n.x === p.x && n.y === p.y));
+    if (text.trim()) map.notes.push({ x: p.x, y: p.y, text: text.trim() });
+    changed();
+    return;
+  }
+  pushUndo();
+  if (tool === 'fill') {
+    floodFill(p.x, p.y, brush);
+    changed();
+    return;
+  }
+  over.setPointerCapture(e.pointerId);
+  drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+  if (tool === 'brush') {
+    paint(p.x, p.y, brush);
+    drawBase();
+  }
+  drawOver();
+});
+over.addEventListener('pointermove', (e) => {
+  const p = tileAt(e);
+  hover = inside(p.x, p.y) ? p : null;
+  if (drag) {
+    const cx = Math.max(0, Math.min(map.w - 1, p.x));
+    const cy = Math.max(0, Math.min(map.h - 1, p.y));
+    if (tool === 'brush') {
+      paintLine(drag.x1, drag.y1, cx, cy, brush);
+      drawBase();
+    }
+    drag.x1 = cx;
+    drag.y1 = cy;
+  }
+  drawOver();
+  showPos();
+});
+function endDrag() {
+  if (!drag) return;
+  if (tool === 'rect') paintRect(drag.x0, drag.y0, drag.x1, drag.y1, brush);
+  drag = null;
+  changed();
+}
+over.addEventListener('pointerup', endDrag);
+over.addEventListener('pointercancel', endDrag);
+over.addEventListener('pointerleave', () => { hover = null; drawOver(); showPos(); });
+
+// ---------------------------------------------------------------- 그리기
+function resizeCanvas() {
+  for (const c of [base, over]) {
+    c.width = map.w * T + RULER + 1;
+    c.height = map.h * T + RULER + 1;
+  }
+}
+
+function drawBase() {
+  bg.fillStyle = '#0a0b0e';
+  bg.fillRect(0, 0, base.width, base.height);
+  // 눈금(5칸마다 숫자)
+  bg.fillStyle = '#8d95a5';
+  bg.font = '10px monospace';
+  bg.textAlign = 'center';
+  bg.textBaseline = 'middle';
+  for (let x = 0; x < map.w; x += 5) bg.fillText(String(x), RULER + x * T + T / 2, RULER / 2);
+  for (let y = 0; y < map.h; y += 5) bg.fillText(String(y), RULER / 2, RULER + y * T + T / 2);
+  bg.save();
+  bg.translate(RULER, RULER);
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      const b = brushOf(x, y);
+      bg.fillStyle = b.color;
+      bg.fillRect(x * T, y * T, T, T);
+      if (b.id === 'stairs') { // 계단: 줄무늬
+        bg.fillStyle = 'rgba(0, 0, 0, 0.35)';
+        for (let k = 0; k < 3; k++) bg.fillRect(x * T, y * T + ((k + 0.5) * T) / 3 - 1, T, Math.max(1, T / 10));
+      } else if (b.id === 'upper') { // 2층: 밝은 테두리 느낌
+        bg.fillStyle = 'rgba(255, 255, 255, 0.10)';
+        bg.fillRect(x * T, y * T, T, Math.max(1, T / 8));
+      } else if (b.id === 'wall') {
+        bg.fillStyle = 'rgba(0, 0, 0, 0.18)';
+        bg.fillRect(x * T, y * T + T * 0.82, T, T * 0.18);
+      }
+      if (T >= 14 && 'SZE'.includes(b.t)) {
+        bg.fillStyle = 'rgba(0, 0, 0, 0.75)';
+        bg.font = `bold ${Math.round(T * 0.7)}px monospace`;
+        bg.fillText(b.t, x * T + T / 2, y * T + T / 2 + 1);
+      }
+    }
+  }
+  // 1층과 2층이 벽 없이 맞닿은 곳(난간): 굵은 선
+  bg.strokeStyle = '#1b2a4d';
+  bg.lineWidth = Math.max(2, T / 6);
+  bg.beginPath();
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      if (map.t[idx(x, y)] === '#' || map.l[idx(x, y)] !== '1') continue;
+      const low = (nx, ny) => inside(nx, ny) && map.t[idx(nx, ny)] !== '#' && map.l[idx(nx, ny)] === '0';
+      if (low(x + 1, y)) { bg.moveTo((x + 1) * T, y * T); bg.lineTo((x + 1) * T, (y + 1) * T); }
+      if (low(x - 1, y)) { bg.moveTo(x * T, y * T); bg.lineTo(x * T, (y + 1) * T); }
+      if (low(x, y + 1)) { bg.moveTo(x * T, (y + 1) * T); bg.lineTo((x + 1) * T, (y + 1) * T); }
+      if (low(x, y - 1)) { bg.moveTo(x * T, y * T); bg.lineTo((x + 1) * T, y * T); }
+    }
+  }
+  bg.stroke();
+  // 격자
+  bg.lineWidth = 1;
+  for (let x = 0; x <= map.w; x++) {
+    bg.strokeStyle = x % 5 === 0 ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.07)';
+    bg.beginPath(); bg.moveTo(x * T + 0.5, 0); bg.lineTo(x * T + 0.5, map.h * T); bg.stroke();
+  }
+  for (let y = 0; y <= map.h; y++) {
+    bg.strokeStyle = y % 5 === 0 ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.07)';
+    bg.beginPath(); bg.moveTo(0, y * T + 0.5); bg.lineTo(map.w * T, y * T + 0.5); bg.stroke();
+  }
+  // 메모 핀
+  bg.font = 'bold 12px sans-serif';
+  bg.textAlign = 'left';
+  map.notes.forEach((n, i) => {
+    const cx = n.x * T + T / 2;
+    const cy = n.y * T + T / 2;
+    bg.fillStyle = '#ff5fa2';
+    bg.beginPath(); bg.arc(cx, cy, Math.max(5, T * 0.38), 0, Math.PI * 2); bg.fill();
+    bg.fillStyle = '#fff';
+    bg.textAlign = 'center';
+    bg.fillText(String(i + 1), cx, cy + 1);
+  });
+  bg.restore();
+}
+
+function drawOver() {
+  og.clearRect(0, 0, over.width, over.height);
+  og.save();
+  og.translate(RULER, RULER);
+  if (drag && tool === 'rect') {
+    const x = Math.min(drag.x0, drag.x1), y = Math.min(drag.y0, drag.y1);
+    const w = Math.abs(drag.x1 - drag.x0) + 1, h = Math.abs(drag.y1 - drag.y0) + 1;
+    og.fillStyle = brush.color;
+    og.globalAlpha = 0.6;
+    og.fillRect(x * T, y * T, w * T, h * T);
+    og.globalAlpha = 1;
+    og.strokeStyle = '#fff';
+    og.lineWidth = 2;
+    og.strokeRect(x * T, y * T, w * T, h * T);
+  } else if (hover) {
+    og.strokeStyle = '#fff';
+    og.lineWidth = 2;
+    og.strokeRect(hover.x * T + 1, hover.y * T + 1, T - 2, T - 2);
+  }
+  og.restore();
+}
+
+function showPos() {
+  if (!hover) { $('st-pos').textContent = '칸 위에 마우스를 올려 보세요'; return; }
+  let s = `칸 (${hover.x}, ${hover.y}) · ${brushOf(hover.x, hover.y).label}`;
+  if (drag && tool === 'rect') s += ` · 사각형 ${Math.abs(drag.x1 - drag.x0) + 1}×${Math.abs(drag.y1 - drag.y0) + 1}`;
+  const note = map.notes.find((n) => n.x === hover.x && n.y === hover.y);
+  if (note) s += ` · 메모: ${note.text}`;
+  $('st-pos').textContent = s;
+}
+
+// ---------------------------------------------------------------- 검사 (서버 MapLoader와 같은 규칙 + 층 규칙)
+/** 이웃 칸으로 걸어갈 수 있는가: 둘 다 벽이 아니고, 같은 층이거나 한쪽이 계단 */
+function canStep(a, b) {
+  if (map.t[a] === '#' || map.t[b] === '#') return false;
+  const la = map.l[a], lb = map.l[b];
+  return la === lb || la === 's' || lb === 's';
+}
+
+function validate() {
+  const out = [];
+  const add = (cls, text) => out.push({ cls, text });
+  const w = map.w, h = map.h;
+  const spawns = [], zombies = [], exits = [];
+  for (let i = 0; i < w * h; i++) {
+    if (map.t[i] === 'S') spawns.push(i);
+    else if (map.t[i] === 'Z') zombies.push(i);
+    else if (map.t[i] === 'E') exits.push(i);
+  }
+  const at = (i) => `(${i % w}, ${Math.floor(i / w)})`;
+
+  if (!spawns.length) add('err', '시작 지점(S)이 없습니다');
+  else if (spawns.length < 8) add('warn', `시작 지점이 ${spawns.length}칸입니다 — 8명이 겹치지 않으려면 8칸 이상을 권합니다`);
+  else add('ok', `시작 지점 ${spawns.length}칸`);
+  if (!zombies.length) add('err', '좀비 예비 출현 지점(Z)이 없습니다');
+  else add('ok', `좀비 예비 출현 ${zombies.length}곳`);
+
+  // 탈출구 후보: 이어진 E 덩어리가 꽉 찬 직사각형이어야 한다
+  const seen = new Uint8Array(w * h);
+  const zones = [];
+  for (const s of exits) {
+    if (seen[s]) continue;
+    let minX = w, maxX = 0, minY = h, maxY = 0, count = 0;
+    const tiles = [];
+    const stack = [s];
+    seen[s] = 1;
+    while (stack.length) {
+      const c = stack.pop();
+      const cx = c % w, cy = Math.floor(c / w);
+      tiles.push(c); count++;
+      minX = Math.min(minX, cx); maxX = Math.max(maxX, cx); minY = Math.min(minY, cy); maxY = Math.max(maxY, cy);
+      for (const n of [c + 1, c - 1, c + w, c - w]) if (n >= 0 && n < w * h && map.t[n] === 'E' && !seen[n]) { seen[n] = 1; stack.push(n); }
+    }
+    const rect = (maxX - minX + 1) * (maxY - minY + 1) === count;
+    zones.push({ tiles, minX, minY, rect });
+    if (!rect) add('err', `탈출구 (${minX}, ${minY}) 덩어리가 직사각형이 아닙니다`);
+  }
+  if (!zones.length) add('err', '탈출구 후보(E)가 없습니다');
+  else add(zones.length < 2 ? 'warn' : 'ok', `탈출구 후보 ${zones.length}곳` + (zones.length < 2 ? ' — 어디가 열릴지 모르게 하려면 2곳 이상' : ''));
+
+  // 갈 수 있는 곳: 첫 시작 지점에서 상하좌우로(층 규칙 포함)
+  if (spawns.length) {
+    const reach = new Uint8Array(w * h);
+    const queue = [spawns[0]];
+    reach[spawns[0]] = 1;
+    while (queue.length) {
+      const c = queue.pop();
+      const cx = c % w;
+      for (const n of [cx < w - 1 ? c + 1 : -1, cx > 0 ? c - 1 : -1, c + w, c - w]) {
+        if (n >= 0 && n < w * h && !reach[n] && canStep(c, n)) { reach[n] = 1; queue.push(n); }
+      }
+    }
+    const lostSpawn = spawns.find((i) => !reach[i]);
+    if (lostSpawn !== undefined) add('err', `시작 지점 ${at(lostSpawn)}이 다른 시작 지점과 끊겨 있습니다`);
+    let exitOk = true;
+    for (const z of zones) {
+      if (!z.tiles.some((i) => reach[i])) { exitOk = false; add('err', `탈출구 (${z.minX}, ${z.minY})에 갈 수 없습니다`); }
+    }
+    if (zones.length && exitOk && lostSpawn === undefined) add('ok', '모든 시작 지점에서 모든 탈출구에 갈 수 있음');
+    const lostZombie = zombies.find((i) => !reach[i]);
+    if (lostZombie !== undefined) add('warn', `좀비 출현 지점 ${at(lostZombie)}에서 사람에게 올 수 없습니다`);
+    let lostUpper = -1, lostFloor = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (map.t[i] === '#' || reach[i]) continue;
+      if (map.l[i] === '1' && lostUpper < 0) lostUpper = i;
+      lostFloor++;
+    }
+    if (lostUpper >= 0) add('err', `2층 ${at(lostUpper)} 쪽은 계단이 없어 올라갈 수 없습니다`);
+    else if (lostFloor) add('warn', `갈 수 없는 바닥이 ${lostFloor}칸 있습니다 (막힌 방)`);
+  }
+
+  // 계단: 1층과 2층을 실제로 잇는가
+  const sSeen = new Uint8Array(w * h);
+  for (let s = 0; s < w * h; s++) {
+    if (map.t[s] === '#' || map.l[s] !== 's' || sSeen[s]) continue;
+    let low = false, high = false;
+    const stack = [s];
+    sSeen[s] = 1;
+    while (stack.length) {
+      const c = stack.pop();
+      for (const n of [c + 1, c - 1, c + w, c - w]) {
+        if (n < 0 || n >= w * h || map.t[n] === '#') continue;
+        if (map.l[n] === '0') low = true;
+        else if (map.l[n] === '1') high = true;
+        else if (!sSeen[n]) { sSeen[n] = 1; stack.push(n); }
+      }
+    }
+    if (!low || !high) add('warn', `계단 ${at(s)}이 ${!low ? '1층' : '2층'}에 닿지 않습니다`);
+  }
+  // 계단 옆이 뚫려 있으면(한 칸이 가로·세로 양쪽으로 바닥과 맞닿음) 모서리에 걸친 채 층이 바뀌어 되밀릴 수 있다
+  for (let s = 0; s < w * h; s++) {
+    if (map.t[s] === '#' || map.l[s] !== 's') continue;
+    const openAt = (n) => n >= 0 && n < w * h && map.t[n] !== '#' && map.l[n] !== 's';
+    if ((openAt(s + 1) || openAt(s - 1)) && (openAt(s + w) || openAt(s - w))) {
+      add('warn', `계단 ${at(s)} 옆이 뚫려 있습니다 — 계단 양옆은 벽으로 막아 주세요`);
+      break;
+    }
+  }
+  if (map.l.some((c, i) => c === '1' && map.t[i] !== '#')) add('ok', '2층에서는 1층을 쏠 수 있고, 좀비는 계단으로만 올라옵니다');
+  if (!/^[a-z][a-z0-9_-]*$/.test(map.id)) add('warn', 'id는 영문 소문자·숫자로 적어 주세요 (예: village)');
+  return out;
+}
+
+// ---------------------------------------------------------------- 화면 갱신
+function changed() {
+  drawBase();
+  drawOver();
+  const checks = validate();
+  $('checks').replaceChildren(...checks.map((c) => {
+    const li = document.createElement('li');
+    li.className = c.cls;
+    li.textContent = (c.cls === 'err' ? '✕ ' : c.cls === 'warn' ? '! ' : '✓ ') + c.text;
+    return li;
+  }));
+  $('notes').replaceChildren(...map.notes.map((n, i) => {
+    const li = document.createElement('li');
+    const span = document.createElement('span');
+    span.textContent = `${i + 1}. (${n.x}, ${n.y}) ${n.text}`;
+    const del = document.createElement('button');
+    del.textContent = '✕';
+    del.title = '메모 지우기';
+    del.addEventListener('click', () => { pushUndo(); map.notes.splice(i, 1); changed(); });
+    li.append(span, del);
+    return li;
+  }));
+  const errs = checks.filter((c) => c.cls === 'err').length;
+  $('st-count').innerHTML = `크기 <b>${map.w}×${map.h}</b> · ` + (errs ? `<b style="color:var(--err)">고칠 곳 ${errs}개</b>` : '<b style="color:var(--ok)">게임에 넣을 수 있음</b>');
+  $('btn-undo').disabled = !undoStack.length;
+  $('btn-redo').disabled = !redoStack.length;
+  autosave();
+}
+
+function syncMeta() {
+  $('m-id').value = map.id;
+  $('m-name').value = map.name;
+  $('m-desc').value = map.description;
+  $('m-w').value = map.w;
+  $('m-h').value = map.h;
+}
+
+function setBrush(b) {
+  brush = b;
+  for (const el of $('brushes').children) el.classList.toggle('on', el.dataset.id === b.id);
+  if (tool === 'note') setTool('brush');
+}
+function setTool(id) {
+  tool = id;
+  for (const el of $('tools').children) el.classList.toggle('on', el.dataset.id === id);
+}
+
+function resize(w, h) {
+  w = Math.max(8, Math.min(120, w | 0));
+  h = Math.max(8, Math.min(120, h | 0));
+  if (w === map.w && h === map.h) return;
+  pushUndo();
+  const old = map;
+  const m = blank(w, h);
+  Object.assign(m, { id: old.id, name: old.name, description: old.description });
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      if (x < old.w && y < old.h) { m.t[y * w + x] = old.t[y * old.w + x]; m.l[y * w + x] = old.l[y * old.w + x]; }
+    }
+  }
+  m.notes = old.notes.filter((n) => n.x < w && n.y < h);
+  map = m;
+  syncMeta(); resizeCanvas(); changed();
+}
+
+function toast(text) {
+  const el = $('toast');
+  el.textContent = text;
+  el.classList.add('on');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.remove('on'), 2600);
+}
+function escapeHtml(s) {
+  return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+}
+
+// ---------------------------------------------------------------- 시작
+$('brushes').append(...BRUSHES.map((b) => {
+  const el = document.createElement('button');
+  el.className = 'brush';
+  el.dataset.id = b.id;
+  el.innerHTML = `<i style="background:${b.color}"></i>${b.label}<kbd>${b.key}</kbd>`;
+  el.addEventListener('click', () => setBrush(b));
+  return el;
+}));
+$('tools').append(...TOOLS.map((t) => {
+  const el = document.createElement('button');
+  el.className = 'tool';
+  el.dataset.id = t.id;
+  el.innerHTML = `${t.label}<kbd>${t.key}</kbd>`;
+  el.addEventListener('click', () => setTool(t.id));
+  return el;
+}));
+
+$('btn-new').addEventListener('click', () => {
+  if (!window.confirm('지금 그리던 맵을 지우고 새 맵(48×32)으로 시작할까요? (되돌리기로 복구할 수 있습니다)')) return;
+  pushUndo();
+  map = blank(48, 32);
+  setFile(null, '');
+  syncMeta(); resizeCanvas(); changed();
+});
+$('btn-open').addEventListener('click', openFile);
+$('file-input').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (file && load(await file.text(), file.name)) setFile(null, file.name);
+  e.target.value = '';
+});
+$('btn-paste').addEventListener('click', () => { $('paste-text').value = ''; $('dlg-paste').showModal(); });
+$('paste-cancel').addEventListener('click', () => $('dlg-paste').close());
+$('paste-ok').addEventListener('click', () => {
+  if (load($('paste-text').value, '붙여 넣은 맵')) { setFile(null, ''); $('dlg-paste').close(); }
+});
+$('btn-undo').addEventListener('click', undo);
+$('btn-redo').addEventListener('click', redo);
+$('btn-copy').addEventListener('click', copyJson);
+$('btn-save').addEventListener('click', saveFile);
+$('btn-resize').addEventListener('click', () => resize(Number($('m-w').value), Number($('m-h').value)));
+$('zoom').addEventListener('input', (e) => { T = Number(e.target.value); resizeCanvas(); drawBase(); drawOver(); });
+for (const [id, key] of [['m-id', 'id'], ['m-name', 'name'], ['m-desc', 'description']]) {
+  $(id).addEventListener('input', (e) => { map[key] = e.target.value; changed(); });
+}
+
+$('main').addEventListener('wheel', (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  const z = $('zoom');
+  z.value = String(Math.max(8, Math.min(36, T + (e.deltaY < 0 ? 2 : -2))));
+  z.dispatchEvent(new Event('input'));
+}, { passive: false });
+
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey) {
+    if (k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
+    else if (k === 'y') { e.preventDefault(); redo(); }
+    else if (k === 's') { e.preventDefault(); saveFile(); }
+    return;
+  }
+  const b = BRUSHES.find((x) => x.key === k);
+  if (b) return setBrush(b);
+  const t = TOOLS.find((x) => x.key.toLowerCase() === k);
+  if (t) setTool(t.id);
+});
+
+// 파일을 화면에 끌어다 놓아 열기
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', async (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer?.files?.[0];
+  if (file && load(await file.text(), file.name)) setFile(null, file.name);
+});
+
+// 프로젝트 폴더에서 서버로 띄웠을 때만: 기존 맵 목록
+if (location.protocol.startsWith('http')) {
+  const sel = $('presets');
+  Promise.all(PRESETS.map((id) => fetch(PRESET_DIR + id + '.json').then((r) => (r.ok ? r.text() : null)).catch(() => null))).then((texts) => {
+    texts.forEach((text, i) => {
+      if (!text) return;
+      let name = PRESETS[i];
+      try { name = JSON.parse(text).name || name; } catch (e) { return; }
+      const o = document.createElement('option');
+      o.value = PRESETS[i];
+      o.textContent = name;
+      o.dataset.json = text;
+      sel.append(o);
+    });
+    if (sel.options.length > 1) sel.hidden = false;
+  });
+  sel.addEventListener('change', () => {
+    const o = sel.selectedOptions[0];
+    if (o && o.dataset.json && load(o.dataset.json, o.textContent)) setFile(null, '');
+    sel.value = '';
+  });
+}
+
+// 지난번에 그리던 맵 이어서
+try {
+  const saved = localStorage.getItem(STORE_KEY);
+  if (saved) map = fromJson(saved);
+} catch (e) { /* 없거나 깨졌으면 새 맵 */ }
+setBrush(BRUSHES[0]);
+setTool('brush');
+syncMeta();
+resizeCanvas();
+changed();
+undoStack = [];
+changed();
+</script>
+</body>
+</html>
