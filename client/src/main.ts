@@ -19,7 +19,7 @@ import {
   type Snap,
   type SnapPlayer,
 } from './net/protocol';
-import { playerColor, Renderer, SKIN_NAMES, SKIN_ORDER, SKIN_PRICES, skinUrl } from './render/renderer';
+import { playerColor, Renderer, SKIN_NAMES, SKIN_ORDER, SKIN_PRICES, SKIN_RELEASED } from './render/renderer';
 
 // 화면 흐름: 처음 화면(닉네임) → 방 만들기 또는 링크로 입장 → 대기실 → 게임.
 // 방 링크는 /?room=K7QX2M 형태. 쿼리 파라미터라서 서버에 "모든 경로를 index.html로" 설정이 필요 없다(설계 문서 3.1).
@@ -76,6 +76,7 @@ const els = {
   gameGuns: $<HTMLDivElement>('#game-guns'),
   lobbyGuns: $<HTMLDivElement>('#lobby-guns'),
   lobbyCredits: $<HTMLSpanElement>('#lobby-credits'),
+  skinCredits: $<HTMLSpanElement>('#skin-credits'),
   mapSelect: $<HTMLDivElement>('#map-select'),
   chatLog: $<HTMLUListElement>('#chat-log'),
   chatForm: $<HTMLFormElement>('#chat-form'),
@@ -268,17 +269,25 @@ function renderSkinPickers(): void {
         const label = SKIN_NAMES[i];
         const owned = ownedSkins.has(i);
         const price = SKIN_PRICES[i];
+        const ready = SKIN_RELEASED[i];
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = (i === mySkin ? 'skin on' : 'skin') + (owned ? '' : ' locked');
-        b.title = owned ? label : `${label} — ${price} 크레딧`;
+        b.className = (i === mySkin ? 'skin on' : 'skin') + (owned ? '' : ' locked') + (ready ? '' : ' soon');
+        b.title = !ready ? `${label} — 준비 중` : owned ? label : `${label} — ${price} 크레딧`;
         b.setAttribute('aria-pressed', String(i === mySkin));
+        const card = renderer.skinCard(i);
         const pic = document.createElement('i');
-        pic.style.backgroundImage = `url(${skinUrl(i)})`;
+        if (card.stand) pic.className = 'stand'; // 정면 전신 그림은 돌리지 않는다
+        pic.style.backgroundImage = `url(${card.url})`;
         const name = document.createElement('span');
         name.textContent = label;
         b.append(pic, name);
-        if (!owned) {
+        if (!ready) {
+          const tagEl = document.createElement('em');
+          tagEl.className = 'skin-price';
+          tagEl.textContent = '준비 중';
+          b.append(tagEl);
+        } else if (!owned) {
           // 아직 안 산 스킨: 자물쇠와 가격
           const tagEl = document.createElement('em');
           tagEl.className = 'skin-price';
@@ -286,6 +295,10 @@ function renderSkinPickers(): void {
           b.append(tagEl);
         }
         b.addEventListener('click', () => {
+          if (!ready) {
+            showNotice(`${label}은(는) 아직 준비 중인 캐릭터입니다 (${price} 크레딧 예정)`);
+            return;
+          }
           if (owned) {
             mySkin = i;
             saveSkin(i);
@@ -312,6 +325,8 @@ function renderSkinPickers(): void {
   }
 }
 renderSkinPickers();
+// 동작 그림을 다 불러오면 카드를 사격 자세(게임 속 기본 모습)로 다시 그린다
+void renderer.whenReady().then(() => renderSkinPickers());
 els.soloBtn.addEventListener('click', () => void createAndEnter(true, els.soloBtn));
 
 // ---------------------------------------------------------------- 도감
@@ -634,7 +649,9 @@ function renderLobby(hostId: number, players: LobbyPlayer[]): void {
       li.style.setProperty('--pc', playerColor(p.color));
       const avatar = document.createElement('i');
       avatar.className = 'avatar';
-      avatar.style.backgroundImage = `url(${skinUrl(p.skin)})`;
+      const card = renderer.skinCard(p.skin);
+      if (card.stand) avatar.classList.add('stand'); // 정면 전신 그림: 돌리지 않고 얼굴 쪽을 보여 준다
+      avatar.style.backgroundImage = `url(${card.url})`;
       const box = document.createElement('div');
       box.className = 'player-name';
       const name = document.createElement('span');
@@ -1067,6 +1084,7 @@ function renderMaps(): void {
 
 function renderCredits(): void {
   els.lobbyCredits.textContent = `보유 ${me.credits.toLocaleString()} 크레딧`;
+  els.skinCredits.textContent = els.lobbyCredits.textContent; // 캐릭터 구매도 같은 크레딧
   els.hudCredits.textContent = `${me.credits} 크레딧`;
   renderShop();
   gunsKey = ''; // HUD 슬롯의 "살 수 있음" 표시도 다시 그린다

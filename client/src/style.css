@@ -276,7 +276,7 @@ body.in-game .brand {
   display: block;
   width: 30px;
   height: 30px;
-  background: url(/assets/art/survivors/s1.png) center / contain no-repeat;
+  background: url(/assets/art/survivors/s1_shoot.png) center / contain no-repeat;
   transform: rotate(-90deg);
 }
 
@@ -568,6 +568,25 @@ body.in-game .brand {
   height: 46px;
   background: center / contain no-repeat;
   transform: rotate(-90deg); /* 위를 보게 */
+}
+
+/* 정면 전신(서 있는 모습) 그림: 돌리지 않고 세로로 길게 */
+.skin i.stand {
+  height: 72px;
+  width: 56px;
+  transform: none;
+}
+
+/* 아직 게임 속 그림이 없는 스킨 */
+.skin.soon {
+  cursor: default;
+  opacity: 0.7;
+}
+
+.avatar.stand {
+  transform: none;
+  background-size: 150% auto;
+  background-position: 50% 4%;
 }
 
 .avatar {

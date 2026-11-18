@@ -86,9 +86,9 @@ class RoomTest {
 		room.offer(new Command.Join(a, "형진", null, new ProfileData(token, 1000)));
 		room.tick();
 
-		room.offer(new Command.Skin(a, 4)); // 정장 300
+		room.offer(new Command.Skin(a, 4)); // 정장맨 800
 		room.tick();
-		assertThat(a.last("me").get("credits").asInt()).isEqualTo(700);
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(200);
 		assertThat(a.last("me").get("skins").toString()).isEqualTo("[0,1,2,3,4]");
 		assertThat(a.last("lobby").get("players").get(0).get("skin").asInt()).isEqualTo(4);
 
@@ -97,12 +97,12 @@ class RoomTest {
 		room.tick();
 		room.offer(new Command.Skin(a, 4));
 		room.tick();
-		assertThat(a.last("me").get("credits").asInt()).isEqualTo(700);
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(200);
 
 		// 프로필에 저장되어 다른 방에서도 쓸 수 있다
 		profiles.shutdown();
 		ProfileData saved = store.find(token).orElseThrow();
-		assertThat(saved.credits()).isEqualTo(700);
+		assertThat(saved.credits()).isEqualTo(200);
 		Room other = new Room("ZZZZZZ", new MessageCodec(), MAP, new ProfileService(store), closedRooms::add);
 		FakeConnection again = new FakeConnection("again");
 		other.offer(new Command.Join(again, "형진", null, saved, 4));
@@ -112,15 +112,27 @@ class RoomTest {
 	}
 
 	@Test
+	void 사무라이는_600_크레딧에_살_수_있고_없는_번호는_무시한다() {
+		FakeConnection a = joinWithCredits("a", "형진", 1000);
+		room.offer(new Command.Skin(a, 8)); // 사무라이 600
+		room.tick();
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(400);
+		assertThat(a.last("lobby").get("players").get(0).get("skin").asInt()).isEqualTo(8);
+		room.offer(new Command.Skin(a, 9)); // 없는 번호
+		room.tick();
+		assertThat(a.last("lobby").get("players").get(0).get("skin").asInt()).isEqualTo(8);
+	}
+
+	@Test
 	void 크레딧이_모자라면_유료_스킨을_못_사고_그대로다() {
 		FakeConnection a = joinWithCredits("a", "형진", 120);
 		int before = a.last("lobby").get("players").get(0).get("skin").asInt();
 
-		room.offer(new Command.Skin(a, 5)); // 여우 소녀 800
+		room.offer(new Command.Skin(a, 5)); // 여우귀 소녀 1000
 		room.tick();
 
 		assertThat(a.last("error").get("code").asString()).isEqualTo("SKIN_LOCKED");
-		assertThat(a.last("error").get("msg").asString()).contains("800").contains("120");
+		assertThat(a.last("error").get("msg").asString()).contains("1000").contains("120");
 		assertThat(a.last("me").get("credits").asInt()).isEqualTo(120);
 		assertThat(a.last("lobby").get("players").get(0).get("skin").asInt()).isEqualTo(before);
 	}

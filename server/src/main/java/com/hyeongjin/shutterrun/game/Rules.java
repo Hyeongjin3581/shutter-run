@@ -47,14 +47,22 @@ public final class Rules {
 	/** 마우스로 고른 칸에 세울 때: 내 위치에서 그 칸 중심까지 이 거리 안이어야 한다 */
 	public static final double BARRICADE_BUILD_RANGE = 3.0;
 	/** 고를 수 있는 캐릭터 그림(스킨) 수 */
-	public static final int SKIN_COUNT = 8;
+	public static final int SKIN_COUNT = 9;
 	/** 무료 스킨 수: 0 조끼 · 1 초록 재킷 · 2 군복 · 3 후드티 */
 	public static final int FREE_SKINS = 4;
 	/**
-	 * 스킨 가격(크레딧, 번호 순). 0~3번은 무료, 유료는 4 정장 300 · 5 여우 소녀 800 · 6 천사 500 · 7 근육맨 100.
-	 * 한 번 사면 프로필에 남아 다음 접속에도 쓸 수 있다.
+	 * 스킨 가격(크레딧, 번호 순 = 그림 파일 s1~s9). 0~3번은 무료.
+	 * 유료(화면 순서): 7 근육맨 400 · 8 사무라이 600 · 4 정장맨 800 · 6 천사 소녀 1000 · 5 여우귀 소녀 1000.
+	 * 한 번 사면 프로필에 남아 다음 접속에도 쓸 수 있다. 번호는 바꾸지 않는다(이미 산 사람의 기록이 번호로 남아 있다).
 	 */
-	private static final int[] SKIN_PRICES = { 0, 0, 0, 0, 300, 800, 500, 100 };
+	private static final int[] SKIN_PRICES = { 0, 0, 0, 0, 800, 1000, 1000, 400, 600 };
+	/** 게임 속 그림이 준비된 스킨. 그림이 없는 새 스킨은 false로 두면 고르거나 살 수 없다(SKIN_NOT_READY) */
+	private static final boolean[] SKIN_RELEASED = { true, true, true, true, true, true, true, true, true };
+
+	/** 고르거나 살 수 있는 스킨인가 */
+	public static boolean skinReleased(int skin) {
+		return skin >= 0 && skin < SKIN_RELEASED.length && SKIN_RELEASED[skin];
+	}
 
 	/** 스킨 가격(범위 밖이면 -1) */
 	public static int skinPrice(int skin) {

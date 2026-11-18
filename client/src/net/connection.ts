@@ -33,11 +33,11 @@ function loadProfileToken(): string | null {
 // 고른 캐릭터 그림(스킨)도 브라우저에 기억한다. 그림만 바뀌므로 서버에 따로 저장하지 않는다.
 const SKIN_KEY = 'shutter-run:skin';
 
-/** 고른 스킨 번호(0~7). 고른 적이 없으면 null(서버가 색 번호와 같은 그림을 준다) */
+/** 고른 스킨 번호(0~8). 고른 적이 없으면 null(서버가 색 번호와 같은 그림을 준다) */
 export function loadSkin(): number | null {
   try {
     const v = Number(localStorage.getItem(SKIN_KEY));
-    return localStorage.getItem(SKIN_KEY) !== null && Number.isInteger(v) && v >= 0 && v < 8 ? v : null;
+    return localStorage.getItem(SKIN_KEY) !== null && Number.isInteger(v) && v >= 0 && v < 9 ? v : null;
   } catch {
     return null;
   }

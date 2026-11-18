@@ -48,21 +48,34 @@ const SURVIVOR_META: SpriteMeta[] = [
   { px: 64, py: 52, hx: 164, hy: 52, legs: { pants: '#2b2a30', shoes: '#1e1b1c' }, upper: true }, // 정장
   { px: 74, py: 120, hx: 176, hy: 120, legs: { pants: '#2a2630', shoes: '#5a3426' }, upper: true }, // 여우 소녀
   { px: 73, py: 85, hx: 182, hy: 85, legs: { pants: '#e8e2d2', shoes: '#1f1f22' }, upper: true }, // 천사
-  { px: 55, py: 56, hx: 149, hy: 56, legs: { pants: '#2a2a2e', shoes: '#2a2526' }, upper: true }, // 근육맨
+  { px: 78, py: 56, hx: 149, hy: 56, legs: { pants: '#2a2a2e', shoes: '#2a2526' }, upper: true }, // 근육맨
+  { px: 68, py: 60, hx: 136, hy: 60, legs: { pants: '#3c3f4a', shoes: '#4a3a30' }, upper: true }, // 사무라이
 ];
 
 /** 고를 수 있는 캐릭터(스킨) 이름. 번호 = 그림 s(번호+1).png */
-export const SKIN_NAMES = ['조끼', '초록 재킷', '군복', '후드티', '정장', '여우 소녀', '천사', '근육맨'];
+export const SKIN_NAMES = ['조끼', '초록 재킷', '군복', '후드티', '정장맨', '여우귀 소녀', '천사 소녀', '근육맨', '사무라이'];
 
-/** 스킨 가격(크레딧). 0~3번은 무료, 나머지는 한 번 사면 계속 쓴다(서버 Rules.SKIN_PRICES와 같은 값) */
-export const SKIN_PRICES = [0, 0, 0, 0, 300, 800, 500, 100];
+/**
+ * 스킨 가격(크레딧, 번호 순). 0~3번은 무료, 나머지는 한 번 사면 계속 쓴다(서버 Rules.SKIN_PRICES와 같은 값).
+ * 번호는 그림 파일(s1~s9)과 산 기록에 쓰이므로 바꾸지 않고, 화면 순서는 SKIN_ORDER로 정한다.
+ */
+export const SKIN_PRICES = [0, 0, 0, 0, 800, 1000, 1000, 400, 600];
 
-/** 고르기 화면에 보여 주는 순서: 무료 4개 → 싼 것부터(근육맨 · 정장 · 천사 · 여우 소녀) */
-export const SKIN_ORDER = [0, 1, 2, 3, 7, 4, 6, 5];
+/** 고르기 화면 순서(1~9번): 무료 4개 → 근육맨 400 · 사무라이 600 · 정장맨 800 · 천사 소녀 1000 · 여우귀 소녀 1000 */
+export const SKIN_ORDER = [0, 1, 2, 3, 7, 8, 4, 6, 5];
+
+/** 게임 속 그림(위에서 본 모습)이 준비된 스킨. 사무라이는 그림이 오기 전까지 '준비 중'(서버 Rules.SKIN_RELEASED와 같은 값) */
+export const SKIN_RELEASED = [true, true, true, true, true, true, true, true, true];
+
+/** 게임 속 그림이 있는 스킨 수(s1~s9). 그 밖의 번호는 0번 그림으로 그린다 */
+const SPRITE_SKINS = 9;
+function spriteSkin(skin: number): number {
+  return skin >= 0 && skin < SPRITE_SKINS ? skin : 0;
+}
 
 /** 스킨 그림 주소(대기실 카드·고르기 화면에서도 쓴다) */
 export function skinUrl(skin: number): string {
-  return `/assets/art/survivors/s${(((skin % 8) + 8) % 8) + 1}.png`;
+  return `/assets/art/survivors/s${spriteSkin(skin) + 1}.png`;
 }
 
 /**
@@ -237,7 +250,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 async function loadSprites(): Promise<Sprites> {
   const [poses, players, zombies, floors, crate, barrel] = await Promise.all([
     loadPoses(),
-    Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((i) => loadImage(`${SURVIVOR_BASE}s${i}.png`))),
+    Promise.all([1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => loadImage(`${SURVIVOR_BASE}s${i}.png`))),
     Promise.all([1, 2, 3, 4, 5, 6, 7].map((i) => loadImage(`${ZOMBIE_BASE}z${i}.png`))),
     Promise.all(FLOOR_FILES.map((f) => loadImage(`${FLOOR_BASE}${f}`))),
     loadImage(`${PROP_BASE}crate.png`),
@@ -335,6 +348,23 @@ export class Renderer {
     this.ready = loadSprites().then((s) => {
       this.sprites = s;
     });
+  }
+
+  /** 그림(동작 그림 포함)을 다 불러오면 끝나는 약속. 고르기 화면을 사격 자세로 다시 그릴 때 쓴다 */
+  whenReady(): Promise<void> {
+    return this.ready;
+  }
+
+  /**
+   * 고르기 카드·대기실 프로필용 스킨 그림.
+   * 서 있는 모습(stand, 정면 전신)이 있으면 그것(돌리지 않음), 없으면 사격 자세(게임 속 기본 모습), 그것도 없으면 기본 그림(위에서 본 모습이라 돌려서 보여 줌).
+   */
+  skinCard(skin: number): { url: string; stand: boolean } {
+    const n = skin + 1;
+    if (this.sprites?.poses.has(`s${n}:stand`)) return { url: `${SURVIVOR_BASE}s${n}_stand.png`, stand: true };
+    const m = spriteSkin(skin) + 1;
+    if (this.sprites?.poses.has(`s${m}:shoot`)) return { url: `${SURVIVOR_BASE}s${m}_shoot.png`, stand: false };
+    return { url: skinUrl(skin), stand: false };
   }
 
   /** 맵은 바뀌지 않으므로 한 번만 별도 캔버스에 그려 두고 매 프레임 통째로 복사한다. */
@@ -837,7 +867,8 @@ export class Renderer {
 
   private drawPlayer(p: ViewPlayer, isMe: boolean, r: number, color: number, skin: number, now: number): void {
     const ctx = this.ctx;
-    const img = this.sprites?.players[skin % 8];
+    skin = spriteSkin(skin);
+    const img = this.sprites?.players[skin];
     const c = playerColor(color);
     if (p.s !== 'I') {
       // 발밑에 플레이어 색 원(나는 조금 더 굵게)
@@ -865,11 +896,11 @@ export class Renderer {
     if (!img) return;
     if (p.s !== 'I') drawShadow(ctx, p.x, p.y, 0.36);
     // 쓰러진 사람: 쓰러진 모습 그림이 있으면 그걸 또렷하게, 없으면 기본 그림을 흐리고 회색으로
-    const downFrame = p.s === 'I' ? this.pose(`s${(skin % 8) + 1}`, 'dead') : undefined;
+    const downFrame = p.s === 'I' ? this.pose(`s${skin + 1}`, 'dead') : undefined;
     ctx.globalAlpha = p.s === 'A' ? 1 : downFrame ? 0.9 : 0.55;
     if (p.s === 'I') ctx.filter = downFrame ? 'saturate(0.6) brightness(0.85)' : 'grayscale(1) brightness(0.7)';
     // 생존자 그림: 몸 중심(px, py)이 캐릭터 위치에 오게 돌려 그린다
-    const m = SURVIVOR_META[skin % 8];
+    const m = SURVIVOR_META[skin];
     const k = 1 / SURVIVOR_PX_PER_TILE;
     const mo = this.motionOf('p' + p.id, p.x, p.y, now);
     const alive = p.s !== 'I';
@@ -892,7 +923,7 @@ export class Renderer {
     if (hurt > 0 && alive) ctx.filter = `sepia(${hurt}) saturate(${1 + 4 * hurt}) hue-rotate(${-40 * hurt}deg) brightness(${1 + 0.25 * hurt})`;
     // 동작 그림 고르기: 쓰러지면 쓰러짐, 맞으면 피격, 그 밖에는 늘 총을 겨눈 사격 자세(기본 모습).
     // 사격 그림이 없으면 기본 그림(s1.png 등)을 쓴다. 걷기·사격 반동은 다리·흔들림·총 반동 코드로 표현한다.
-    const key = `s${(skin % 8) + 1}`;
+    const key = `s${skin + 1}`;
     const want: PoseName = !alive ? 'dead' : hurt > 0.35 ? 'hurt' : 'shoot';
     const fr = this.pose(key, want) ?? (alive ? (this.pose(key, 'shoot') ?? this.pose(key, 'idle')) : undefined);
     const f0 = fr ?? { img, px: m.px, py: m.py, hx: m.hx, hy: m.hy };
@@ -1289,8 +1320,10 @@ function drawLegs(
   const walk = Math.min(1, mo.speed / 0.9);
   const rel = mo.dir - facing; // 움직이는 방향(몸 기준)
   const ux = Math.cos(rel);
-  const uy = Math.sin(rel);
-  const amp = 0.46 * walk * stride * size;
+  // 몸 옆쪽(바라보는 방향과 직각)으로 걸을 때는 발이 어깨 밖으로 삐져나와 어색하므로
+  // 옆으로 내딛는 폭을 크게 줄이고(0.3배), 전체 보폭도 앞뒤로 걸을 때보다 줄인다(옆걸음이면 0.45배)
+  const uy = Math.sin(rel) * 0.3;
+  const amp = 0.46 * walk * stride * size * (0.45 + 0.55 * Math.abs(ux));
   const hip = 0.11 * size;
   for (const side of [-1, 1]) {
     const swing = Math.sin(mo.phase + (side > 0 ? 0 : Math.PI)) * amp;

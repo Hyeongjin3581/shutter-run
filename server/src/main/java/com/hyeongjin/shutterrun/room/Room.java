@@ -324,7 +324,7 @@ public final class Room {
 	}
 
 	private static boolean validSkin(Integer skin) {
-		return skin != null && skin >= 0 && skin < Rules.SKIN_COUNT;
+		return skin != null && skin >= 0 && skin < Rules.SKIN_COUNT && Rules.skinReleased(skin);
 	}
 
 	/**
@@ -333,7 +333,13 @@ public final class Room {
 	 */
 	private void handleSkin(Command.Skin sk) {
 		Player p = findByConn(sk.conn());
-		if (p == null || !validSkin(sk.skin()) || p.skin == sk.skin()) {
+		if (p == null || p.skin == sk.skin()) {
+			return;
+		}
+		if (!validSkin(sk.skin())) {
+			if (sk.skin() >= 0 && sk.skin() < Rules.SKIN_COUNT) {
+				send(p.conn, new ServerMessage.ErrorMessage("SKIN_NOT_READY", "아직 준비 중인 캐릭터입니다"));
+			}
 			return;
 		}
 		int s = sk.skin();
