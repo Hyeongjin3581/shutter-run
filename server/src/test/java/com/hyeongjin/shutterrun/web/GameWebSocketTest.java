@@ -131,7 +131,7 @@ class GameWebSocketTest {
 	}
 
 	@Test
-	void 도감은_좀비_7종과_맵_2개와_총_아이템을_돌려준다() throws Exception {
+	void 도감은_좀비_7종과_맵_3개와_총_아이템을_돌려준다() throws Exception {
 		HttpResponse<String> res = http.send(
 				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/codex")).build(),
 				HttpResponse.BodyHandlers.ofString());
@@ -139,7 +139,8 @@ class GameWebSocketTest {
 
 		assertThat(res.statusCode()).isEqualTo(200);
 		assertThat(codex.get("zombies").size()).isEqualTo(7);
-		assertThat(codex.get("maps").size()).isEqualTo(2);
+		assertThat(codex.get("maps").size()).isEqualTo(3);
+		assertThat(codex.get("maps").get(2).get("id").asString()).isEqualTo("villa");
 		assertThat(codex.get("maps").get(1).get("w").asInt()).isEqualTo(80);
 		assertThat(codex.get("maps").get(0).get("description").asString()).isNotBlank();
 		assertThat(codex.get("guns").size()).isEqualTo(5);

@@ -30,7 +30,13 @@ const PROP_BASE = '/assets/art/props/';
  * 2·3번은 나중에 추가할 맵용으로 남겨 둔다(여기에 맵 id → 번호만 넣으면 된다).
  */
 const FLOOR_FILES = ['floor1.jpg', 'floor2.jpg', 'floor3.jpg'];
-const MAP_FLOOR: Record<string, number> = { warehouse: 0, subway: 0 };
+const MAP_FLOOR: Record<string, number> = { warehouse: 0, subway: 0, villa: 2 };
+
+/** 맵마다 벽 색(위·아래 그라데이션)과 바닥에 맞닿은 테두리 색. 없으면 철판 벽(회색 + 주황 테두리) */
+const MAP_WALL: Record<string, { top: string; bottom: string; edge: string }> = {
+  // 언덕 위 마을: 회반죽 벽(밝은 모래색) + 테라코타(붉은 기와) 테두리
+  villa: { top: '#b9a586', bottom: '#86735a', edge: '#b4552f' },
+};
 /** 바닥 그림 한 장이 덮는 타일 수(가로·세로). 크게 깔아야 반복 무늬가 덜 보인다 */
 const FLOOR_TILES = 6;
 
@@ -1753,6 +1759,7 @@ function buildMapLayer(map: MapView, sprites: Sprites): HTMLCanvasElement {
 
   // 3) 벽과 화물
   const edge = T * 0.12;
+  const wallStyle = MAP_WALL[map.id];
   for (let y = 0; y < map.h; y++) {
     for (let x = 0; x < map.w; x++) {
       if (at(x, y) !== '#') continue;
@@ -1765,8 +1772,8 @@ function buildMapLayer(map: MapView, sprites: Sprites): HTMLCanvasElement {
       }
       // 벽: 위가 밝고 아래가 어두운 철판(입체감) + 가는 이음매
       const wall = g.createLinearGradient(0, y * T, 0, (y + 1) * T);
-      wall.addColorStop(0, '#565b66');
-      wall.addColorStop(1, '#33363e');
+      wall.addColorStop(0, wallStyle?.top ?? '#565b66');
+      wall.addColorStop(1, wallStyle?.bottom ?? '#33363e');
       g.fillStyle = wall;
       g.fillRect(x * T, y * T, T, T);
       g.fillStyle = 'rgba(255, 255, 255, 0.06)';
@@ -1774,7 +1781,7 @@ function buildMapLayer(map: MapView, sprites: Sprites): HTMLCanvasElement {
       g.fillStyle = 'rgba(0, 0, 0, 0.25)';
       g.fillRect(x * T + T * 0.49, y * T, Math.max(1, T * 0.03), T);
       // 바닥과 맞닿은 면에만 주황 테두리
-      g.fillStyle = COLORS.wallEdge;
+      g.fillStyle = wallStyle?.edge ?? COLORS.wallEdge;
       if (at(x, y - 1) !== '#') g.fillRect(x * T, y * T, T, edge);
       if (at(x, y + 1) !== '#') g.fillRect(x * T, (y + 1) * T - edge, T, edge);
       if (at(x - 1, y) !== '#') g.fillRect(x * T, y * T, edge, T);

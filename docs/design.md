@@ -156,6 +156,9 @@
 |---|---|---|---|
 | 폐쇄된 물류창고 | 48×32 | 왼쪽 사무실(시작) → 화물이 쌓인 홀 → 좁은 통로 | 4곳 |
 | 버려진 지하철역 | 80×56 | 대합실(시작) → 개찰구 → 선로 두 줄(정해진 곳으로만 건넘) → 정비 구역 | 4곳(맵 네 귀퉁이 쪽) |
+| 언덕 위 마을 | 64×44 | 성당 앞 광장(시작) → 분수 광장 → 시장 골목·포도밭 언덕·항구 거리. 버티기 좋은 명당 두 곳: A 발코니 아파트(광장 동쪽 2칸 폭 계단 하나로만 올라감), B 망루(언덕 동쪽 끝 긴 담장길 끝의 막다른 곳) | 4곳 |
+
+![언덕 위 마을 배치도](villa-map.png)
 
 - 판을 시작할 때 서버가 후보 중 하나를 고른다. 셔터가 열리기 전에는 클라이언트에 알려 주지 않고(후보 칸은 그냥 바닥처럼 보임), 열릴 때 그 번호를 보낸다. 화면에는 초록 EXIT 표시와, 화면 밖이면 가장자리에 초록 화살표가 나온다.
 
@@ -616,9 +619,9 @@ interface ZombieSteering {
 | `E` | 탈출구 후보. 상하좌우로 이어진 E 덩어리 하나가 후보 하나이고, 꽉 찬 직사각형이어야 한다 |
 
 - 서버가 뜰 때 모든 맵을 읽고 검증한다: 줄 수·길이, 바깥 테두리가 벽인지, S·Z·E가 하나 이상인지, E 덩어리가 직사각형인지, 모든 시작 지점에서 모든 탈출구 후보에 갈 수 있는지(BFS). 실패하면 서버가 뜨지 않아 잘못된 맵이 배포되지 않는다(헬스 체크 실패로 배포 단계에서 막힘).
-- 어느 맵을 쓸지는 설정 `app.maps`(기본 `maps/warehouse.json,maps/subway.json`, 첫 번째가 방의 기본 맵).
+- 어느 맵을 쓸지는 설정 `app.maps`(기본 `maps/warehouse.json,maps/subway.json,maps/villa.json`, 첫 번째가 방의 기본 맵).
 - 화면에서는 맵을 한 번만 별도 캔버스에 그려 두고 매 프레임 통째로 복사한다(큰 맵은 메모리를 아끼려고 타일당 32px, 작은 맵은 48px로 미리 그림).
-- 맵 설계 방향: 시작 지점과 탈출구 후보들이 멀리 떨어져 있고, 좁은 통로(지키기 좋지만 갇히기 쉬움)와 넓은 공간(도망칠 곳)이 섞여 있다. 지하철역의 선로는 정해진 곳으로만 건널 수 있어 바리케이드로 길목을 막는 전략이 생긴다.
+- 맵 설계 방향: 시작 지점과 탈출구 후보들이 멀리 떨어져 있고, 좁은 통로(지키기 좋지만 갇히기 쉬움)와 넓은 공간(도망칠 곳)이 섞여 있다. 지하철역의 선로는 정해진 곳으로만 건널 수 있어 바리케이드로 길목을 막는 전략이 생긴다. 언덕 위 마을은 높이가 없는 타일 맵이라 '높은 곳'을 입구 하나뿐인 막다른 공간으로 표현했다 — 좀비가 좁은 계단·담장길로 한 줄로 몰려와 생존자가 버티기 유리하다(대신 갇히면 탈출구까지 멀다). 화면은 회반죽 벽 + 테라코타 테두리(renderer.ts의 MAP_WALL).
 
 ---
 
@@ -640,7 +643,7 @@ interface ZombieSteering {
 │       │                        # FlowField, FlowFieldSteering, ZombieSteering, GameMap, MapLoader, GameEvent
 │       ├── protocol/            # ClientMessage, ServerMessage(record), MessageCodec
 │       └── profile/             # ProfileData, ProfileService(저장 스레드), InMemory/Redis ProfileStore
-│   └── src/main/resources/      # application.yml, maps/warehouse.json, maps/subway.json
+│   └── src/main/resources/      # application.yml, maps/warehouse.json, maps/subway.json, maps/villa.json
 ├── client/                      # Vite + TypeScript
 │   ├── index.html
 │   └── src/

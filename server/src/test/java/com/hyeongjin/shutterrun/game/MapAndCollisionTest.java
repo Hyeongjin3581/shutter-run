@@ -33,6 +33,20 @@ class MapAndCollisionTest {
 	}
 
 	@Test
+	void 언덕_위_마을_맵도_검증을_통과한다() {
+		GameMap map = MapLoader.loadResource("maps/villa.json");
+
+		assertThat(map.width()).isEqualTo(64);
+		assertThat(map.height()).isEqualTo(44);
+		assertThat(map.humanSpawns()).hasSize(16);
+		assertThat(map.exitZones()).hasSize(4);
+		// A(발코니 아파트)는 계단(2칸 폭) 하나로만 들어간다: 계단 바로 양옆은 벽
+		assertThat(map.isWall(39, 20)).isTrue();
+		assertThat(map.isWall(42, 20)).isTrue();
+		assertThat(map.isWall(40, 20)).isFalse();
+	}
+
+	@Test
 	void 줄_길이가_다르면_거절() {
 		var rows = List.of("#####", "#S.E#", "#.#.", "#..Z#", "#####");
 		assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("t", "t", 5, 5, rows)))
