@@ -871,9 +871,9 @@ function handleEvent(e: GameEventMsg): void {
       renderer.addShot(e.x1!, e.y1!, e.x2!, e.y2!, now);
       if (e.player !== undefined) renderer.addRecoil(e.player, now);
       if (e.zombie !== undefined) renderer.markHit(e.zombie, now);
-      // 사격음: 쏜 사람이 지금 든 총(최신 스냅숏)으로. 맞았으면 맞는 소리도
+      // 사격음: 쏜 사람이 지금 든 총(최신 스냅숏)으로. 내 총은 그대로, 남의 총은 작게. 맞았으면 맞는 소리도
       const gun = e.player !== undefined ? buffer?.latestPlayer(e.player)?.g : undefined;
-      gunshot(gun ?? 'PISTOL', hearDist(e.x1, e.y1));
+      gunshot(gun ?? 'PISTOL', hearDist(e.x1, e.y1), { mine: e.player !== undefined && e.player === myId, shooter: e.player });
       if (e.zombie !== undefined) zombieHit(zombieDist(e.zombie, e.x2, e.y2));
       break;
     }

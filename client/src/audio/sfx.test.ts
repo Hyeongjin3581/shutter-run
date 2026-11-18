@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { clampVolume, distanceCutoff, distanceGain, parseVolume } from './sfx';
+import { OTHER_PLAYER_GAIN, clampVolume, distanceCutoff, distanceGain, parseVolume, shooterGain, shotJitter } from './sfx';
+
+describe('쏜 사람에 따른 총소리 크기', () => {
+  it('내 총소리는 그대로, 다른 플레이어 총소리는 65%', () => {
+    expect(shooterGain(true)).toBe(1);
+    expect(shooterGain(false)).toBe(OTHER_PLAYER_GAIN);
+    expect(OTHER_PLAYER_GAIN).toBe(0.65);
+  });
+
+  it('한 발마다 피치는 ±5%, 음량은 90~100% 안에서 흔들린다', () => {
+    expect(shotJitter(() => 0)).toEqual({ rate: 0.95, gain: 0.9 });
+    const hi = shotJitter(() => 0.999999);
+    expect(hi.rate).toBeCloseTo(1.05, 5);
+    expect(hi.gain).toBeCloseTo(1.0, 5);
+    const mid = shotJitter(() => 0.5);
+    expect(mid.rate).toBeCloseTo(1, 5);
+    expect(mid.gain).toBeCloseTo(0.95, 5);
+  });
+});
 
 describe('소리 크기 저장값', () => {
   it('저장된 값이 없거나 이상하면 기본값, 범위 밖이면 0~1로 자른다', () => {

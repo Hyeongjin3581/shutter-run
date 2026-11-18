@@ -1,7 +1,11 @@
 import type { GunId } from '../net/protocol';
 
 /**
- * 효과음. 소리 파일 없이 Web Audio API로 그 자리에서 만든다(흰 소음 + 필터 + 짧은 음).
+ * 효과음. 대부분 소리 파일 없이 Web Audio API로 그 자리에서 만든다(흰 소음 + 필터 + 짧은 음).
+ * - 권총·기관단총·소총·MG3 총소리는 CC0 실녹음 샘플(public/assets/sfx, 출처는 그 폴더의 CREDITS.md)을 쓴다.
+ *   샘플을 아직 못 불러왔거나 불러오기에 실패하면 합성음으로 대신한다.
+ * - 내가 쏜 총소리는 그대로, 다른 플레이어의 총소리는 OTHER_PLAYER_GAIN(65%)로 작게 낸다.
+ * - MG3는 매 발 소리를 내지 않고 쏜 사람마다 루프 하나를 돌리다가, 발사가 끊기면 총열이 감속하는 소리로 끝낸다.
  * - 브라우저는 사용자가 한 번 누르거나 클릭하기 전에는 소리를 막으므로, AudioContext는 처음 쓸 때 만들고 첫 입력 때 깨운다.
  * - 멀리서 난 소리일수록 작고 먹먹하게(저역 통과) 들린다. 너무 멀면(MAX_DISTANCE) 아예 내지 않는다.
  * - MG3(id는 MINIGUN)처럼 아주 빠르게 쏘는 총이 소리를 찢지 않도록 동시에 나는 소리 수를 제한하고 마지막에 압축기를 둔다.
@@ -17,6 +21,33 @@ const MUTE_KEY = 'shutter-run:mute';
 const VOLUME_KEY = 'shutter-run:volume';
 /** 처음 소리 크기(0~1) */
 const DEFAULT_VOLUME = 0.8;
+/** 다른 플레이어가 쏜 총소리 음량 배율(내 총소리는 1) */
+export const OTHER_PLAYER_GAIN = 0.65;
+/** MG3: 이 시간(초) 동안 발사가 없으면 멈춘 것으로 보고 루프를 끝낸다(발사 간격 0.07초보다 넉넉히) */
+const MINIGUN_HOLD = 0.16;
+
+/** 총소리 샘플 */
+type SampleId = 'pistol' | 'smg' | 'rifle' | 'minigunLoop' | 'minigunStart' | 'minigunSpindown';
+const SAMPLE_FILES: Record<SampleId, string> = {
+  pistol: '/assets/sfx/pistol.wav',
+  smg: '/assets/sfx/smg.wav',
+  rifle: '/assets/sfx/rifle.flac',
+  minigunLoop: '/assets/sfx/minigun_loop.wav',
+  minigunStart: '/assets/sfx/minigun_start.wav',
+  minigunSpindown: '/assets/sfx/minigun_spindown.wav',
+};
+/** 샘플마다 기준 음량 */
+const SAMPLE_GAIN: Record<SampleId, number> = {
+  pistol: 0.7,
+  smg: 0.55,
+  rifle: 0.85,
+  minigunLoop: 0.5,
+  minigunStart: 0.5,
+  minigunSpindown: 0.5,
+};
+/** 한 발씩 재생하는 총 → 샘플 */
+const SHOT_SAMPLE: Partial<Record<GunId, SampleId>> = { PISTOL: 'pistol', SMG: 'smg', RIFLE: 'rifle' };
+const samples: Partial<Record<SampleId, AudioBuffer>> = {};
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
@@ -114,6 +145,16 @@ export function distanceGain(distance: number): number {
   return Math.max(0, (1 - k) * (1 - k));
 }
 
+/** 쏜 사람 → 음량 배율. 내 총은 1, 다른 플레이어(또는 누가 쐈는지 모를 때)는 OTHER_PLAYER_GAIN */
+export function shooterGain(mine: boolean): number {
+  return mine ? 1 : OTHER_PLAYER_GAIN;
+}
+
+/** 한 발마다 조금씩 다르게: 재생 속도(피치) ±5%, 음량 90~100%. rnd는 0~1 난수 */
+export function shotJitter(rnd: () => number = Math.random): { rate: number; gain: number } {
+  return { rate: 0.95 + rnd() * 0.1, gain: 0.9 + rnd() * 0.1 };
+}
+
 /** 거리(타일) → 저역 통과 주파수(Hz). 멀수록 먹먹하게 */
 export function distanceCutoff(distance: number): number {
   const d = Number.isFinite(distance) ? Math.max(0, distance) : 0;
@@ -144,7 +185,26 @@ function audio(): AudioContext | null {
   noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const data = noiseBuffer.getChannelData(0);
   for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+  loadSamples(ctx);
   return ctx;
+}
+
+/** 총소리 샘플을 미리 불러 둔다. 다 불러오기 전에는(또는 실패하면) 그 총은 합성음으로 낸다 */
+function loadSamples(c: AudioContext): void {
+  for (const [id, url] of Object.entries(SAMPLE_FILES) as [SampleId, string][]) {
+    fetch(url)
+      .then((r) => {
+        if (!r.ok) throw new Error(`${r.status}`);
+        return r.arrayBuffer();
+      })
+      .then((data) => c.decodeAudioData(data))
+      .then((buf) => {
+        samples[id] = buf;
+      })
+      .catch((err: unknown) => {
+        console.warn(`효과음 ${url}을(를) 불러오지 못해 합성음을 씁니다`, err);
+      });
+  }
 }
 
 /** 압축기 입력(모든 소리가 여기로 모인다) */
@@ -231,12 +291,111 @@ function tone(
   o.stop(t + a + opt.decay + 0.02);
 }
 
-/** 총소리: 총마다 다르게. distance: 듣는 사람(내 화면 중심)에서 쏜 곳까지 거리(타일) */
-export function gunshot(gun: GunId, distance: number): void {
+/** 샘플 하나를 voice() 출력으로 재생한다(거리 감쇠·저역 통과·동시 소리 수 제한을 그대로 거친다). 못 내면 false */
+function playSample(id: SampleId, distance: number, k: number, jitter = true): boolean {
+  const buf = samples[id];
+  if (!buf) return false;
+  const j = jitter ? shotJitter() : { rate: 1, gain: 1 };
+  const v = voice(distance, SAMPLE_GAIN[id] * k * j.gain, buf.duration / j.rate);
+  if (!v) return true; // 꺼 둠·너무 멂·동시 소리 수 초과 — 합성음으로 대신하지도 않는다
+  const src = v.c.createBufferSource();
+  src.buffer = buf;
+  src.playbackRate.value = j.rate;
+  src.connect(v.out);
+  src.start(v.t);
+  return true;
+}
+
+/** 쏜 사람마다 돌고 있는 MG3 루프 */
+interface MinigunLoop {
+  src: AudioBufferSourceNode;
+  out: GainNode;
+  lp: BiquadFilterNode;
+  distance: number;
+  k: number;
+  timer: number;
+}
+const minigunLoops = new Map<number | 'unknown', MinigunLoop>();
+
+/** MG3 루프를 끝낸다: 루프를 짧게 줄이고 총열이 감속하는 소리를 낸다 */
+function stopMinigun(key: number | 'unknown'): void {
+  const loop = minigunLoops.get(key);
+  if (!loop) return;
+  minigunLoops.delete(key);
+  window.clearTimeout(loop.timer);
+  voices--;
+  const c = loop.src.context;
+  loop.out.gain.cancelScheduledValues(c.currentTime);
+  loop.out.gain.setTargetAtTime(0, c.currentTime, 0.03);
+  loop.src.stop(c.currentTime + 0.2);
+  playSample('minigunSpindown', loop.distance, loop.k, false);
+}
+
+/**
+ * MG3 한 발: 쏜 사람의 루프가 없으면 시작 펀치 + 루프를 켜고, 있으면 거리 음량·필터만 맞추고 정지 타이머를 늘린다.
+ * 루프 샘플을 아직 못 불러왔으면 false(합성음으로 대신).
+ */
+function minigunShot(distance: number, k: number, key: number | 'unknown'): boolean {
+  const loopBuf = samples.minigunLoop;
+  if (!loopBuf) return false;
+  const c = audio();
+  const input = bus();
+  const playing = minigunLoops.get(key);
+  if (muted || !c || !input || c.state !== 'running') {
+    if (playing) stopMinigun(key);
+    return true;
+  }
+  const g = distanceGain(distance) * SAMPLE_GAIN.minigunLoop * k;
+  const restart = () => window.setTimeout(() => stopMinigun(key), MINIGUN_HOLD * 1000);
+  if (playing) {
+    playing.out.gain.setTargetAtTime(g, c.currentTime, 0.03);
+    playing.lp.frequency.setTargetAtTime(distanceCutoff(distance), c.currentTime, 0.03);
+    playing.distance = distance;
+    playing.k = k;
+    window.clearTimeout(playing.timer);
+    playing.timer = restart();
+    return true;
+  }
+  if (g <= 0.005 || voices >= MAX_VOICES) return true;
+  voices++; // 루프 하나를 동시 소리 1개로 센다(stopMinigun에서 뺀다)
+  const out = c.createGain();
+  out.gain.setValueAtTime(0.0001, c.currentTime);
+  out.gain.exponentialRampToValueAtTime(g, c.currentTime + 0.015);
+  const lp = c.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = distanceCutoff(distance);
+  out.connect(lp).connect(input);
+  const src = c.createBufferSource();
+  src.buffer = loopBuf;
+  src.loop = true;
+  src.connect(out);
+  src.start(c.currentTime);
+  minigunLoops.set(key, { src, out, lp, distance, k, timer: restart() });
+  playSample('minigunStart', distance, k);
+  return true;
+}
+
+/**
+ * 총소리: 총마다 다르게. distance: 듣는 사람(내 화면 중심)에서 쏜 곳까지 거리(타일).
+ * opts.mine: 내가 쏜 총인지(아니면 OTHER_PLAYER_GAIN만큼 작게). opts.shooter: 쏜 플레이어 id(MG3 루프를 사람마다 따로 돌린다)
+ */
+export function gunshot(gun: GunId, distance: number, opts: { mine: boolean; shooter?: number } = { mine: false }): void {
+  const k = shooterGain(opts.mine);
+  if (gun === 'MINIGUN') {
+    if (minigunShot(distance, k, opts.shooter ?? 'unknown')) return;
+  } else {
+    const id = SHOT_SAMPLE[gun];
+    if (id && playSample(id, distance, k)) return;
+  }
+  synthGunshot(gun, distance, k);
+}
+
+/** 합성 총소리(샘플이 없을 때, 바주카포는 늘). k: 쏜 사람에 따른 음량 배율 */
+function synthGunshot(gun: GunId, distance: number, k: number): void {
   switch (gun) {
     case 'PISTOL': {
       // 짧고 날카로운 '탁': 고역 소음 + 짧은 저음
-      const v = voice(distance, 0.9, 0.2);
+      const v = voice(distance, 0.9 * k, 0.2);
       if (!v) return;
       noise(v.c, v.out, v.t, { type: 'highpass', freq: 1800, gain: 0.9, decay: 0.07 });
       noise(v.c, v.out, v.t, { type: 'bandpass', freq: 900, q: 1.2, gain: 0.5, decay: 0.12 });
@@ -245,7 +404,7 @@ export function gunshot(gun: GunId, distance: number): void {
     }
     case 'SMG': {
       // 가볍고 빠른 '팟'
-      const v = voice(distance, 0.55, 0.12);
+      const v = voice(distance, 0.55 * k, 0.12);
       if (!v) return;
       noise(v.c, v.out, v.t, { type: 'highpass', freq: 2400, gain: 0.8, decay: 0.045 });
       noise(v.c, v.out, v.t, { type: 'bandpass', freq: 1300, q: 1.5, gain: 0.4, decay: 0.07 });
@@ -254,7 +413,7 @@ export function gunshot(gun: GunId, distance: number): void {
     }
     case 'RIFLE': {
       // 묵직한 '쾅' + 길게 울리는 꼬리
-      const v = voice(distance, 1.0, 0.6);
+      const v = voice(distance, 1.0 * k, 0.6);
       if (!v) return;
       noise(v.c, v.out, v.t, { type: 'highpass', freq: 1200, gain: 1.0, decay: 0.09 });
       noise(v.c, v.out, v.t, { type: 'lowpass', freq: 2200, freqEnd: 300, gain: 0.7, attack: 0.004, decay: 0.45 });
@@ -263,7 +422,7 @@ export function gunshot(gun: GunId, distance: number): void {
     }
     case 'MINIGUN': {
       // 0.07초마다 쏘므로 아주 짧고 작게 '탁탁'
-      const v = voice(distance, 0.35, 0.08);
+      const v = voice(distance, 0.35 * k, 0.08);
       if (!v) return;
       noise(v.c, v.out, v.t, { type: 'bandpass', freq: 1800 + Math.random() * 400, q: 1.1, gain: 0.8, decay: 0.035 });
       tone(v.c, v.out, v.t, { type: 'square', freq: 180, freqEnd: 90, gain: 0.18, decay: 0.03 });
@@ -271,7 +430,7 @@ export function gunshot(gun: GunId, distance: number): void {
     }
     case 'BAZOOKA': {
       // 발사: 낮은 '퉁' + 바람 빠지는 소리
-      const v = voice(distance, 1.0, 0.5);
+      const v = voice(distance, 1.0 * k, 0.5);
       if (!v) return;
       tone(v.c, v.out, v.t, { type: 'sine', freq: 120, freqEnd: 38, gain: 1.0, decay: 0.3 });
       noise(v.c, v.out, v.t, { type: 'bandpass', freq: 600, freqEnd: 2500, q: 0.7, gain: 0.6, attack: 0.01, decay: 0.35 });
