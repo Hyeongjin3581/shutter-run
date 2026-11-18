@@ -125,6 +125,20 @@ interface Motion {
   /** 움직이는 방향(라디안) */
   dir: number;
   at: number;
+  /** 왼쪽을 보면 -1(그림을 좌우로 뒤집음), 오른쪽이면 1 */
+  flip: number;
+}
+
+/**
+ * 왼쪽을 볼 때 그림을 뒤집을지(-1) 말지(1). 그림을 180° 돌리면 머리·헤일로가 거꾸로 서서 어색하므로
+ * 왼쪽을 볼 때는 좌우로 뒤집어 그리고, 조준은 위아래 기울기로만 따라간다.
+ * 바로 위·아래를 겨눌 때 매 프레임 뒤집혔다 돌아왔다 하지 않도록 경계에 여유(±0.15)를 둔다.
+ */
+function updateFlip(mo: Motion, angle: number): number {
+  const c = Math.cos(angle);
+  if (c < -0.15) mo.flip = -1;
+  else if (c > 0.15) mo.flip = 1;
+  return mo.flip;
 }
 
 const COLORS = {
@@ -516,6 +530,7 @@ export class Renderer {
       ctx.globalAlpha = Math.min(1, (CORPSE_MS - (now - c.at)) / 1500) * 0.95;
       ctx.translate(c.x, c.y);
       ctx.rotate(c.a);
+      if (Math.cos(c.a) < 0) ctx.scale(1, -1); // 거꾸로 눕지 않게
       ctx.drawImage(fr.img, -fr.px * k, -fr.py * k, fr.img.width * k, fr.img.height * k);
       ctx.restore();
     }
@@ -780,7 +795,7 @@ export class Renderer {
   private motionOf(key: string, x: number, y: number, now: number): Motion {
     let mo = this.motions.get(key);
     if (!mo) {
-      mo = { x, y, phase: Math.random() * Math.PI * 2, speed: 0, dir: 0, at: now };
+      mo = { x, y, phase: Math.random() * Math.PI * 2, speed: 0, dir: 0, at: now, flip: 1 };
       this.motions.set(key, mo);
       return mo;
     }
@@ -855,8 +870,10 @@ export class Renderer {
     ctx.save();
     ctx.translate(z.x + shake, z.y);
     ctx.rotate(z.a);
+    const zflip = updateFlip(mo, z.a);
+    if (zflip < 0) ctx.scale(1, -1); // 왼쪽을 볼 때는 좌우로 뒤집어 거꾸로 서지 않게
     ctx.translate(knock + lurch, 0);
-    if (style.upper) drawLegs(ctx, mo, z.a, style.legs, style.scale, 1.0);
+    if (style.upper) drawLegs(ctx, mo, z.a, style.legs, style.scale, 1.0, zflip);
     ctx.rotate(sway + 0.25 * hitK * Math.sin(z.id));
     if (flash) ctx.filter = 'brightness(2.2) saturate(0.4)';
     if (fr) ctx.drawImage(fr.img, -fr.px * k, -fr.py * k, fr.img.width * k, fr.img.height * k);
@@ -916,8 +933,10 @@ export class Renderer {
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(p.a);
+    const pflip = updateFlip(mo, p.a);
+    if (pflip < 0) ctx.scale(1, -1); // 왼쪽을 겨눌 때는 좌우로 뒤집어 머리가 거꾸로 서지 않게
     ctx.translate(-0.05 * recoil - 0.12 * hurt * hurt + Math.sin(mo.phase * 2) * 0.015 * walk, 0);
-    if (m.upper && alive) drawLegs(ctx, mo, p.a, m.legs, 1, 1);
+    if (m.upper && alive) drawLegs(ctx, mo, p.a, m.legs, 1, 1, pflip);
     ctx.rotate(sway);
     ctx.scale(breathe, breathe);
     if (hurt > 0 && alive) ctx.filter = `sepia(${hurt}) saturate(${1 + 4 * hurt}) hue-rotate(${-40 * hurt}deg) brightness(${1 + 0.25 * hurt})`;
@@ -1316,13 +1335,14 @@ function drawLegs(
   legs: { pants: string; shoes: string },
   size: number,
   stride: number,
+  flip = 1,
 ): void {
   const walk = Math.min(1, mo.speed / 0.9);
   const rel = mo.dir - facing; // 움직이는 방향(몸 기준)
   const ux = Math.cos(rel);
   // 몸 옆쪽(바라보는 방향과 직각)으로 걸을 때는 발이 어깨 밖으로 삐져나와 어색하므로
   // 옆으로 내딛는 폭을 크게 줄이고(0.3배), 전체 보폭도 앞뒤로 걸을 때보다 줄인다(옆걸음이면 0.45배)
-  const uy = Math.sin(rel) * 0.3;
+  const uy = Math.sin(rel) * 0.3 * flip; // 뒤집어 그릴 때는 몸 기준 좌우도 뒤집힌다
   const amp = 0.46 * walk * stride * size * (0.45 + 0.55 * Math.abs(ux));
   const hip = 0.11 * size;
   for (const side of [-1, 1]) {
