@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "server",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd /d server && .\\gradlew.bat bootRun"],
+      "port": 8080,
+      "autoPort": false
+    },
+    {
+      "name": "client",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd client && npx vite"],
+      "port": 5173
+    }
+  ]
+}
