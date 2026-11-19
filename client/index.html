@@ -144,7 +144,14 @@
       <!-- 게임 화면 -->
       <section id="game" hidden>
         <div class="game-wrap">
+          <canvas id="canvas3d" hidden></canvas>
           <canvas id="canvas"></canvas>
+          <!-- 1인칭 화면 위에 얹는 것: 조준점, 내 총, 안내 -->
+          <div id="fp-overlay" class="fp-overlay" hidden>
+            <div class="fp-cross"></div>
+            <canvas id="fp-gun" width="520" height="360"></canvas>
+            <div id="fp-hint" class="fp-hint">화면을 클릭하면 마우스로 둘러봅니다 · Esc: 마우스 풀기 · V: 탑뷰로</div>
+          </div>
           <div class="hud">
             <span><span id="hud-time"></span> <span id="hud-wave" class="hud-sub"></span></span>
             <span class="hud-right">
@@ -199,7 +206,7 @@
             <p class="muted small">잠시 뒤 대기실로 돌아갑니다</p>
           </div>
         </div>
-        <p class="muted help">이동: WASD · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) 또는 스페이스 · 재장전: R · 총 바꾸기·구매: 1 2 3 4 5 · 바리케이드: 6(마우스로 위치 고르기) · 일시정지(방장): Esc · 소리: M · 크기: 오른쪽 위 막대 · 채팅: Enter · 동료 살리기: 쓰러진 동료 곁에 5초</p>
+        <p class="muted help">이동: WASD · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) 또는 스페이스 · 재장전: R · 총 바꾸기·구매: 1 2 3 4 5 · 바리케이드: 6(마우스로 위치 고르기) · 일시정지(방장): Esc · 소리: M · 크기: 오른쪽 위 막대 · 채팅: Enter · 동료 살리기: 쓰러진 동료 곁에 5초 · <b>1인칭 화면: V</b>(화면을 클릭해 마우스로 둘러보기, W 앞 · S 뒤 · A D 옆걸음)</p>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>

@@ -33,7 +33,12 @@ export class InputController {
    */
   onCanvasClick: (button: number) => boolean = () => false;
 
-  constructor(canvas: HTMLCanvasElement) {
+  /** 포인터 잠금(1인칭) 중에 쌓인 마우스 이동량(px). consumeLook()으로 꺼내 간다 */
+  private lookX = 0;
+  private lookY = 0;
+
+  /** @param extra 같은 방식으로 클릭을 받을 다른 캔버스(1인칭 화면) */
+  constructor(canvas: HTMLCanvasElement, extra: HTMLCanvasElement[] = []) {
     window.addEventListener('keydown', (e) => {
       if (isTyping(e.target)) return;
       if (e.code in GUN_KEYS && !e.repeat) this.onGunKey(GUN_KEYS[e.code]);
@@ -53,16 +58,33 @@ export class InputController {
       const rect = canvas.getBoundingClientRect();
       this.mouse = { x: e.clientX - rect.left, y: e.clientY - rect.top };
     });
-    canvas.addEventListener('mousedown', (e) => {
-      e.preventDefault(); // 글자 선택·끌기 같은 브라우저 기본 동작 대신 발사만
-      if (this.onCanvasClick(e.button)) return;
-      if (e.button !== 0) return;
-      this.mouseDown = true;
-    });
+    for (const el of [canvas, ...extra]) {
+      el.addEventListener('mousedown', (e) => {
+        e.preventDefault(); // 글자 선택·끌기 같은 브라우저 기본 동작 대신 발사만
+        if (this.onCanvasClick(e.button)) return;
+        if (e.button !== 0) return;
+        this.mouseDown = true;
+      });
+      el.addEventListener('contextmenu', (e) => e.preventDefault());
+    }
     window.addEventListener('mouseup', (e) => {
       if (e.button === 0) this.mouseDown = false;
     });
-    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    // 1인칭: 마우스가 화면에 잠겨 있는 동안의 움직임을 시점 회전으로 쓴다
+    document.addEventListener('mousemove', (e) => {
+      if (document.pointerLockElement && extra.includes(document.pointerLockElement as HTMLCanvasElement)) {
+        this.lookX += e.movementX;
+        this.lookY += e.movementY;
+      }
+    });
+  }
+
+  /** 지난번 이후 쌓인 마우스 이동량을 돌려주고 비운다 */
+  consumeLook(): { dx: number; dy: number } {
+    const out = { dx: this.lookX, dy: this.lookY };
+    this.lookX = 0;
+    this.lookY = 0;
+    return out;
   }
 
   /** 누르고 있던 키·버튼을 모두 뗀 것으로 본다(채팅 입력을 시작할 때 캐릭터가 계속 걸어가지 않게). */

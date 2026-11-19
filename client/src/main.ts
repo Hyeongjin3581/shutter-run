@@ -1,6 +1,8 @@
 import { explosion, getVolume, gunshot, installAudioUnlock, isMuted, setVolume, toggleMute, zombieDeath, zombieHit } from './audio/sfx';
 import { InputController } from './game/input';
 import { Predictor, WallGrid } from './game/predictor';
+import { drawFpGun } from './render/fpHud';
+import type { FpRenderer } from './render/fpRenderer';
 import { SnapshotBuffer } from './game/snapshotBuffer';
 import { ApiError, createRoom, getCodex, getRoom, type Codex } from './net/api';
 import { GameConnection, loadOwnedSkins, loadSkin, saveOwnedSkins, saveSkin, type ConnectionStatus } from './net/connection';
@@ -58,6 +60,11 @@ const els = {
   waitHost: $<HTMLParagraphElement>('#wait-host'),
   game: $<HTMLElement>('#game'),
   canvas: $<HTMLCanvasElement>('#canvas'),
+  canvas3d: $<HTMLCanvasElement>('#canvas3d'),
+  gameWrap: $<HTMLDivElement>('.game-wrap'),
+  fpOverlay: $<HTMLDivElement>('#fp-overlay'),
+  fpGun: $<HTMLCanvasElement>('#fp-gun'),
+  fpHint: $<HTMLDivElement>('#fp-hint'),
   hudTime: $<HTMLSpanElement>('#hud-time'),
   hudStatus: $<HTMLSpanElement>('#hud-status'),
   hudRtt: $<HTMLSpanElement>('#hud-rtt'),
@@ -107,7 +114,86 @@ let myId = 0;
 
 // 게임 상태(화면 쪽). 판정은 모두 서버가 하고, 화면은 받은 스냅숏을 보간해서 그리기만 한다.
 const renderer = new Renderer(els.canvas);
-const input = new InputController(els.canvas);
+const input = new InputController(els.canvas, [els.canvas3d]);
+
+// ---------------------------------------------------------------- 1인칭 화면(V 키로 바꾼다)
+// 판정은 탑뷰와 똑같이 서버가 한다. 화면만 입체로 그리고, 조준 각도는 마우스 좌우 움직임으로, 이동은 바라보는 방향 기준으로 바꿔 보낸다.
+const VIEW_KEY = 'shutter-run:view';
+/** 마우스 1px에 도는 각도(라디안) */
+const LOOK_SENS = 0.0024;
+let viewMode: 'top' | 'fp' = 'top';
+try {
+  if (localStorage.getItem(VIEW_KEY) === 'fp') viewMode = 'fp';
+} catch {
+  // 저장소를 못 쓰는 환경이면 탑뷰로 시작
+}
+/** 처음 1인칭으로 바꿀 때 만든다(WebGL을 못 쓰는 환경이면 null인 채로 탑뷰만 쓴다) */
+let fp: FpRenderer | null = null;
+let fpFailed = false;
+let fpYaw = 0;
+let fpPitch = 0;
+let fpWalk = 0;
+
+let fpLoading = false;
+
+/** 1인칭 렌더러(three.js 포함)는 크기가 커서 처음 1인칭으로 바꿀 때만 내려받는다 */
+function loadFp(): void {
+  if (fp || fpFailed || fpLoading) return;
+  fpLoading = true;
+  import('./render/fpRenderer')
+    .then((mod) => {
+      fp = new mod.FpRenderer(els.canvas3d);
+      fp.drawItemIcon = (c, type) => renderer.drawItemIcon(c, type);
+      const map = maps.find((m) => m.id === currentMapId);
+      if (map) fp.setMap(map);
+    })
+    .catch(() => {
+      fpFailed = true;
+      pushFeed('이 브라우저에서는 1인칭 화면(WebGL)을 쓸 수 없습니다', 'bad');
+    })
+    .finally(() => {
+      fpLoading = false;
+      applyViewMode();
+    });
+}
+
+function applyViewMode(): void {
+  if (viewMode === 'fp' && !fp && !fpFailed) loadFp();
+  const on = viewMode === 'fp' && !!fp;
+  els.canvas3d.hidden = !on;
+  els.fpOverlay.hidden = !on;
+  els.gameWrap.classList.toggle('fp', on);
+  if (!on && document.pointerLockElement) document.exitPointerLock();
+  if (on) fpYaw = currentAim;
+  if (!els.game.hidden) {
+    renderer.resize();
+    fp?.resize();
+  }
+}
+
+function fpActive(): boolean {
+  return viewMode === 'fp' && !!fp;
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyV' || e.repeat || els.game.hidden) return;
+  if ((e.target instanceof HTMLInputElement && e.target.type !== 'range') || e.target instanceof HTMLTextAreaElement) return;
+  viewMode = viewMode === 'fp' ? 'top' : 'fp';
+  try {
+    localStorage.setItem(VIEW_KEY, viewMode);
+  } catch {
+    // 무시
+  }
+  applyViewMode();
+});
+
+// 1인칭 화면을 클릭하면 마우스를 화면에 잠가 시점 회전에 쓴다(Esc로 풀린다)
+els.canvas3d.addEventListener('click', () => {
+  if (fpActive() && document.pointerLockElement !== els.canvas3d) void els.canvas3d.requestPointerLock();
+});
+document.addEventListener('pointerlockchange', () => {
+  els.fpHint.hidden = document.pointerLockElement === els.canvas3d;
+});
 let rules: Rules | null = null;
 let buffer: SnapshotBuffer | null = null;
 /** 내 캐릭터 예측기(키를 누른 즉시 움직여 보이게). 판정은 서버가 하고, 스냅숏이 오면 서버 위치로 보정한다. */
@@ -177,7 +263,8 @@ function show(view: 'home' | 'codex' | 'lobby' | 'game'): void {
   els.lobby.hidden = view !== 'lobby';
   els.game.hidden = view !== 'game';
   document.body.classList.toggle('in-game', view === 'game');
-  if (view === 'game') renderer.resize();
+  if (view === 'game') applyViewMode();
+  else if (document.pointerLockElement) document.exitPointerLock();
 }
 
 // ---------------------------------------------------------------- 처음 화면
@@ -653,6 +740,7 @@ function useMap(id: string): void {
   if (!map) return;
   currentMapId = id;
   renderer.setMap(map);
+  fp?.setMap(map);
   wallGrid = new WallGrid(map);
   predictor = new Predictor(wallGrid, rules.playerRadius);
   serverMe = null;
@@ -786,11 +874,13 @@ function setPhase(next: Phase): void {
     closeGameChat();
     buffer?.clear();
     renderer.clearEffects();
+    fp?.clearEffects();
     els.result.hidden = true;
     if (myId !== 0) show('lobby');
   } else {
     if (phase === 'COUNTDOWN' && prev !== 'COUNTDOWN') {
       renderer.clearEffects();
+      fp?.clearEffects();
       els.result.hidden = true;
       showNotice(null); // 대기실에서 띄운 알림(크레딧 부족 등)이 게임 화면에 남지 않게
     }
@@ -871,6 +961,10 @@ function handleEvent(e: GameEventMsg): void {
       renderer.addShot(e.x1!, e.y1!, e.x2!, e.y2!, now);
       if (e.player !== undefined) renderer.addRecoil(e.player, now);
       if (e.zombie !== undefined) renderer.markHit(e.zombie, now);
+      if (fpActive()) {
+        fp!.addShot(e.x1!, e.y1!, e.x2!, e.y2!, now, e.player === myId);
+        if (e.zombie !== undefined) fp!.markHit(e.zombie, now);
+      }
       // 사격음: 쏜 사람이 지금 든 총(최신 스냅숏)으로. 내 총은 그대로, 남의 총은 작게. 맞았으면 맞는 소리도
       const gun = e.player !== undefined ? buffer?.latestPlayer(e.player)?.g : undefined;
       gunshot(gun ?? 'PISTOL', hearDist(e.x1, e.y1), { mine: e.player !== undefined && e.player === myId, shooter: e.player });
@@ -1192,7 +1286,9 @@ function renderGuns(owned: number, current: GunId | null, walls: number): void {
 }
 
 window.addEventListener('resize', () => {
-  if (!els.game.hidden) renderer.resize();
+  if (els.game.hidden) return;
+  renderer.resize();
+  fp?.resize();
 });
 
 // 입력 전송 규칙: 서버 틱과 같은 50ms마다 하나씩 보낸다(번호 seq를 붙여서).
@@ -1238,10 +1334,24 @@ function onSnapForPrediction(snap: Snap): void {
   }
 }
 
+/**
+ * 누르고 있는 방향 키를 맵 좌표의 이동 방향으로. 탑뷰는 화면 방향 그대로(W = 위),
+ * 1인칭은 바라보는 방향 기준(W = 앞, S = 뒤, A·D = 옆걸음)으로 돌린다.
+ */
+function moveVector(): { mx: number; my: number } {
+  const d = input.direction();
+  if (!fpActive()) return d;
+  const forward = -d.my;
+  const strafe = d.mx;
+  const cos = Math.cos(fpYaw);
+  const sin = Math.sin(fpYaw);
+  return { mx: cos * forward - sin * strafe, my: sin * forward + cos * strafe };
+}
+
 /** 50ms마다 한 번: 입력을 보내고 같은 입력으로 내 캐릭터를 한 틱 미리 움직인다. */
 function inputTick(): void {
   if (!predictor?.active || !connection || !rules || !serverMe || snapPaused) return; // 멈춘 동안은 보내지도, 움직이지도 않는다
-  const { mx, my } = input.direction();
+  const { mx, my } = moveVector();
   // 화면이 지금 그리는 시각을 같이 보낸다: 서버는 그 시각의 좀비 위치로 명중을 판정한다(보이는 대로 맞게)
   const seq = connection.input(mx, my, currentAim, input.firing(), lastViewTime, currentAimDist);
   // 카운트다운 중에는 서버가 움직이지 않으므로 예측도 제자리. 총과 상관없이 속도는 같다.
@@ -1305,6 +1415,17 @@ function frame(now: number): void {
   predictor?.decay(dt);
   const predicted = predictor?.active ? predictor.renderPos(inputAcc / tickMs) : null;
 
+  // 1인칭: 마우스 좌우로 시점(= 조준 각도), 위아래는 보기만 바뀐다
+  if (fpActive()) {
+    const look = input.consumeLook();
+    if (predicted && input.enabled) {
+      fpYaw += look.dx * LOOK_SENS;
+      fpPitch = Math.max(-1.1, Math.min(1.1, fpPitch - look.dy * LOOK_SENS));
+      currentAim = Math.atan2(Math.sin(fpYaw), Math.cos(fpYaw));
+      currentAimDist = undefined;
+    }
+  }
+
   // 나는 예측 위치로, 다른 사람과 좀비는 보간한 서버 위치로 그린다.
   const players = predicted
     ? view.players.map((p) => (p.id === myId ? { ...p, x: predicted.x, y: predicted.y, a: currentAim } : p))
@@ -1335,6 +1456,20 @@ function frame(now: number): void {
     ghost,
     difficulty,
   });
+  if (fpActive()) {
+    // 관전 중이면 따라가는 사람이 보는 방향으로
+    const yaw = predicted ? fpYaw : (alive?.a ?? fpYaw);
+    fp!.draw(
+      { players, zombies: view.zombies, items: view.items, barricades: view.barricades, spits: view.spits, exitIndex: view.ex, names, skins, colors, myId, now, difficulty },
+      focus,
+      yaw,
+      predicted ? fpPitch : 0,
+    );
+    const moving = predicted ? input.direction() : { mx: 0, my: 0 };
+    if (moving.mx !== 0 || moving.my !== 0) fpWalk += dt * 0.012;
+    const gun = (predicted ? serverMe?.g : alive?.g) ?? 'PISTOL';
+    drawFpGun(els.fpGun, gun, fp!.recoilAmount(now), Math.sin(fpWalk), () => undefined);
+  }
 
   els.countdown.hidden = view.time >= 0;
   els.countdown.textContent = view.time < 0 ? String(Math.ceil(-view.time)) : '';
@@ -1376,7 +1511,10 @@ function frame(now: number): void {
 
   input.enabled = controllable && phase !== 'RESULT' && !snapPaused;
   if (buildMode && (!controllable || !serverMe || serverMe.w <= 0)) setBuildMode(false);
-  if (predicted && input.mouse) {
+  if (predicted && fpActive()) {
+    // 1인칭: 바리케이드는 바라보는 쪽 1.6칸 앞에 세운다
+    ghost = buildMode ? ghostAt(predicted.x + Math.cos(fpYaw) * 1.6, predicted.y + Math.sin(fpYaw) * 1.6, predicted) : null;
+  } else if (predicted && input.mouse) {
     // 조준: 마우스가 가리키는 월드 좌표와 (예측한) 내 캐릭터 사이의 각도. 다음 입력에 실어 보낸다.
     const w = renderer.screenToWorld(cam, input.mouse.x, input.mouse.y);
     currentAim = Math.atan2(w.y - predicted.y, w.x - predicted.x);
