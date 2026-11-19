@@ -10,6 +10,7 @@ import java.util.Random;
  * - 웨이브 k의 좀비 수 = 난이도별 증가량(보통 3, 어려움 4, 매우 어려움 5) × k × 이번 판 인원 수
  * - 2웨이브부터 일반 좀비 N마리(보통 6, 어려움 5, 매우 어려움 4)마다 특수좀비 한 마리가 섞인다(순서대로 세어 비율을 맞춘다).
  * - 한꺼번에 튀어나오지 않게 2초(40틱)에 나눠서 내보낸다.
+ * - 동시에 맵에 있는 좀비는 플레이어 한 명당 7마리까지(Rules.ZOMBIES_PER_PLAYER). 넘는 만큼은 자리가 날 때까지 기다린다.
  *
  * 셔터가 열린 뒤(탈출 러시): 웨이브 대신 좀비가 끊임없이 나온다(특수좀비 비율은 같음). 초당 출현 수가 시간에 비례해 늘어나서
  * 처음에는 여유가 있지만 늦게 탈출할수록 점점 많아진다. 웨이브 번호(속도·특수좀비 비율)는 같은 간격으로 계속 오른다.
@@ -83,9 +84,12 @@ final class WaveDirector {
 			pending += n;
 			limit = Math.max(perTick, RUSH_MAX_PER_TICK);
 		}
+		// 동시에 있을 수 있는 좀비 수: 플레이어 한 명당 ZOMBIES_PER_PLAYER마리(탈출한 사람은 빼고 센다).
+		// 상한에 닿으면 버리지 않고 기다렸다가, 좀비가 쓰러져 자리가 나면 이어서 내보낸다(쌓아 두는 수는 상한의 3배까지).
+		int cap = Math.min(difficulty.maxZombies(), Rules.ZOMBIES_PER_PLAYER * Math.max(1, world.activeHumans()));
+		pending = Math.min(pending, cap * 3);
 		for (int i = 0; i < limit && pending > 0; i++) {
-			if (world.zombies().size() >= difficulty.maxZombies()) {
-				pending = 0; // 상한에 닿으면 남은 좀비는 버린다
+			if (world.zombies().size() >= cap) {
 				return;
 			}
 			double[] at = pickSpawn(world);

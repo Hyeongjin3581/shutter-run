@@ -221,6 +221,17 @@ public final class World {
 		return best;
 	}
 
+	/** 이번 판에 남아 있는 사람 수(탈출한 사람은 뺀다. 쓰러진 사람은 살아날 수 있으므로 센다) */
+	int activeHumans() {
+		int n = 0;
+		for (Human h : humans.values()) {
+			if (!h.escaped) {
+				n++;
+			}
+		}
+		return n;
+	}
+
 	/** (x, y)가 탈출하지 않은 누군가의 화면 안에 들어오는가(카메라 범위 + 여유). 좀비 출현 위치를 고를 때 쓴다. */
 	boolean visibleToAnyHuman(double x, double y) {
 		for (Human h : humans.values()) {

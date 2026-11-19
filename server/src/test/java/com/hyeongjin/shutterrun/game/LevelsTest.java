@@ -408,6 +408,6 @@ class LevelsTest {
 				assertThat(big.levelAt(z.x(), z.y())).isEqualTo(GameMap.LEVEL_GROUND);
 			}
 		}
-		assertThat(maxId).isGreaterThanOrEqualTo(10); // 충분히 많이 나왔다
+		assertThat(maxId).isGreaterThanOrEqualTo(Rules.ZOMBIES_PER_PLAYER); // 충분히 많이 나왔다
 	}
 }

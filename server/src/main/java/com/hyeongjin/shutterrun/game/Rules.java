@@ -76,6 +76,9 @@ public final class Rules {
 	public static final double LAG_COMP_MAX_SECONDS = 0.4;
 
 	/** 출현 위치: 사람 화면에 보이는 범위(카메라 가로 20타일 기준, 여유 포함) 안에는 좀비를 만들지 않는다. */
+	/** 동시에 맵에 있을 수 있는 좀비 수 = 플레이어 수 × 이 값. 화면이 버벅이지 않고 1인칭에서도 감당할 수 있는 수로 묶는다 */
+	public static final int ZOMBIES_PER_PLAYER = 7;
+
 	public static final double VIEW_HALF_WIDTH = 11;
 	public static final double VIEW_HALF_HEIGHT = 8;
 
