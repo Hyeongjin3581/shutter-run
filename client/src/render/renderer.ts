@@ -695,9 +695,16 @@ export class Renderer {
     this.lastZombiePos.clear();
     // 할퀴기 동작: 살아 있는 사람에게 붙어 있는 좀비
     const targets = f.players.filter((p) => p.s === 'A');
+    const lit = this.litTest(f, exit, now);
     for (const z of f.zombies) {
       this.lastZombiePos.set(z.id, { x: z.x, y: z.y, a: z.a, type: z.type });
       if (Math.abs(z.x - cam.x) > halfW || Math.abs(z.y - cam.y) > halfH) continue;
+      // 빛이 닿지 않는 곳의 좀비는 어둠에 거의 가려지므로 몸 그림 한 장만 그린다(다리·그림자·동작 생략).
+      // 좀비가 수백 마리일 때 화면에 보이는 대부분이 어둠 속이라, 여기서 그리기 비용이 크게 준다.
+      if (!lit(z.x, z.y)) {
+        this.drawZombieDim(z);
+        continue;
+      }
       const reach = 0.75 * (ZOMBIE_STYLES[z.type]?.scale ?? 1) + 0.35;
       const near = targets.some((p) => Math.abs(p.x - z.x) < reach && Math.abs(p.y - z.y) < reach && Math.hypot(p.x - z.x, p.y - z.y) < reach);
       this.drawZombie(z, now - (this.hitAt.get(z.id) ?? -1e9) < HIT_FLASH_MS, now, near);
@@ -857,6 +864,63 @@ export class Renderer {
     return mo;
   }
 
+  /**
+   * "이 자리에 빛이 닿는가"를 알려 주는 함수를 만든다(drawLighting과 같은 빛: 사람 주변·손전등·열린 탈출구·폭발 빛·쓰러진 사람).
+   * 빛의 가장자리에서 좀비가 갑자기 바뀌어 보이지 않게 좀비 한 마리 크기(0.8타일)만큼 넉넉하게 본다.
+   */
+  private litTest(f: Frame, exit: [number, number, number, number] | undefined, now: number): (x: number, y: number) => boolean {
+    const light = LIGHT_BY_DIFFICULTY[f.difficulty ?? 'NORMAL'] ?? LIGHT_BY_DIFFICULTY.NORMAL;
+    const M = 0.8;
+    const circles: number[] = []; // [x, y, 반지름², ...]
+    const cones: number[] = []; // [x, y, 각도, ...]
+    for (const p of f.players) {
+      if (p.s === 'A' || p.s === 'D') {
+        circles.push(p.x, p.y, (light.around + M) ** 2);
+        cones.push(p.x, p.y, p.a);
+      } else if (p.s === 'I') {
+        circles.push(p.x, p.y, (1.6 + M) ** 2);
+      }
+    }
+    if (exit) circles.push(exit[0] + exit[2] / 2, exit[1] + exit[3] / 2, (4.5 + M) ** 2);
+    for (const fl of this.flashes) if (now - fl.at < fl.dur) circles.push(fl.x, fl.y, (fl.radius + M) ** 2);
+    const len2 = (light.cone + M) ** 2;
+    const spread = light.spread;
+    return (x, y) => {
+      for (let i = 0; i < circles.length; i += 3) {
+        const dx = x - circles[i];
+        const dy = y - circles[i + 1];
+        if (dx * dx + dy * dy < circles[i + 2]) return true;
+      }
+      for (let i = 0; i < cones.length; i += 3) {
+        const dx = x - cones[i];
+        const dy = y - cones[i + 1];
+        const d2 = dx * dx + dy * dy;
+        if (d2 > len2) continue;
+        let diff = Math.atan2(dy, dx) - cones[i + 2];
+        diff = Math.abs(Math.atan2(Math.sin(diff), Math.cos(diff)));
+        if (diff < spread + M / Math.sqrt(d2 + 1e-6)) return true;
+      }
+      return false;
+    };
+  }
+
+  /** 어둠 속 좀비: 몸 그림 한 장만(어둠 레이어에 덮여 윤곽만 희미하게 보인다) */
+  private drawZombieDim(z: ViewZombie): void {
+    const style = ZOMBIE_STYLES[z.type] ?? ZOMBIE_STYLES[0];
+    const fr = this.pose(`z${z.type + 1}`, 'idle');
+    const img = fr?.img ?? this.sprites?.zombies[z.type] ?? this.sprites?.zombies[0];
+    if (!img) return;
+    const k = (ZOMBIE_TILES * style.scale) / style.span;
+    const cos = Math.cos(z.a) * k;
+    const sin = Math.sin(z.a) * k;
+    const flip = Math.cos(z.a) < 0 ? -1 : 1; // 왼쪽을 볼 때는 뒤집어 거꾸로 서지 않게
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.transform(cos, sin, -sin * flip, cos * flip, z.x, z.y);
+    ctx.drawImage(img, -(fr?.px ?? style.px), -(fr?.py ?? style.py));
+    ctx.restore();
+  }
+
   private drawZombie(z: ViewZombie, flash: boolean, now: number, near = false): void {
     const img = this.sprites?.zombies[z.type] ?? this.sprites?.zombies[0];
     if (!img) return;
@@ -910,12 +974,15 @@ export class Renderer {
     const zflip = updateFlip(mo, z.a);
     if (zflip < 0) ctx.scale(1, -1); // 왼쪽을 볼 때는 좌우로 뒤집어 거꾸로 서지 않게
     ctx.translate(knock + lurch, 0);
-    if (style.upper) drawLegs(ctx, mo, z.a, style.legs, style.scale, 1.0, zflip);
+    if (style.upper) {
+      // 다리: 미리 그려 둔 그림 한 장(zombieLegs)
+      const sz = style.scale;
+      ctx.drawImage(zombieLegs(z.type, style, mo.phase, Math.min(1, mo.speed / 0.9)), -LEG_BACK * sz, (-LEG_H / 2) * sz, LEG_W * sz, LEG_H * sz);
+    }
     ctx.rotate(sway + 0.25 * hitK * Math.sin(z.id));
-    if (flash) ctx.filter = 'brightness(2.2) saturate(0.4)';
-    if (fr) ctx.drawImage(fr.img, -fr.px * k, -fr.py * k, fr.img.width * k, fr.img.height * k);
-    else ctx.drawImage(img, -style.px * k, -style.py * k, img.width * k, img.height * k);
-    ctx.filter = 'none';
+    // 번쩍임은 미리 만들어 둔 밝은 그림으로(필터를 프레임마다 걸지 않는다)
+    if (fr) ctx.drawImage(flash ? flashSprite(fr.img) : fr.img, -fr.px * k, -fr.py * k, fr.img.width * k, fr.img.height * k);
+    else ctx.drawImage(flash ? flashSprite(img) : img, -style.px * k, -style.py * k, img.width * k, img.height * k);
     ctx.restore();
   }
 
@@ -1384,43 +1451,131 @@ function drawLegs(
   const uy = Math.sin(rel) * 0.3 * flip; // 뒤집어 그릴 때는 몸 기준 좌우도 뒤집힌다
   const amp = 0.46 * walk * stride * size * (0.45 + 0.55 * Math.abs(ux));
   const hip = 0.11 * size;
-  for (const side of [-1, 1]) {
-    const swing = Math.sin(mo.phase + (side > 0 ? 0 : Math.PI)) * amp;
-    const hx = 0;
-    const hy = side * hip;
-    const fx = hx + 0.04 * size + ux * swing;
-    const fy = hy * 1.15 + uy * swing;
-    // 다리(바지): 검은 외곽선 → 바지 색
-    g.lineCap = 'round';
-    g.strokeStyle = '#0b0b0d';
-    g.lineWidth = 0.15 * size;
-    g.beginPath();
-    g.moveTo(hx, hy);
-    g.lineTo(fx, fy);
-    g.stroke();
-    g.strokeStyle = legs.pants;
-    g.lineWidth = 0.1 * size;
-    g.stroke();
-    // 신발: 내딛는 발이 앞쪽으로 길쭉한 타원
-    g.fillStyle = legs.shoes;
-    g.strokeStyle = '#0b0b0d';
-    g.lineWidth = 0.025 * size;
-    g.beginPath();
-    g.ellipse(fx + 0.05 * size, fy, 0.09 * size, 0.06 * size, 0, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-  }
+  // 두 다리를 한 경로에 담아 한꺼번에 그린다(좀비가 수백 마리일 때 그리기 호출 수가 절반으로 준다)
+  const swingA = Math.sin(mo.phase + Math.PI) * amp; // 왼쪽(side -1)
+  const swingB = Math.sin(mo.phase) * amp; // 오른쪽(side +1)
+  const ax = 0.04 * size + ux * swingA;
+  const ay = -hip * 1.15 + uy * swingA;
+  const bx = 0.04 * size + ux * swingB;
+  const by = hip * 1.15 + uy * swingB;
+  // 다리(바지): 검은 외곽선 → 바지 색
+  g.lineCap = 'round';
+  g.strokeStyle = '#0b0b0d';
+  g.lineWidth = 0.15 * size;
+  g.beginPath();
+  g.moveTo(0, -hip);
+  g.lineTo(ax, ay);
+  g.moveTo(0, hip);
+  g.lineTo(bx, by);
+  g.stroke();
+  g.strokeStyle = legs.pants;
+  g.lineWidth = 0.1 * size;
+  g.stroke();
+  // 신발: 내딛는 발이 앞쪽으로 길쭉한 타원
+  g.fillStyle = legs.shoes;
+  g.strokeStyle = '#0b0b0d';
+  g.lineWidth = 0.025 * size;
+  const rx = 0.09 * size;
+  g.beginPath();
+  g.moveTo(ax + 0.05 * size + rx, ay);
+  g.ellipse(ax + 0.05 * size, ay, rx, 0.06 * size, 0, 0, Math.PI * 2);
+  g.moveTo(bx + 0.05 * size + rx, by);
+  g.ellipse(bx + 0.05 * size, by, rx, 0.06 * size, 0, 0, Math.PI * 2);
+  g.fill();
+  g.stroke();
 }
 
 /** 발밑 그림자(빛이 위에서 비치는 느낌으로 살짝 아래·오른쪽에) */
 function drawShadow(g: CanvasRenderingContext2D, x: number, y: number, r: number, dark = 0.45): void {
-  const grad = g.createRadialGradient(x + 0.05, y + 0.1, 0, x + 0.05, y + 0.1, r * 1.25);
-  grad.addColorStop(0, `rgba(0, 0, 0, ${dark})`);
+  // 좀비가 수백 마리일 때 마리마다 그라데이션을 새로 만들면 느리다 → 한 번 그려 둔 그림자 그림을 늘려서 찍는다
+  const prev = g.globalAlpha;
+  g.globalAlpha = prev * dark;
+  g.drawImage(shadowSprite(), x + 0.05 - r * 1.25, y + 0.1 - r, r * 2.5, r * 2);
+  g.globalAlpha = prev;
+}
+
+/** 미리 그려 둔 캔버스를 비트맵으로 바꿔 둔다(비트맵은 GPU 텍스처라 같은 그림을 수백 번 찍을 때 캔버스보다 빠르다). 바뀌기 전에는 캔버스를 그대로 쓴다 */
+function toBitmap(c: HTMLCanvasElement, set: (b: ImageBitmap) => void): void {
+  if (typeof createImageBitmap !== 'function') return;
+  createImageBitmap(c).then(set).catch(() => undefined);
+}
+
+let shadowCanvas: CanvasImageSource | null = null;
+/** 가운데가 검고 가장자리로 갈수록 투명한 원(64px). drawShadow가 타원으로 늘려 쓴다 */
+function shadowSprite(): CanvasImageSource {
+  if (shadowCanvas) return shadowCanvas;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const cg = c.getContext('2d')!;
+  const grad = cg.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 1)');
   grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  g.fillStyle = grad;
-  g.beginPath();
-  g.ellipse(x + 0.05, y + 0.1, r * 1.25, r, 0, 0, Math.PI * 2);
-  g.fill();
+  cg.fillStyle = grad;
+  cg.fillRect(0, 0, 64, 64);
+  shadowCanvas = c;
+  toBitmap(c, (b) => (shadowCanvas = b));
+  return c;
+}
+
+const TAU = Math.PI * 2;
+/** 좀비 다리 그림을 미리 만들어 둘 때: 걸음 한 바퀴를 몇 장으로 나누는가, 타일당 해상도(px), 그림이 덮는 범위(좀비 크기 1 기준, 타일) */
+const LEG_PHASES = 12;
+const LEG_PX = 80;
+const LEG_BACK = 0.55;
+const LEG_W = 1.3;
+const LEG_H = 0.5;
+const LEG_SPEEDS = [0, 0.45, 0.9]; // 서 있음 · 천천히 · 걷기
+const legFrames = new Map<number, CanvasImageSource[]>();
+/**
+ * 좀비 다리 그림(종류 × 걸음 단계 × 걷는 정도). 좀비는 늘 걷는 쪽을 바라보므로 다리 모양이 걸음 단계와 속도만으로 정해진다.
+ * drawLegs를 마리마다 부르면 선·타원 그리기가 4번씩 나가 수백 마리일 때 가장 큰 비용이 되므로, 처음 한 번만 그려 두고 그림 한 장으로 찍는다.
+ */
+function zombieLegs(type: number, style: { scale: number; legs: { pants: string; shoes: string } }, phase: number, walk: number): CanvasImageSource {
+  let frames = legFrames.get(type);
+  if (!frames) {
+    frames = [];
+    legFrames.set(type, frames);
+  }
+  const level = walk < 0.12 ? 0 : walk < 0.6 ? 1 : 2;
+  const step = level === 0 ? 0 : Math.floor(((((phase % TAU) + TAU) % TAU) / TAU) * LEG_PHASES) % LEG_PHASES;
+  const idx = level * LEG_PHASES + step;
+  let fr = frames[idx];
+  if (!fr) {
+    const size = style.scale;
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(LEG_W * size * LEG_PX);
+    c.height = Math.ceil(LEG_H * size * LEG_PX);
+    const cg = c.getContext('2d')!;
+    cg.scale(LEG_PX, LEG_PX);
+    cg.translate(LEG_BACK * size, (LEG_H / 2) * size);
+    const mo: Motion = { x: 0, y: 0, phase: ((step + 0.5) / LEG_PHASES) * TAU, speed: LEG_SPEEDS[level], dir: 0, at: 0, flip: 1 };
+    drawLegs(cg, mo, 0, style.legs, size, 1.0, 1);
+    fr = c;
+    frames[idx] = c;
+    const list = frames;
+    toBitmap(c, (b) => (list[idx] = b));
+  }
+  return fr;
+}
+
+const flashCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
+/**
+ * 맞았을 때 번쩍이는 그림(밝게 + 채도 낮게). 캔버스 필터는 그릴 때마다 걸면 매우 느리므로(연사 총으로 수십 마리가 동시에 번쩍임)
+ * 그림마다 한 번만 필터를 걸어 만들어 두고 다시 쓴다.
+ */
+function flashSprite(img: HTMLImageElement): HTMLCanvasElement {
+  let c = flashCache.get(img);
+  if (!c) {
+    c = document.createElement('canvas');
+    c.width = img.width;
+    c.height = img.height;
+    const cg = c.getContext('2d')!;
+    cg.filter = 'brightness(2.2) saturate(0.4)';
+    cg.drawImage(img, 0, 0);
+    flashCache.set(img, c);
+  }
+  return c;
 }
 
 /**
