@@ -37,12 +37,12 @@ class MessageCodecTest {
 	}
 
 	@Test
-	void 스냅숏에_산성액이_실리고_웨이브와_셔터_칸은_비어_있는_값이다() {
-		String json = codec.encode(new ServerMessage.Snapshot(10, "PLAYING", 61.5, 0, false, -1, false, List.of(),
+	void 스냅숏에_산성액과_웨이브와_열린_셔터_번호가_실린다() {
+		String json = codec.encode(new ServerMessage.Snapshot(10, "PLAYING", 161.5, 8, true, 2, false, List.of(),
 				List.of(), List.of(), List.of(), List.of(), List.of(12.5, 7.5, 6.4)));
 
 		assertThat(json).contains("\"ac\":[12.5,7.5,6.4]"); // 산성액: [x, y, 남은 초]
-		assertThat(json).contains("\"wave\":0").contains("\"exit\":false").contains("\"ex\":-1");
+		assertThat(json).contains("\"wave\":8").contains("\"exit\":true").contains("\"ex\":2");
 	}
 
 	@Test

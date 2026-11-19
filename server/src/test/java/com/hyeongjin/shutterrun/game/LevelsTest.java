@@ -675,7 +675,7 @@ class LevelsTest {
 		world.spawn(1);
 
 		int maxId = 0;
-		for (double t = Rules.PREP_SECONDS; t < Rules.PREP_SECONDS + 15.0; t += Rules.DT) {
+		for (double t = 0; t < 30.0; t += Rules.DT) {
 			world.step(t);
 			for (Zombie z : world.zombies()) {
 				maxId = Math.max(maxId, z.id());
@@ -683,6 +683,6 @@ class LevelsTest {
 				assertThat(big.levelAt(z.x(), z.y())).isEqualTo(GameMap.LEVEL_GROUND);
 			}
 		}
-		assertThat(maxId).isGreaterThanOrEqualTo(Rules.ZOMBIES_PER_PLAYER); // 목표 수까지 나왔다
+		assertThat(maxId).isGreaterThanOrEqualTo(15); // 웨이브 1~2(5 + 10마리)는 다 나왔다
 	}
 }

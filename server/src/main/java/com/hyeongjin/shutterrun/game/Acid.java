@@ -1,7 +1,7 @@
 package com.hyeongjin.shutterrun.game;
 
 /**
- * 산성액 웅덩이(규칙서 docs/survival-spec.md 3장). 부머가 쓰러진 자리에 생겨 Rules.ACID_SECONDS 동안 남는다.
+ * 산성액 웅덩이(규칙서 docs/stage-spec.md 3장). 부머가 쓰러진 자리에 생겨 Rules.ACID_SECONDS 동안 남는다.
  * 반지름 Rules.ACID_RADIUS 안에 서 있는 사람(높이 차 Rules.REACH_HEIGHT 이하)은 들어선 순간과 그 뒤 1초마다 체력이 닳는다.
  */
 public final class Acid {

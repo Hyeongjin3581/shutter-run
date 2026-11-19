@@ -143,7 +143,11 @@ class GameWebSocketTest {
 		assertThat(onepiece.get("id").asString()).isEqualTo("ONEPIECE"); // 여덟 번째 = 그림 번호 8
 		assertThat(onepiece.get("code").asInt()).isEqualTo(7);
 		assertThat(onepiece.get("hp").asInt()).isEqualTo(codex.get("zombies").get(0).get("hp").asInt());
-		assertThat(codex.get("zombies").get(2).get("hp").asInt()).isEqualTo(90); // 탱커
+		assertThat(codex.get("zombies").get(2).get("hp").asInt()).isEqualTo(30); // 탱커
+		assertThat(codex.get("zombies").get(2).get("firstWave").asInt()).isEqualTo(4);
+		assertThat(codex.get("zombies").get(0).get("hp").asInt()).isEqualTo(6);
+		assertThat(codex.get("zombies").get(0).get("firstWave").asInt()).isEqualTo(1);
+		assertThat(codex.get("zombies").get(6).get("firstWave").asInt()).isEqualTo(5); // 돌격
 		assertThat(codex.get("zombies").get(2).get("damage").asInt()).isEqualTo(33);
 		assertThat(codex.get("maps").size()).isEqualTo(5);
 		assertThat(codex.get("maps").get(4).get("id").asString()).isEqualTo("rooftops");

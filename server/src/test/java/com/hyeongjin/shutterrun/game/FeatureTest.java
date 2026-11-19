@@ -7,7 +7,7 @@ import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
-/** 드롭 아이템, 바리케이드, 소생, 특수좀비 능력(러너·스피터·비명·돌격. 규칙서 docs/survival-spec.md) */
+/** 드롭 아이템, 바리케이드, 소생, 특수좀비 능력(러너·스피터·비명·돌격. 규칙서 docs/stage-spec.md) */
 class FeatureTest {
 
 	/** 넓은 방(20×9). 인간 시작 (2,4) */
@@ -403,7 +403,7 @@ class FeatureTest {
 	// ---------------------------------------------------------------- 특수좀비
 
 	@Test
-	void 러너는_6초마다_2_5초_동안_1_8배로_달린다() {
+	void 러너는_7초마다_2초_동안_1_5배로_달린다() {
 		World w = new World(ROOM, new Random(1));
 		w.spawn(1); // (1.5, 4.5)
 		Zombie r = w.placeZombie(18.5, 4.5, 2.0, ZombieType.RUNNER); // 멀리서 걸어온다
@@ -429,12 +429,13 @@ class FeatureTest {
 				assertThat(r.flags(t) & 1).as("tick %d", i).isZero(); // 처음 1.5초는 걷는다
 			}
 		}
-		// 8초 동안: 1.5초에 한 번(2.5초), 7.5초에 또 한 번(0.5초 지남)
-		assertThat(sprintTicks).isBetween(58, 62);
+		// 8초 동안: 1.5초에 한 번(2초). 다음은 8.5초
+		assertThat(sprintTicks).isBetween(38, 42);
 		assertThat(walk).isCloseTo(2.0 * Rules.DT, org.assertj.core.data.Offset.offset(0.01));
 		assertThat(sprint / walk).isCloseTo(World.SPRINT_FACTOR, org.assertj.core.data.Offset.offset(0.02));
-		assertThat(World.SPRINT_EVERY).isEqualTo(6.0);
-		assertThat(World.SPRINT_SECONDS).isEqualTo(2.5);
+		assertThat(World.SPRINT_EVERY).isEqualTo(7.0);
+		assertThat(World.SPRINT_SECONDS).isEqualTo(2.0);
+		assertThat(World.SPRINT_FACTOR).isEqualTo(1.5);
 	}
 
 	@Test
@@ -527,7 +528,7 @@ class FeatureTest {
 	}
 
 	@Test
-	void 비명_좀비는_멈춰_소리치고_9타일_안의_사람은_5에서_7초_동안_소리가_막힌다() {
+	void 비명_좀비는_멈춰_소리치고_9타일_안의_사람은_3에서_4초_동안_소리가_막힌다() {
 		World w = new World(ROOM, new Random(1));
 		w.spawn(1); // (1.5, 4.5)
 		Human farHuman = w.spawn(2);
@@ -547,7 +548,7 @@ class FeatureTest {
 		assertThat(sc.flags(T) & 16).isEqualTo(16);
 		assertThat(near.flags(T) & 1).isZero(); // 예전의 "주변 좀비 가속"은 없다
 
-		// 소리치는 0.8초 동안은 걷지 않고, 12초 안에는 다시 소리치지 않는다
+		// 소리치는 0.8초 동안은 걷지 않고, 15초 안에는 다시 소리치지 않는다
 		int screams = 0;
 		for (int i = 1; i <= 15; i++) {
 			w.step(T + i * Rules.DT);
@@ -561,11 +562,13 @@ class FeatureTest {
 		assertThat(screams).isZero();
 		assertThat(sc.flags(T + 99 * Rules.DT) & 16).isZero();
 		assertThat(sc.x()).isLessThan(8.5); // 소리친 뒤에는 다시 걸어온다
-		assertThat(World.SCREAM_COOLDOWN).isEqualTo(12.0);
+		assertThat(World.SCREAM_COOLDOWN).isEqualTo(15.0);
+		assertThat(World.DEAF_MIN).isEqualTo(3.0);
+		assertThat(World.DEAF_MAX).isEqualTo(4.0);
 	}
 
 	@Test
-	void 돌격_좀비는_3초_움츠렸다가_돌진하고_닿으면_바로_쓰러진다() {
+	void 돌격_좀비는_3초_움츠렸다가_돌진하고_닿으면_체력_50이_닳는다() {
 		World w = new World(ROOM, new Random(1));
 		Human h = w.spawn(1); // (1.5, 4.5)
 		Zombie c = w.placeZombie(6.5, 4.5, 1.0, ZombieType.CHARGER);
@@ -574,7 +577,7 @@ class FeatureTest {
 		assertThat(c.flags(T) & 2).isEqualTo(2); // 움츠림
 		List<GameEvent> events = new java.util.ArrayList<>(w.drainEvents());
 		double t = T;
-		for (int i = 1; i <= 100 && !h.isDead(); i++) {
+		for (int i = 1; i <= 100 && h.hp() == Rules.PLAYER_HP; i++) {
 			t = T + i * Rules.DT;
 			w.step(t);
 			events.addAll(w.drainEvents());
@@ -584,12 +587,22 @@ class FeatureTest {
 				assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP);
 			}
 		}
-		assertThat(h.isDead()).isTrue();
-		assertThat(h.hp()).isZero(); // 체력 100에서 한 번에
+		assertThat(h.isDead()).isFalse(); // 즉사가 아니다
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - World.CHARGE_DAMAGE);
+		assertThat(World.CHARGE_DAMAGE).isEqualTo(50);
 		assertThat(t - T).isGreaterThanOrEqualTo(World.CHARGE_WINDUP); // 3초 동안 피할 시간이 있다
 		assertThat(t - T).isLessThan(World.CHARGE_WINDUP + World.CHARGE_SECONDS + 0.1);
-		assertThat(events).contains(GameEvent.died(1, c.id()));
+		assertThat(events).contains(GameEvent.hurt(1, Rules.PLAYER_HP - World.CHARGE_DAMAGE));
+		assertThat(events).noneMatch(e -> e.kind().equals("died"));
 		assertThat(World.CHARGE_WINDUP).isEqualTo(3.0);
+		assertThat(World.CHARGE_SPEED).isEqualTo(8.0);
+		assertThat(World.CHARGE_SECONDS).isEqualTo(1.0);
+		assertThat(World.CHARGE_COOLDOWN).isEqualTo(8.0);
+		// 같은 돌진에 겹친 채로 여러 번 맞지 않는다
+		for (int i = 1; i <= 10; i++) {
+			w.step(t + i * Rules.DT);
+		}
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - World.CHARGE_DAMAGE);
 	}
 
 	@Test
@@ -636,6 +649,7 @@ class FeatureTest {
 
 		c.x = 9.1; // 무적이 끝난 뒤 다시 들이받는다
 		w.step(T + 1);
-		assertThat(h.isDead()).isTrue();
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - World.CHARGE_DAMAGE);
+		assertThat(h.isDead()).isFalse();
 	}
 }

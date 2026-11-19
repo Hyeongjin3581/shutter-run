@@ -11,7 +11,7 @@ package com.hyeongjin.shutterrun.game;
  * acid(x1,y1 = 산성액이 생긴 곳), bomb(player=맞은 사람, zombie=쏜 스피터, x1,y1=맞은 곳),
  * pickup(player, type=아이템 종류), built(player, x1,y1=타일), broken(x1,y1=타일),
  * blast(player, x1,y1 = 바주카포가 터진 곳), barricadeHit(player, x1,y1=타일)
- * (wave·count는 예전 웨이브·탈출구용으로 남겨 둔 칸이고 지금은 쓰지 않는다)
+ * escaped(player), wave(wave, count), exitOpened(count=열린 후보 번호)
  */
 public record GameEvent(String kind, Integer player, Integer zombie, Integer hp, Integer wave, Integer count,
 		Double x1, Double y1, Double x2, Double y2, String type, Integer by, Double sec) {
@@ -41,6 +41,18 @@ public record GameEvent(String kind, Integer player, Integer zombie, Integer hp,
 	/** 쓰러짐. zombieId: 마지막으로 공격한 좀비(산성액 등으로 쓰러지면 null) */
 	public static GameEvent died(int playerId, Integer zombieId) {
 		return of("died", playerId, zombieId, null, null, null, null, null, null, null, null);
+	}
+
+	public static GameEvent escaped(int playerId) {
+		return of("escaped", playerId, null, null, null, null, null, null, null, null, null);
+	}
+
+	public static GameEvent wave(int wave, int count) {
+		return new GameEvent("wave", null, null, null, wave, count, null, null, null, null, null, null, null);
+	}
+
+	public static GameEvent exitOpened(int zoneIndex) {
+		return new GameEvent("exitOpened", null, null, null, null, zoneIndex, null, null, null, null, null, null, null);
 	}
 
 	public static GameEvent revived(int playerId, int byId) {

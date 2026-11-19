@@ -458,6 +458,59 @@ export class Renderer {
   }
 
   /**
+   * 내 캐릭터 바로 앞에 뛰어서 오르거나(낮은 상자) 넘어 내려갈 수 있는(난간) 곳이 있으면 그 칸을 밝게 깜빡이고 "스페이스"를 띄운다.
+   * 바라보는 쪽과 움직이는 쪽의 이웃 칸을 본다. 기준은 docs/heights-spec.md: 0.35보다 높고 0.8 + 0.35 이하로 높으면 오름, 1.2보다 낮으면 내림.
+   */
+  private drawJumpHint(f: Frame, now: number): void {
+    const hs = this.heights;
+    if (!hs || hs.flat) return;
+    const me = f.players.find((p) => p.id === f.myId);
+    if (!me || me.s !== 'A') return;
+    const { air } = this.heightOf(me);
+    if (air > 0.05) return; // 이미 뛰는 중
+    const z = me.z ?? hs.floorAt(me.x, me.y);
+    const tx = Math.floor(me.x);
+    const ty = Math.floor(me.y);
+    const axis = (a: number): [number, number] => (Math.abs(Math.cos(a)) >= Math.abs(Math.sin(a)) ? [Math.cos(a) > 0 ? 1 : -1, 0] : [0, Math.sin(a) > 0 ? 1 : -1]);
+    const dirs: [number, number][] = [axis(me.a)];
+    const mo = this.motions.get('p' + me.id);
+    if (mo && mo.speed > 0.5) {
+      const d = axis(mo.dir);
+      if (d[0] !== dirs[0][0] || d[1] !== dirs[0][1]) dirs.unshift(d);
+    }
+    const ctx = this.ctx;
+    const pulse = 0.5 + 0.5 * Math.sin(now / 130);
+    for (const [dx, dy] of dirs) {
+      const nx = tx + dx;
+      const ny = ty + dy;
+      if (hs.kindAt(nx, ny) === hs.kindAt(-1, -1)) continue; // 벽·맵 밖
+      // 그 칸의 가까운 변까지 거리
+      const dist = dx !== 0 ? (dx > 0 ? nx - me.x : me.x - (nx + 1)) : dy > 0 ? ny - me.y : me.y - (ny + 1);
+      if (dist > 0.9) continue;
+      const fh = hs.floorInTile(nx, ny, Math.min(nx + 1, Math.max(nx, me.x)), Math.min(ny + 1, Math.max(ny, me.y)));
+      const up = fh > z + 0.35 && fh <= z + 0.8 + 0.35;
+      const down = fh < z - 1.2;
+      if (!up && !down) continue;
+      ctx.fillStyle = `rgba(255, 226, 120, ${0.16 + 0.22 * pulse})`;
+      ctx.fillRect(nx, ny, 1, 1);
+      ctx.strokeStyle = `rgba(255, 240, 170, ${0.55 + 0.4 * pulse})`;
+      ctx.lineWidth = 0.07;
+      ctx.strokeRect(nx + 0.04, ny + 0.04, 0.92, 0.92);
+      jumpMark(ctx, nx + 0.5, ny + 0.5, 0.2, down ? dx : 0, down ? dy : -1);
+      // 안내 글자(캐릭터 머리 위쪽)
+      ctx.font = '700 0.3px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 0.07;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)';
+      ctx.strokeText('스페이스', me.x, me.y - 0.95);
+      ctx.fillStyle = '#ffe278';
+      ctx.fillText('스페이스', me.x, me.y - 0.95);
+      break;
+    }
+  }
+
+  /**
    * 그릴 때 쓰는 높이. 발 높이 z는 서버가 준 값(없으면 그 자리의 바닥).
    * lift: 1층 0 · 2층 1 기준의 발 높이(크기를 키우는 데 씀), ground: 발밑 바닥의 같은 기준 값(그림자), air: 바닥에서 뜬 높이(타일, 뛰는 중이면 0보다 큼)
    */
@@ -760,6 +813,8 @@ export class Renderer {
       const near = targets.some((p) => Math.abs(p.x - z.x) < reach && Math.abs(p.y - z.y) < reach && Math.hypot(p.x - z.x, p.y - z.y) < reach);
       this.drawZombie(z, now - (this.hitAt.get(z.id) ?? -1e9) < HIT_FLASH_MS, now, near);
     }
+
+    this.drawJumpHint(f, now);
 
     // 쓰러진 사람 → 산 사람 → 나 순서로 그려 살아 있는 캐릭터가 위에 보이게 한다. 탈출한 사람은 맵에서 빠진다.
     const rank = (p: ViewPlayer) => (p.s === 'I' ? 0 : p.id === f.myId ? 2 : 1);
@@ -2022,7 +2077,8 @@ function drawLevels(g: CanvasRenderingContext2D, map: MapView, lift: Float32Arra
   /** 높이. 벽·맵 밖은 -1 */
   const L = (x: number, y: number) => (open(x, y) ? lift[y * w + x] : -1);
   const isUp = (x: number, y: number) => L(x, y) === 1;
-  const isGround = (x: number, y: number) => L(x, y) === 0;
+  // 낮은 상자('b')와 맞닿은 가장자리는 걸어서 내려설 수 있으므로(높이 차 0.8) 난간·▼를 그리지 않는다
+  const isGround = (x: number, y: number) => L(x, y) === 0 && map.levels?.[y]?.[x] !== 'b';
   const style = MAP_WALL[map.id];
   const faceTop = shade(style?.bottom ?? '#4a4e58', 0.8);
   const faceBottom = shade(style?.bottom ?? '#4a4e58', 0.45);
@@ -2155,33 +2211,54 @@ function drawLevels(g: CanvasRenderingContext2D, map: MapView, lift: Float32Arra
       }
     }
   }
+  // 난간은 점선(토막)으로 그린다: 뛰어서 넘을 수 있는 가장자리라는 뜻. 벽으로 막힌 가장자리에는 난간이 없다
+  const DASH = 3; // 한 칸에 토막 수
   const rail = (rx: number, ry: number, rw: number, rh: number, inward: -1 | 1) => {
-    g.fillStyle = cap;
-    g.fillRect(rx, ry, rw, rh);
-    g.fillStyle = 'rgba(255, 255, 255, 0.2)'; // 윗면 하이라이트
-    if (rw >= rh) g.fillRect(rx, ry, rw, px);
-    else g.fillRect(rx, ry, px, rh);
-    g.fillStyle = 'rgba(0, 0, 0, 0.4)'; // 2층 바닥 쪽(안쪽)으로 드리운 가는 그림자
-    if (rw >= rh) g.fillRect(rx, inward > 0 ? ry + rh : ry - px, rw, px);
-    else g.fillRect(inward > 0 ? rx + rw : rx - px, ry, px, rh);
+    const wide = rw >= rh;
+    const len = (wide ? rw : rh) / DASH;
+    for (let k = 0; k < DASH; k++) {
+      const off = Math.round(k * len + len * 0.15);
+      const seg = Math.round(len * 0.7);
+      const sx = wide ? rx + off : rx;
+      const sy = wide ? ry : ry + off;
+      const sw = wide ? seg : rw;
+      const sh = wide ? rh : seg;
+      g.fillStyle = cap;
+      g.fillRect(sx, sy, sw, sh);
+      g.fillStyle = 'rgba(255, 255, 255, 0.2)'; // 윗면 하이라이트
+      if (wide) g.fillRect(sx, sy, sw, px);
+      else g.fillRect(sx, sy, px, sh);
+      g.fillStyle = 'rgba(0, 0, 0, 0.4)'; // 2층 바닥 쪽(안쪽)으로 드리운 가는 그림자
+      if (wide) g.fillRect(sx, inward > 0 ? sy + sh : sy - px, sw, px);
+      else g.fillRect(inward > 0 ? sx + sw : sx - px, sy, px, sh);
+    }
+  };
+  // ▼ 표시: 난간 바깥(1층 쪽)에 몇 칸마다 하나씩 — 여기서 뛰어내릴 수 있다
+  const marks: [number, number, number, number][] = [];
+  const mark = (x: number, y: number, dx: number, dy: number) => {
+    if ((x + y * 2) % 3 === 0) marks.push([(x + 0.5 + dx * 0.78) * T, (y + 0.5 + dy * 0.78) * T, dx, dy]);
   };
   const posts: [number, number][] = [];
   for (let y = 0; y < map.h; y++) {
     for (let x = 0; x < w; x++) {
       if (!isUp(x, y)) continue;
       if (isGround(x, y + 1)) {
+        mark(x, y, 0, 1);
         rail(x * T, (y + 1) * T - RW, T, RW, -1);
         posts.push([x * T, (y + 1) * T - RW / 2], [(x + 1) * T, (y + 1) * T - RW / 2]);
       }
       if (isGround(x, y - 1)) {
+        mark(x, y, 0, -1);
         rail(x * T, y * T, T, RW, 1);
         posts.push([x * T, y * T + RW / 2], [(x + 1) * T, y * T + RW / 2]);
       }
       if (isGround(x + 1, y)) {
+        mark(x, y, 1, 0);
         rail((x + 1) * T - RW, y * T, RW, T, -1);
         posts.push([(x + 1) * T - RW / 2, y * T], [(x + 1) * T - RW / 2, (y + 1) * T]);
       }
       if (isGround(x - 1, y)) {
+        mark(x, y, -1, 0);
         rail(x * T, y * T, RW, T, 1);
         posts.push([x * T + RW / 2, y * T], [x * T + RW / 2, (y + 1) * T]);
       }
@@ -2194,6 +2271,27 @@ function drawLevels(g: CanvasRenderingContext2D, map: MapView, lift: Float32Arra
     g.fillStyle = cap;
     g.fillRect(Math.round(cx - PS / 2) + px, Math.round(cy - PS / 2) + px, PS - px * 2, PS - px * 2);
   }
+  for (const [mx, my, dx, dy] of marks) jumpMark(g, mx, my, T * 0.17, dx, dy);
+}
+
+/**
+ * 점프 표시(세모). (dx, dy)가 뾰족한 쪽: 낮은 상자 위의 ▲는 (0, -1), 난간 바깥의 ▼는 내려가는 방향.
+ * 밝은 노랑에 어두운 테두리라 어느 바닥 위에서도 보인다.
+ */
+function jumpMark(g: CanvasRenderingContext2D, cx: number, cy: number, r: number, dx: number, dy: number): void {
+  const px = -dy;
+  const py = dx;
+  g.beginPath();
+  g.moveTo(cx + dx * r, cy + dy * r);
+  g.lineTo(cx - dx * r * 0.7 + px * r * 0.9, cy - dy * r * 0.7 + py * r * 0.9);
+  g.lineTo(cx - dx * r * 0.7 - px * r * 0.9, cy - dy * r * 0.7 - py * r * 0.9);
+  g.closePath();
+  g.fillStyle = 'rgba(255, 226, 120, 0.92)';
+  g.fill();
+  g.strokeStyle = 'rgba(20, 16, 8, 0.85)';
+  g.lineWidth = Math.max(1, r * 0.22);
+  g.lineJoin = 'round';
+  g.stroke();
 }
 
 function findWallTiles(map: MapView): boolean[] {
@@ -2341,6 +2439,8 @@ function buildMapLayer(map: MapView, sprites: Sprites, lift: Float32Array | null
       g.strokeStyle = 'rgba(255, 244, 214, 0.9)';
       g.lineWidth = Math.max(1, T * 0.05);
       g.strokeRect(x * T + pad + g.lineWidth / 2, y * T + pad + g.lineWidth / 2, size - g.lineWidth, size - g.lineWidth);
+      // ▲ 표시: 뛰어서 올라설 수 있는 곳
+      jumpMark(g, (x + 0.5) * T, (y + 0.5) * T, T * 0.2, 0, -1);
     }
   }
 

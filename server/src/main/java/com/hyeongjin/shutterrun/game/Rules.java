@@ -24,7 +24,7 @@ public final class Rules {
 	public static final double CHEST_HEIGHT = 0.9;
 	/** 접촉 피해·줍기·소생이 되는 높이 차 */
 	public static final double REACH_HEIGHT = 1.2;
-	/** 사람 체력(규칙서 docs/survival-spec.md 2장) */
+	/** 사람 체력(규칙서 docs/stage-spec.md) */
 	public static final int PLAYER_HP = 100;
 	/** 좀비에게 한 번 맞으면 깎이는 체력(모든 종류 같음). 네 번 맞으면 쓰러진다 */
 	public static final int ZOMBIE_DAMAGE = 33;
@@ -32,24 +32,32 @@ public final class Rules {
 	public static final double HURT_INVULNERABLE_SECONDS = 1.0;
 	/** 좀비 폭탄(스피터): 피해, 맞은 방향으로 밀리는 거리(타일), 연달아 맞지 않는 시간 */
 	public static final int BOMB_DAMAGE = 5;
-	public static final double BOMB_PUSH = 1.2;
+	public static final double BOMB_PUSH = 0.8;
 	public static final double BOMB_HIT_COOLDOWN = 0.3;
 	/** 산성액(부머가 쓰러진 자리): 반지름, 남는 시간, 피해(들어선 순간 + 이 간격마다) */
-	public static final double ACID_RADIUS = 1.3;
-	public static final double ACID_SECONDS = 8.0;
-	public static final int ACID_DAMAGE = 10;
+	public static final double ACID_RADIUS = 1.1;
+	public static final double ACID_SECONDS = 5.0;
+	public static final int ACID_DAMAGE = 5;
 	public static final double ACID_INTERVAL = 1.0;
 	/** 구급상자로 회복하는 체력 */
 	public static final int MEDKIT_HEAL = 50;
 
 	public static final int COUNTDOWN_SECONDS = 3;
-	/**
-	 * 한 판의 흐름(규칙서 1장): 준비 PREP_SECONDS(좀비 없음, 자리 잡기) → 버티기 SURVIVE_SECONDS.
-	 * ROUND_SECONDS가 지났을 때 쓰러지지 않은 사람이 한 명이라도 있으면 인간 승리, 그 전에 모두 쓰러지면 바로 패배.
-	 */
-	public static final int PREP_SECONDS = 40;
-	public static final int SURVIVE_SECONDS = 150;
-	public static final int ROUND_SECONDS = PREP_SECONDS + SURVIVE_SECONDS;
+	/** 규칙서 docs/stage-spec.md 1장: 웨이브 → EXIT_OPEN_AT에 탈출 셔터가 열림 → 탈출 러시. 라운드는 ROUND_SECONDS */
+	public static final int ROUND_SECONDS = 240;
+	/** 이 시각부터 탈출구(셔터)가 열린다. 열린 뒤에는 웨이브 대신 좀비가 끊임없이, 점점 많이 나온다 */
+	public static final double EXIT_OPEN_AT = 150.0;
+	/** 탈출 러시: 초당 출현 수 = (RUSH_BASE + RUSH_GROWTH × 열린 뒤 지난 초) × 인원 수 × (난이도 웨이브 증가량 / 3) */
+	public static final double RUSH_BASE = 0.4;
+	public static final double RUSH_GROWTH = 0.05;
+	public static final double FIRST_WAVE_AT = 5.0;
+	public static final double WAVE_INTERVAL = 20.0;
+	/** 한 웨이브를 이 시간에 걸쳐 나눠서 내보낸다(한꺼번에 튀어나오지 않게) */
+	public static final double WAVE_SPAWN_SECONDS = 2.0;
+	public static final double ZOMBIE_SPEED_PER_WAVE = 0.05;
+	public static final double ZOMBIE_MAX_SPEED = 1.9;
+	/** 탈출한 사람이 받는 크레딧(여기에 들고 나간 총의 가격을 더한다) */
+	public static final int CREDITS_ESCAPE_BONUS = 50;
 	public static final int RESULT_SECONDS = 4;
 	/** 시작 직후 이 시간 동안은 피해를 입지 않는다. */
 	public static final double SPAWN_PROTECTION_SECONDS = 3.0;
@@ -101,24 +109,16 @@ public final class Rules {
 	 */
 	public static final double LAG_COMP_MAX_SECONDS = 0.4;
 
-	/** 동시에 맵에 있을 수 있는 좀비 수 = 플레이어 수 × 이 값. 화면이 버벅이지 않고 1인칭에서도 감당할 수 있는 수로 묶는다 */
-	public static final int ZOMBIES_PER_PLAYER = 7;
-	/** 좀비가 쓰러지면 이 시간 뒤 다른 자리에 새 좀비가 나온다 */
-	public static final double RESPAWN_SECONDS = 10.0;
-	/** 버티기가 시작될 때 첫 좀비들을 이 시간에 걸쳐 나눠서 내보낸다(한꺼번에 튀어나오지 않게). */
-	public static final double FIRST_SPAWN_SECONDS = 2.0;
+	/** 동시에 맵에 있을 수 있는 좀비 수 = 플레이어 수 × 이 값(전체 MAX_ZOMBIES까지). 넘는 만큼은 자리가 날 때까지 기다린다 */
+	public static final int ZOMBIES_PER_PLAYER = 40;
 
 	/** 출현 위치: 사람 화면에 보이는 범위(카메라 가로 20타일 기준, 여유 포함) 안에는 좀비를 만들지 않는다. */
 	public static final double VIEW_HALF_WIDTH = 11;
 	public static final double VIEW_HALF_HEIGHT = 8;
 
 	public static final double ZOMBIE_RADIUS = 0.35;
-	/** 좀비 걷는 기본 속도(타일/초). 사람(4.0)보다 한참 느리다. 여기에 난이도 보너스·시간 보너스를 더하고 종류별 배수를 곱한다 */
-	public static final double ZOMBIE_BASE_SPEED = 1.7;
-	/** 버티기 구간에서 SPEED_STEP_SECONDS마다 이만큼 빨라진다(최대 ZOMBIE_SPEED_MAX_BONUS) */
-	public static final double ZOMBIE_SPEED_STEP = 0.1;
-	public static final double SPEED_STEP_SECONDS = 30.0;
-	public static final double ZOMBIE_SPEED_MAX_BONUS = 0.5;
+	/** 좀비 속도(타일/초). 사람(4.0)보다 한참 느리다. 웨이브가 오를수록 ZOMBIE_SPEED_PER_WAVE씩 빨라져 ZOMBIE_MAX_SPEED까지 */
+	public static final double ZOMBIE_BASE_SPEED = 1.5;
 	/** 동시에 살아 있는 좀비 상한. 서버 부하(틱 처리 시간)를 일정 이하로 묶기 위해 둔다. */
 	public static final int MAX_ZOMBIES = 150;
 	/** 넉백 속도가 틱마다 줄어드는 비율. 밀린 거리 = 초기 속도 × DT / (1 - 비율) */
@@ -131,20 +131,18 @@ public final class Rules {
 
 	/** 크레딧: 좀비 한 마리를 쓰러뜨리면 그 판에 참가한 팀원 모두가 받는다(종류와 상관없이 같음). 총을 사는 데 쓴다. */
 	public static final int CREDITS_PER_KILL = 10;
-	/** 끝까지 버틴 사람이 받는 크레딧(여기에 들고 있는 총의 가격을 더한다) */
-	public static final int CREDITS_SURVIVE_BONUS = 100;
 
 	private Rules() {
 	}
 
-	/**
-	 * 라운드 시각 time에 새로 나오는 좀비의 기본 속도(종류별 배수를 곱하기 전):
-	 * 1.7 + 난이도 보너스 + 버티기 구간 30초마다 0.1(최대 0.5).
-	 */
-	public static double zombieSpeed(double time, Difficulty difficulty) {
-		double since = Math.max(0, time - PREP_SECONDS);
-		double bonus = Math.min(ZOMBIE_SPEED_MAX_BONUS, ZOMBIE_SPEED_STEP * Math.floor(since / SPEED_STEP_SECONDS + 1e-9));
-		return ZOMBIE_BASE_SPEED + difficulty.speedBonus() + bonus;
+	/** 웨이브 k의 좀비 수 = 난이도별 증가량 × k × 인원 수 */
+	public static int waveSize(int wave, int perWave, int humans) {
+		return perWave * wave * Math.max(1, humans);
+	}
+
+	/** 웨이브 k에 새로 나오는 좀비의 기본 속도(난이도 보너스·종류별 배수를 곱하기 전) */
+	public static double zombieSpeed(int wave) {
+		return Math.min(ZOMBIE_BASE_SPEED + ZOMBIE_SPEED_PER_WAVE * (wave - 1), ZOMBIE_MAX_SPEED);
 	}
 
 	/** 넉백 거리(타일)를 내려면 처음에 줘야 하는 속도(타일/초) */

@@ -39,14 +39,12 @@ public sealed interface ServerMessage {
 	}
 
 	/**
-	 * 규칙 상수(규칙서 docs/survival-spec.md 1장). prepSeconds: 준비(좀비 없음), surviveSeconds: 버티기,
-	 * roundSeconds = 둘의 합, playerHp: 사람 체력(100), respawnSeconds: 좀비 부활 시간, zombiesPerPlayer: 사람 한 명당 좀비 수.
-	 * zombieHp: 일반 좀비의 보통 난이도 체력. exitOpenAt은 예전 탈출 셔터 시각으로, 셔터가 없어져 roundSeconds와 같은 값을 보낸다.
+	 * 규칙 상수(규칙서 docs/stage-spec.md 1장). roundSeconds: 한 판 길이(240), exitOpenAt: 탈출 셔터가 열리는 시각(150),
+	 * playerHp: 사람 체력(100), zombieHp: 일반 좀비의 보통 난이도 체력.
 	 */
 	record RulesView(int tickRate, double playerRadius, double playerSpeed, int roundSeconds, int playerHp,
 			int zombieHp, double exitOpenAt, double reviveRadius, double reviveSeconds, int maxBarricades,
-			List<GunView> guns, List<ItemView> items, List<DifficultyView> difficulties, int prepSeconds,
-			int surviveSeconds, double respawnSeconds, int zombiesPerPlayer) {
+			List<GunView> guns, List<ItemView> items, List<DifficultyView> difficulties) {
 	}
 
 	/** price: 크레딧 가격(권총 0), reserve가 -1이면 예비 탄 무한(최대치), pierce: 관통 */
@@ -76,7 +74,7 @@ public sealed interface ServerMessage {
 
 	/**
 	 * 게임 중 매 틱(초당 20번) 보내는 상태.
-	 * time: 라운드 시작 후 초(카운트다운 중에는 음수. 0~40 준비, 40~190 버티기), p: 맵 위의 인간들.
+	 * time: 라운드 시작 후 초(카운트다운 중에는 음수), wave: 지금 웨이브, exit·ex: 탈출 셔터가 열렸는가와 열린 후보 번호(안 열렸으면 -1), p: 맵 위의 인간들.
 	 * wave·exit·ex: 예전 웨이브·탈출 셔터 칸. 지금은 늘 0·false·-1이다. pa: 방장이 일시정지했으면 true(시간·좀비·입력이 모두 멈춤).
 	 * z: 좀비를 [id, x, y, 종류, 상태, 높이, ...] 한 마리에 6개씩 평평한 배열로 보낸다(종류: ZombieType 순서, 상태: Zombie.flags,
 	 * 높이: 발 높이). 수백 마리일 수 있어서
@@ -110,11 +108,11 @@ public sealed interface ServerMessage {
 			Double x1, Double y1, Double x2, Double y2, String type, Integer by, Double sec) implements ServerMessage {
 	}
 
-	/** 라운드 결과. winner: HUMANS(끝까지 버틴 사람이 있음) 또는 ZOMBIES(모두 쓰러짐, 또는 방장이 중간에 끝냄) */
+	/** 라운드 결과. winner: HUMANS(한 명이라도 탈출) 또는 ZOMBIES(아무도 탈출하지 못함) */
 	record Result(String winner, List<ResultPlayer> players) implements ServerMessage {
 	}
 
-	/** outcome: SURVIVED(끝까지 버팀), DEAD(쓰러져 있음), ALIVE(방장이 중간에 끝냈을 때 살아 있던 사람) */
+	/** outcome: ESCAPED(탈출), DEAD(쓰러져 있음), TRAPPED(살아 있었지만 탈출하지 못함) */
 	record ResultPlayer(int id, String name, String outcome, int kills, int earned) {
 	}
 

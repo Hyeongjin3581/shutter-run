@@ -13,10 +13,10 @@ import java.util.Random;
  * 테스트와 2주 차 측정 실행기에서 그대로 돌릴 수 있다(설계 문서 4.6).
  * 방의 틱 스레드에서만 호출된다.
  *
- * 한 판의 흐름과 좀비 능력은 규칙서 docs/survival-spec.md를 따른다(준비 40초 → 버티기 150초, 좀비 8종).
+ * 한 판의 흐름과 좀비 능력은 규칙서 docs/stage-spec.md를 따른다(웨이브 → 150초에 탈출 셔터 → 탈출 러시, 좀비 8종).
  *
  * 한 틱(step)의 순서:
- * 인간 이동 → 아이템 줍기 → 발사(명중·넉백·처치·드롭·산성액) → 좀비 출현·부활 → 흐름장 갱신 → 좀비 이동·능력
+ * 인간 이동 → 아이템 줍기 → 발사(명중·넉백·처치·드롭·산성액) → 탈출 판정·좀비 출현(웨이브·러시) → 흐름장 갱신 → 좀비 이동·능력
  * → 좀비 폭탄 이동 → 좀비 공격(피해·돌진) → 산성액 피해 → 소생
  * - 발사를 좀비 이동보다 먼저 두는 이유: 플레이어가 화면에서 본 위치(직전 스냅숏)에 더 가까운 상태로 판정하기 위해서.
  * - 피해 판정을 좀비 이동 뒤에 두는 이유: 이번 틱에 실제로 닿은 결과를 바로 반영하기 위해서.
@@ -44,32 +44,33 @@ public final class World {
 	private static final double JUMP_LOOKAHEAD = 0.6;
 	private static final double JUMP_REACH = 0.95;
 
-	// 특수좀비 능력 수치(규칙서 docs/survival-spec.md 3장, 설명은 ZombieType의 description과 같다)
+	// 특수좀비 능력 수치(규칙서 docs/stage-spec.md 3장, 설명은 ZombieType의 description과 같다)
 	/** 러너: 이 주기마다 SPRINT_SECONDS 동안 SPRINT_FACTOR배 빠르게. 첫 달리기는 나온 뒤 SPRINT_FIRST초 */
-	static final double SPRINT_EVERY = 6.0;
-	static final double SPRINT_SECONDS = 2.5;
-	static final double SPRINT_FACTOR = 1.8;
+	static final double SPRINT_EVERY = 7.0;
+	static final double SPRINT_SECONDS = 2.0;
+	static final double SPRINT_FACTOR = 1.5;
 	static final double SPRINT_FIRST = 1.5;
 	/** 탱커: 이 주기마다 GUARD_SECONDS 동안 받는 피해가 TANK_GUARD_FACTOR배. 첫 방어는 나온 뒤 GUARD_EVERY초 */
-	static final double GUARD_EVERY = 10.0;
-	static final double GUARD_SECONDS = 4.0;
-	static final double TANK_GUARD_FACTOR = 0.4;
+	static final double GUARD_EVERY = 12.0;
+	static final double GUARD_SECONDS = 3.0;
+	static final double TANK_GUARD_FACTOR = 0.6;
 	/** 스피터: 이 거리 안에 보이는 사람에게 이 간격으로 좀비 폭탄 */
 	static final double SPIT_SIGHT = 6.0;
-	static final double SPIT_COOLDOWN = 2.5;
+	static final double SPIT_COOLDOWN = 3.5;
 	/** 비명: 이 거리 안에 사람이 보이면 SHOUT_SECONDS 동안 소리친다. DEAF_RADIUS 안의 사람은 DEAF_MIN~DEAF_MAX초 동안 소리가 막힌다 */
 	static final double SCREAM_SIGHT = 8.0;
-	static final double SCREAM_COOLDOWN = 12.0;
+	static final double SCREAM_COOLDOWN = 15.0;
 	static final double SHOUT_SECONDS = 0.8;
 	static final double DEAF_RADIUS = 9.0;
-	static final double DEAF_MIN = 5.0;
-	static final double DEAF_MAX = 7.0;
-	/** 돌격: 이 거리 안에 사람이 보이면 CHARGE_WINDUP 동안 움츠렸다가 CHARGE_SPEED로 최대 CHARGE_SECONDS 돌진. 맞은 사람은 바로 쓰러진다 */
+	static final double DEAF_MIN = 3.0;
+	static final double DEAF_MAX = 4.0;
+	/** 돌격: 이 거리 안에 사람이 보이면 CHARGE_WINDUP 동안 움츠렸다가 CHARGE_SPEED로 최대 CHARGE_SECONDS 돌진. 맞은 사람은 CHARGE_DAMAGE만큼 닳는다 */
 	static final double CHARGE_SIGHT = 10.0;
 	static final double CHARGE_WINDUP = 3.0;
-	static final double CHARGE_SECONDS = 1.2;
-	static final double CHARGE_SPEED = 9.0;
-	static final double CHARGE_COOLDOWN = 6.0;
+	static final double CHARGE_SECONDS = 1.0;
+	static final double CHARGE_SPEED = 8.0;
+	static final double CHARGE_COOLDOWN = 8.0;
+	static final int CHARGE_DAMAGE = 50;
 	static final double CHARGE_WALL_STUN = 1.5;
 
 	private final GameMap map;
@@ -84,7 +85,10 @@ public final class World {
 	private final SpatialGrid grid;
 	private final FlowFieldSteering steering;
 	private Difficulty difficulty = Difficulty.NORMAL;
-	private ZombieDirector director;
+	private WaveDirector waves;
+	private boolean exitOpen;
+	/** 이번 판에 열릴 탈출구 후보(맵의 exitZones 번호). 판마다 무작위로 정한다 */
+	private int exitIndex;
 	private int nextZombieId = 1;
 	private int nextItemId = 1;
 	private final double[] dir = new double[2];
@@ -112,18 +116,42 @@ public final class World {
 		this.random = random;
 		this.grid = new SpatialGrid(map.width(), map.height());
 		this.steering = new FlowFieldSteering(terrain);
-		this.director = new ZombieDirector(difficulty, random);
+		this.waves = new WaveDirector(difficulty, random);
+		this.exitIndex = random.nextInt(map.exitZones().size());
 	}
 
 	/** 난이도를 정하고 좀비 출현을 처음부터 다시 센다. 판을 시작할 때(clear 뒤) 부른다. */
 	public void setDifficulty(Difficulty difficulty) {
 		this.difficulty = difficulty;
-		this.director = new ZombieDirector(difficulty, random);
+		this.waves = new WaveDirector(difficulty, random);
 	}
 
-	/** 테스트용: 좀비 출현 담당 */
-	ZombieDirector director() {
-		return director;
+	public boolean isExitOpen() {
+		return exitOpen;
+	}
+
+	public int exitIndex() {
+		return exitIndex;
+	}
+
+	/** 테스트용: 열릴 탈출구 후보를 정한다. */
+	public void setExitIndex(int index) {
+		this.exitIndex = index;
+	}
+
+	public GameMap.ExitZone exitZone() {
+		return map.exitZones().get(exitIndex);
+	}
+
+	/** 지금 맵에 있는 그 종류 좀비 수 */
+	int aliveOfType(ZombieType type) {
+		int n = 0;
+		for (Zombie z : zombies) {
+			if (z.type == type && !z.dead) {
+				n++;
+			}
+		}
+		return n;
 	}
 
 	public Difficulty difficulty() {
@@ -224,15 +252,21 @@ public final class World {
 		return best;
 	}
 
-	/** 이번 판에 참가한 사람 수(쓰러진 사람은 살아날 수 있으므로 센다). 좀비 수 = 이 수 × 7 */
+	/** 아직 맵에 있는 사람 수(쓰러진 사람은 살아날 수 있으므로 세고, 탈출한 사람은 뺀다). 좀비 상한 = 이 수 × 40 */
 	int activeHumans() {
-		return humans.size();
+		int n = 0;
+		for (Human h : humans.values()) {
+			if (!h.escaped) {
+				n++;
+			}
+		}
+		return n;
 	}
 
 	/** (x, y)가 누군가의 화면 안에 들어오는가(카메라 범위 + 여유). 좀비 출현 위치를 고를 때 쓴다. */
 	boolean visibleToAnyHuman(double x, double y) {
 		for (Human h : humans.values()) {
-			if (Math.abs(h.x - x) <= Rules.VIEW_HALF_WIDTH && Math.abs(h.y - y) <= Rules.VIEW_HALF_HEIGHT) {
+			if (!h.escaped && Math.abs(h.x - x) <= Rules.VIEW_HALF_WIDTH && Math.abs(h.y - y) <= Rules.VIEW_HALF_HEIGHT) {
 				return true;
 			}
 		}
@@ -248,7 +282,9 @@ public final class World {
 		acids.clear();
 		events.clear();
 		terrain.clear();
-		director = new ZombieDirector(difficulty, random);
+		waves = new WaveDirector(difficulty, random);
+		exitOpen = false;
+		exitIndex = random.nextInt(map.exitZones().size());
 		nextZombieId = 1;
 		nextItemId = 1;
 		frameCount = 0;
@@ -444,7 +480,7 @@ public final class World {
 	/** 타일 (tx, ty)에 사람·좀비·아이템이 걸쳐 있지 않은가 */
 	private boolean tileClear(int tx, int ty) {
 		for (Human o : humans.values()) {
-			if (overlapsTile(o.x, o.y, Rules.PLAYER_RADIUS, tx, ty)) {
+			if (!o.escaped && overlapsTile(o.x, o.y, Rules.PLAYER_RADIUS, tx, ty)) {
 				return false;
 			}
 		}
@@ -484,9 +520,8 @@ public final class World {
 		return acids;
 	}
 
-	/** 웨이브는 없어졌다(스냅숏 호환용으로 늘 0) */
 	public int wave() {
-		return 0;
+		return waves.wave();
 	}
 
 	/**
@@ -554,10 +589,16 @@ public final class World {
 	/** @param time 라운드 시작 후 초 */
 	public void step(double time) {
 		moveHumans();
+		checkEscape();
 		pickupItems();
 		grid.rebuild(zombies);
 		fire(time);
-		director.update(time, this);
+		if (!exitOpen && time >= Rules.EXIT_OPEN_AT) {
+			exitOpen = true;
+			emit(GameEvent.exitOpened(exitIndex));
+			waves.startRush(time);
+		}
+		waves.update(time, this);
 		grid.rebuild(zombies);
 		steering.prepare(this);
 		moveZombies(time);
@@ -642,6 +683,9 @@ public final class World {
 	private void moveHumans() {
 		double step = Rules.PLAYER_SPEED * Rules.DT;
 		for (Human h : humans.values()) {
+			if (h.escaped) {
+				continue;
+			}
 			if (h.isTargetable()) {
 				if (h.jump) {
 					startJump(h);
@@ -1233,7 +1277,7 @@ public final class World {
 	}
 
 	/**
-	 * 특수좀비 능력(규칙서 docs/survival-spec.md 3장). 이번 틱에 걷지 않아야 하면 true.
+	 * 특수좀비 능력(규칙서 docs/stage-spec.md 3장). 이번 틱에 걷지 않아야 하면 true.
 	 * - 러너: 6초마다 2.5초 동안 1.8배 빠르게 달린다(걷기는 계속, moveZombie가 속도를 곱한다).
 	 * - 탱커: 10초마다 4초 동안 받는 피해가 0.4배(Zombie.takeDamage).
 	 * - 스피터: 6타일 안에 사람이 보이면 멈춰 서서 2.5초마다 좀비 폭탄을 쏜다.
@@ -1445,12 +1489,30 @@ public final class World {
 		}
 	}
 
+	/** 셔터가 열린 뒤 이번 판의 탈출구 타일에 발이 닿으면 탈출. 맵에서 빠지고 더는 공격받지 않는다. */
+	private void checkEscape() {
+		if (!exitOpen) {
+			return;
+		}
+		GameMap.ExitZone zone = exitZone();
+		for (Human h : humans.values()) {
+			if (h.isTargetable() && zone.contains((int) Math.floor(h.x), (int) Math.floor(h.y))) {
+				h.escaped = true;
+				h.mx = 0;
+				h.my = 0;
+				h.fire = false;
+				h.jump = false;
+				emit(GameEvent.escaped(h.playerId));
+			}
+		}
+	}
+
 	// ---------------------------------------------------------------- 피해·소생
 
 	/**
 	 * 좀비 공격: 인간(최대 8명)마다 주변 3×3 칸의 좀비만 본다. 원 두 개가 겹치면 체력 Rules.ZOMBIE_DAMAGE(33) 감소.
 	 * 맞은 뒤 1초는 다시 맞지 않는다(겹친 채로 순식간에 여러 번 맞지 않게).
-	 * 돌진 중인 돌격 좀비에 닿으면 무적 시간과 상관없이 바로 쓰러진다(소생 직후 2초만 버틴다).
+	 * 돌진 중인 돌격 좀비에 닿으면 무적 시간과 상관없이 CHARGE_DAMAGE(50)가 닳는다(소생 직후 2초만 버틴다. 1초 안에 돌진에 다시 맞지는 않는다).
 	 */
 	private void attackHumans(double time) {
 		double contact = Rules.PLAYER_RADIUS + Rules.ZOMBIE_RADIUS;
@@ -1459,8 +1521,9 @@ public final class World {
 				continue;
 			}
 			Zombie charger = touchingZombie(h, contact, true);
-			if (charger != null && time >= h.safeUntil) {
-				damage(h, h.hp, charger.id, time, true);
+			if (charger != null && time >= h.safeUntil && time >= h.chargeHitUntil) {
+				h.chargeHitUntil = time + Rules.HURT_INVULNERABLE_SECONDS;
+				damage(h, CHARGE_DAMAGE, charger.id, time, true);
 				continue;
 			}
 			if (time < h.hurtUntil) {
@@ -1529,7 +1592,7 @@ public final class World {
 	 */
 	private void updateRevives(double time) {
 		for (Human h : humans.values()) {
-			if (!h.dead) {
+			if (!h.dead || h.escaped) {
 				continue;
 			}
 			Human helper = null;

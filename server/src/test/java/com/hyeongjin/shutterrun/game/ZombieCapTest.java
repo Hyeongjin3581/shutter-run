@@ -6,7 +6,10 @@ import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
-/** 좀비 수와 부활(규칙서 docs/survival-spec.md 3장): 사람 한 명당 Rules.ZOMBIES_PER_PLAYER마리를 유지하고, 쓰러지면 10초 뒤 다시 나온다 */
+/**
+ * 좀비 수(규칙서 docs/stage-spec.md 2·3장): 동시에 사람 수 × Rules.ZOMBIES_PER_PLAYER(40)마리, 전체 Rules.MAX_ZOMBIES(150)까지.
+ * 넘는 만큼은 버리지 않고 자리가 날 때까지 기다린다. 탱커·돌격은 동시에 2마리까지.
+ */
 class ZombieCapTest {
 
 	private static final GameMap MAP = MapLoader.loadResource("maps/warehouse.json");
@@ -27,120 +30,93 @@ class ZombieCapTest {
 		return world;
 	}
 
-	private static double at(int tick) {
-		return Rules.PREP_SECONDS + tick * Rules.DT;
-	}
-
-	/** players명이 있는 판을 버티기 seconds초 동안 돌리며, 다 찰 때마다 좀비를 모두 쓰러뜨린다. [가장 많았던 수, 나온 좀비 수]를 돌려준다. */
-	private static int[] run(int players, double seconds) {
-		World world = world(players, Difficulty.VERY_HARD);
-		int cap = Rules.ZOMBIES_PER_PLAYER * players;
+	/** players명이 있는 판을 seconds초 돌린다(좀비는 쓰러뜨리지 않는다). 가장 많았던 수를 돌려준다. */
+	private static int most(World world, int cap, double seconds) {
 		int most = 0;
-		int maxId = 0;
 		for (int tick = 0; tick < seconds * Rules.TICK_RATE; tick++) {
-			world.step(at(tick));
+			world.step(tick * Rules.DT);
 			most = Math.max(most, world.zombies().size());
 			assertThat(world.zombies().size()).isLessThanOrEqualTo(cap);
-			for (Zombie z : world.zombies()) {
-				maxId = Math.max(maxId, z.id());
-			}
-			if (world.zombies().size() == cap) {
-				for (Zombie z : world.zombies()) {
-					z.dead = true; // 다음 틱에 치워진다 → 10초 뒤 그만큼 다시 나와야 한다
-				}
-			}
 		}
-		return new int[] { most, maxId };
+		return most;
 	}
 
 	@Test
-	void 혼자면_좀비가_동시에_일곱_마리를_넘지_않고_쓰러뜨리면_다시_나온다() {
-		int[] r = run(1, 35);
-
-		assertThat(r[0]).isEqualTo(Rules.ZOMBIES_PER_PLAYER); // 목표 수까지는 찬다
-		assertThat(r[1]).isGreaterThan(Rules.ZOMBIES_PER_PLAYER * 2); // 쓰러진 만큼 계속 나왔다
-	}
-
-	@Test
-	void 좀비_수는_플레이어_수에_비례한다() {
-		int[] r = run(3, 35);
-
-		assertThat(r[0]).isEqualTo(Rules.ZOMBIES_PER_PLAYER * 3);
-		assertThat(r[1]).isGreaterThan(Rules.ZOMBIES_PER_PLAYER * 3);
-	}
-
-	@Test
-	void 좀비가_쓰러지면_10초_뒤에_한_마리가_다시_나온다() {
-		World world = world(1, Difficulty.NORMAL);
-		int tick = 0;
-		for (; tick < 3 * Rules.TICK_RATE; tick++) {
-			world.step(at(tick));
+	void 상한은_한_명에_40마리이고_전체_150마리다() {
+		assertThat(Rules.ZOMBIES_PER_PLAYER).isEqualTo(40);
+		assertThat(Rules.MAX_ZOMBIES).isEqualTo(150);
+		for (Difficulty d : Difficulty.values()) {
+			assertThat(d.maxZombies()).isEqualTo(Rules.MAX_ZOMBIES);
 		}
-		assertThat(world.zombies()).hasSize(Rules.ZOMBIES_PER_PLAYER);
-		assertThat(world.director().waitingRespawns()).isZero();
+	}
+
+	@Test
+	void 혼자면_좀비가_동시에_40마리를_넘지_않고_쓰러뜨리면_기다리던_좀비가_이어서_나온다() {
+		World world = world(1, Difficulty.VERY_HARD); // 웨이브가 가장 크고 잦다
+		int cap = Rules.ZOMBIES_PER_PLAYER;
+
+		// 웨이브 5 + 10 + 15 + 20 = 50마리 → 40마리에서 멈춘다
+		assertThat(most(world, cap, 45)).isEqualTo(cap);
 		int lastId = world.zombies().stream().mapToInt(Zombie::id).max().orElseThrow();
 
-		world.zombies().get(0).dead = true; // 이번 틱에 쓰러졌다
-		int killedTick = tick;
-		int respawnTick = killedTick + (int) Math.round(Rules.RESPAWN_SECONDS * Rules.TICK_RATE);
-		for (; tick < respawnTick; tick++) {
-			world.step(at(tick));
-			assertThat(world.zombies()).as("tick %d", tick).hasSize(Rules.ZOMBIES_PER_PLAYER - 1);
-			assertThat(world.director().waitingRespawns()).isEqualTo(1);
+		// 열 마리를 쓰러뜨리면 기다리던 좀비가 그 자리를 채운다
+		for (int i = 0; i < 10; i++) {
+			world.zombies().get(i).dead = true;
 		}
-		// 10초가 된 틱(자리를 못 찾으면 다음 틱에 다시 시도하므로 몇 틱의 여유를 둔다)
-		for (int i = 0; i < 5 && world.zombies().size() < Rules.ZOMBIES_PER_PLAYER; i++, tick++) {
-			world.step(at(tick));
+		for (int tick = 0; tick < 40; tick++) {
+			world.step(45 + tick * Rules.DT);
 		}
-		assertThat(world.zombies()).hasSize(Rules.ZOMBIES_PER_PLAYER);
-		assertThat(world.director().waitingRespawns()).isZero();
-		assertThat(world.zombies().stream().mapToInt(Zombie::id).max().orElseThrow()).isGreaterThan(lastId); // 새 좀비
+		assertThat(world.zombies()).hasSize(cap);
+		assertThat(world.zombies().stream().mapToInt(Zombie::id).max().orElseThrow()).isGreaterThan(lastId);
 	}
 
 	@Test
-	void 탱커와_돌격_좀비는_동시에_사람_수까지만_나온다() {
-		World world = world(1, Difficulty.NORMAL);
-		// 이미 한 마리씩 있다 → 새로 뽑힌 탱커·돌격은 일반 좀비로 바뀐다
-		Zombie tank = world.placeZombie(20.5, 2.5, 0, ZombieType.TANK);
-		Zombie charger = world.placeZombie(21.5, 2.5, 0, ZombieType.CHARGER);
-		int spawned = 0;
-		int lastId = charger.id();
-		for (int tick = 0; tick < 300 * Rules.TICK_RATE; tick++) {
-			world.step(at(tick));
-			long tanks = world.zombies().stream().filter(z -> z.type() == ZombieType.TANK).count();
-			long chargers = world.zombies().stream().filter(z -> z.type() == ZombieType.CHARGER).count();
-			assertThat(tanks).isEqualTo(1);
-			assertThat(chargers).isEqualTo(1);
+	void 네_명이면_전체_상한_150마리에서_멈춘다() {
+		World world = world(4, Difficulty.VERY_HARD);
+
+		// 웨이브 20 + 40 + 60 + 80 = 200마리 → 150마리에서 멈춘다(4 × 40 = 160이 아니라)
+		assertThat(most(world, Rules.MAX_ZOMBIES, 45)).isEqualTo(Rules.MAX_ZOMBIES);
+	}
+
+	@Test
+	void 사람이_탈출하면_남은_사람_수로_상한을_센다() {
+		World world = world(2, Difficulty.NORMAL);
+		assertThat(world.activeHumans()).isEqualTo(2);
+
+		world.human(2).escaped = true;
+
+		assertThat(world.activeHumans()).isEqualTo(1);
+	}
+
+	@Test
+	void 탱커와_돌격_좀비는_동시에_두_마리까지만_나온다() {
+		assertThat(ZombieType.TANK.maxAlive()).isEqualTo(2);
+		assertThat(ZombieType.CHARGER.maxAlive()).isEqualTo(2);
+		assertThat(ZombieType.RUNNER.maxAlive()).isEqualTo(Integer.MAX_VALUE);
+
+		World world = world(4, Difficulty.VERY_HARD);
+		// 이미 두 마리씩 있다 → 새로 뽑힌 탱커·돌격은 일반 좀비로 바뀐다
+		for (int i = 0; i < 2; i++) {
+			world.placeZombie(20.5 + i, 2.5, 0, ZombieType.TANK);
+			world.placeZombie(20.5 + i, 3.5, 0, ZombieType.CHARGER);
+		}
+		int specials = 0;
+		int lastId = world.zombies().stream().mapToInt(Zombie::id).max().orElseThrow();
+		for (int tick = 0; tick < 140 * Rules.TICK_RATE; tick++) {
+			world.step(tick * Rules.DT);
+			assertThat(world.aliveOfType(ZombieType.TANK)).isEqualTo(2);
+			assertThat(world.aliveOfType(ZombieType.CHARGER)).isEqualTo(2);
 			for (Zombie z : world.zombies()) {
 				if (z.id() > lastId) {
 					lastId = z.id();
-					spawned++;
-				}
-			}
-			if (world.zombies().size() == Rules.ZOMBIES_PER_PLAYER) {
-				for (Zombie z : world.zombies()) {
-					if (z != tank && z != charger) {
-						z.dead = true;
+					if (!z.type().plain()) {
+						specials++;
 					}
+					z.dead = true; // 새로 나온 좀비는 바로 치운다(상한에 걸리지 않게)
 				}
 			}
 		}
-		assertThat(spawned).isGreaterThan(100); // 탱커·돌격이 여러 번 뽑혔을 만큼 충분히 많이 나왔다
-		assertThat(ZombieType.TANK.maxAlive(3)).isEqualTo(3);
-		assertThat(ZombieType.CHARGER.maxAlive(8)).isEqualTo(8);
-		assertThat(ZombieType.NORMAL.maxAlive(1)).isEqualTo(Integer.MAX_VALUE);
-	}
-
-	@Test
-	void 사람이_나가면_좀비_목표_수도_줄어든다() {
-		World world = world(2, Difficulty.NORMAL);
-		for (int tick = 0; tick < 3 * Rules.TICK_RATE; tick++) {
-			world.step(at(tick));
-		}
-		assertThat(world.zombies()).hasSize(Rules.ZOMBIES_PER_PLAYER * 2);
-		assertThat(ZombieDirector.target(world)).isEqualTo(Rules.ZOMBIES_PER_PLAYER * 2);
-
-		world.remove(2);
-		assertThat(ZombieDirector.target(world)).isEqualTo(Rules.ZOMBIES_PER_PLAYER);
+		assertThat(world.wave()).isGreaterThanOrEqualTo(5); // 탱커(4웨이브)·돌격(5웨이브)이 뽑힐 수 있는 때까지 돌렸다
+		assertThat(specials).isGreaterThan(50);
 	}
 }

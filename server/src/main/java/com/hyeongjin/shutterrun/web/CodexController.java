@@ -31,10 +31,10 @@ public class CodexController {
 	/**
 	 * credits: 처치하면 팀원 모두가 받는 크레딧(모든 좀비 같음), hp: 보통 난이도 체력, damage: 접촉 피해(모든 종류 33),
 	 * speed: 기본 속도에 곱하는 배수(일반 1.0),
-	 * weight: 새 좀비를 뽑을 때의 비중(합 100). firstWave는 웨이브가 없어져 늘 0이다(화면 호환용).
+	 * firstWave: 이 웨이브부터 나온다.
 	 */
 	public record ZombieEntry(String id, int code, String label, String description, int hp, double speed,
-			int damage, double knockbackTaken, int credits, int firstWave, double dropFactor, int weight) {
+			int damage, double knockbackTaken, int credits, int firstWave, double dropFactor) {
 	}
 
 	/**
@@ -58,7 +58,7 @@ public class CodexController {
 	public Codex codex() {
 		List<ZombieEntry> zombies = Arrays.stream(ZombieType.values())
 				.map(t -> new ZombieEntry(t.name(), t.ordinal(), t.label(), t.description(), t.hp(), t.speedFactor(),
-						t.damage(), t.knockbackTaken(), Rules.CREDITS_PER_KILL, 0, t.dropFactor(), t.weight()))
+						t.damage(), t.knockbackTaken(), Rules.CREDITS_PER_KILL, t.firstWave(), t.dropFactor()))
 				.toList();
 		List<MapEntry> maps = roomManager.maps().stream()
 				.map(m -> new MapEntry(m.id(), m.name(), m.description(), m.width(), m.height(), m.rows(),

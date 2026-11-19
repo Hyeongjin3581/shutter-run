@@ -14,7 +14,7 @@ public final class Zombie extends Body {
 	double stunUntil;
 	boolean dead;
 
-	// 특수좀비 능력(규칙서 docs/survival-spec.md 3장)
+	// 특수좀비 능력(규칙서 docs/stage-spec.md 3장)
 	/** 다음에 능력을 쓸 수 있는 시각. 0이면 아직 한 번도 정하지 않았다(첫 틱에 종류별로 정한다) */
 	double actionAt;
 	/** 러너: 빠르게 달리는 상태가 끝나는 시각 */

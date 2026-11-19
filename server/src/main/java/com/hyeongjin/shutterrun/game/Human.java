@@ -48,6 +48,9 @@ public final class Human extends Body {
 	int barricades;
 
 	boolean dead;
+	boolean escaped;
+	/** 돌진에 다시 맞을 수 있는 시각(한 번의 돌진에 여러 번 맞지 않게) */
+	double chargeHitUntil;
 	/** 쓰러진 뒤 동료가 곁에 머문 시간(초). REVIVE_SECONDS가 되면 살아난다. */
 	double reviveProgress;
 
@@ -101,9 +104,13 @@ public final class Human extends Body {
 		reserve[g.ordinal()] = g.reserve();
 	}
 
-	/** 좀비가 쫓고 공격할 대상인가. 쓰러졌으면 빠진다. */
+	/** 좀비가 쫓고 공격할 대상인가. 쓰러졌거나 탈출했으면 빠진다. */
 	public boolean isTargetable() {
-		return !dead;
+		return !dead && !escaped;
+	}
+
+	public boolean isEscaped() {
+		return escaped;
 	}
 
 	public boolean isReloading() {
