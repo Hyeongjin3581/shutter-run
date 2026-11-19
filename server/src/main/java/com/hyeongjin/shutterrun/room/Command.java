@@ -30,11 +30,11 @@ public sealed interface Command {
 
 	/** 입력. 값 검증은 World.setInput에서 한다. */
 	record Input(ClientConnection conn, long seq, double mx, double my, double aim, boolean fire, double viewTime,
-			double aimDist) implements Command {
+			double aimDist, boolean jump) implements Command {
 
-		/** 보던 시각·조준 거리 없이 판정하는 입력. 테스트용 */
+		/** 보던 시각·조준 거리·점프 없이 판정하는 입력. 테스트용 */
 		public Input(ClientConnection conn, long seq, double mx, double my, double aim, boolean fire) {
-			this(conn, seq, mx, my, aim, fire, Double.NaN, Double.NaN);
+			this(conn, seq, mx, my, aim, fire, Double.NaN, Double.NaN, false);
 		}
 	}
 

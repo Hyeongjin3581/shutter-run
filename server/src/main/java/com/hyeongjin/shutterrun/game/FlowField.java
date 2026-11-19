@@ -82,7 +82,8 @@ public final class FlowField {
 			for (int d = 0; d < 8; d++) {
 				int nx = cx + DX[d];
 				int ny = cy + DY[d];
-				if (!canStep(cx, cy, nx, ny)) {
+				// 사람 쪽에서 퍼져 나가므로 좀비가 걷는 방향은 반대다: "이웃 칸 → 지금 칸"으로 갈 수 있어야 한다
+				if (solid.isWall(nx, ny) || !canStep(nx, ny, cx, cy)) {
 					continue;
 				}
 				int n = ny * w + nx;
@@ -95,8 +96,9 @@ public final class FlowField {
 	}
 
 	/**
-	 * (cx, cy)에서 이웃 (nx, ny)로 한 걸음 갈 수 있는가. 대각선은 양옆이 모두 비어 있어야 한다.
-	 * 층이 있는 맵에서는 1층과 2층 사이를 계단으로만 오갈 수 있다(GameMap.canPass).
+	 * (cx, cy)에서 이웃 (nx, ny)로 한 걸음 갈 수 있는가(방향이 있다). 대각선은 양옆이 모두 비어 있어야 한다.
+	 * 높이가 있는 맵에서는 0.9까지만 뛰어오를 수 있고 내려가는 것은 자유다(GameMap.canMove).
+	 * 그래서 낮은 상자·계단으로는 올라가고, 2층 가장자리에서는 내려가기만 한다.
 	 */
 	public boolean canStep(int cx, int cy, int nx, int ny) {
 		if (solid.isWall(nx, ny)) {
@@ -105,7 +107,7 @@ public final class FlowField {
 		if (nx != cx && ny != cy && (solid.isWall(nx, cy) || solid.isWall(cx, ny))) {
 			return false;
 		}
-		return map.canPass(cx, cy, nx, ny);
+		return map.canMove(cx, cy, nx, ny);
 	}
 
 	public int distAt(int tx, int ty) {

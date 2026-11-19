@@ -15,7 +15,8 @@ export type ClientMsg =
   | { t: 'start' }
   /** vt: 이 입력을 보낼 때 화면이 그리던 라운드 시각. 서버가 이 시각의 좀비 위치로 명중을 판정한다(지연 보정) */
   /** ad: 조준점까지 거리(타일). 바리케이드 칸을 직접 겨누고 쏘면 그 바리케이드가 깎인다 */
-  | { t: 'in'; seq: number; mx: number; my: number; aim: number; fire: boolean; vt?: number; ad?: number }
+  /** j: 스페이스를 누르고 있는가(없으면 false). 누르고 있으면 땅에 닿을 때마다 뛴다(docs/heights-spec.md 4장) */
+  | { t: 'in'; seq: number; mx: number; my: number; aim: number; fire: boolean; vt?: number; ad?: number; j?: boolean }
   | { t: 'gun'; gun: GunId }
   | { t: 'reload' }
   | { t: 'difficulty'; level: DifficultyId }
@@ -42,8 +43,9 @@ export interface MapView {
   h: number;
   rows: string[];
   /**
-   * 층(없거나 null이면 전부 1층). rows와 같은 크기의 문자열 배열: '0' = 1층(땅), '1' = 2층, 's' = 계단. 벽 칸의 값은 무시.
-   * 1층과 2층은 계단으로만 오가고, 2층에서는 1층을 쏠 수 있지만 1층에서는 2층 칸이 탄을 막는다(판정은 서버).
+   * 층(없거나 null이면 전부 1층). rows와 같은 크기의 문자열 배열:
+   * '0' = 1층(높이 0), '1' = 2층(1.6), 's' = 계단(경사면), 'b' = 낮은 상자(0.8, 올라설 수 있음). 벽 칸의 값은 무시.
+   * 높이·점프 규칙은 docs/heights-spec.md(화면은 game/heights.ts·predictor.ts가 서버와 같은 계산을 한다).
    */
   levels?: string[] | null;
   /** 탈출구 후보 [x, y, w, h]. 셔터가 열릴 때 이 중 하나(snap.ex)가 공개된다. */
@@ -121,6 +123,12 @@ export interface SnapPlayer {
   w: number;
   /** 쓰러진 사람의 소생 진행(0~100) */
   rv: number;
+  /** 발 높이(타일, 소수 둘째 자리). 뛰거나 2층·상자 위에 있으면 0보다 크다 */
+  z?: number;
+  /** 수직 속도(위가 +) */
+  vz?: number;
+  /** 땅에 서 있으면 1, 공중이면 0 */
+  gr?: number;
 }
 
 export interface Snap {
@@ -135,7 +143,7 @@ export interface Snap {
   /** 방장이 일시정지했으면 true */
   pa: boolean;
   p: SnapPlayer[];
-  /** 좀비: [id, x, y, 종류, 상태, ...] (상태 비트: 1 비명으로 빨라짐, 2 돌진 준비, 4 돌진 중) */
+  /** 좀비: 한 마리에 6개 [id, x, y, 종류, 상태, z, ...] (상태 비트: 1 비명으로 빨라짐, 2 돌진 준비, 4 돌진 중. z = 발 높이) */
   z: number[];
   /** 아이템: [id, x, y, 종류, ...] (종류 = rules.items 순서) */
   it: number[];

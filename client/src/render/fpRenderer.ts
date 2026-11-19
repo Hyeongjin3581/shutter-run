@@ -3,9 +3,10 @@
  *
  * 좌표: 맵의 (x, y)타일 → three의 (X, Z), 위쪽이 Y. 1타일 = 1.
  * - 벽: 높이 WALL_H의 면(바닥과 맞닿은 쪽만 만든다)
- * - 바닥: 칸마다 사각형 하나. 1층은 높이 0, 2층은 UPPER_H, 계단은 낮은 끝에서 높은 끝으로 기운 경사면
- * - 높이가 다른 칸이 벽 없이 맞닿은 곳: 그 사이를 잇는 세로 면(2층의 옆면) + 2층 가장자리의 난간
- * - 좀비·사람·아이템: 카메라를 향해 서는 판(빌보드). 손전등 빛을 받도록 Lambert 재질을 쓴다
+ * - 바닥: 칸마다 사각형 하나. 1층은 높이 0, 2층은 1.6, 계단은 낮은 끝에서 높은 끝으로 기운 경사면, 낮은 상자('b')는 높이 0.8의 상자
+ *   (높이는 game/heights.ts — 서버·예측기와 같은 계산)
+ * - 높이가 다른 칸이 벽 없이 맞닿은 곳: 그 사이를 잇는 세로 면(2층·상자의 옆면) + 2층 가장자리(걸어서는 못 내려가는 턱)의 난간
+ * - 좀비·사람·아이템: 카메라를 향해 서는 판(빌보드). 손전등 빛을 받도록 Lambert 재질을 쓴다. 높이는 스냅숏의 z(뛰면 떠오른다)
  * - 손전등: 카메라에 붙은 스포트라이트 + 발밑을 밝히는 약한 점광원. 멀리는 안개로 어둡게
  *
  * 그림: 1인칭용 좀비 그림이 오기 전까지는 코드로 그린 임시 실루엣을 쓴다(public/assets/art/fp/z1.png … 이 있으면 그것을 쓴다).
@@ -14,13 +15,13 @@
 import * as THREE from 'three';
 import type { ViewItem, ViewPlayer, ViewZombie } from '../game/snapshotBuffer';
 import type { MapView } from '../net/protocol';
-import { buildLift } from './levels';
+import { BOX_H, Heights, KIND_BOX, KIND_STAIRS, KIND_UPPER } from '../game/heights';
+import { LEDGE_DROP } from '../game/predictor';
 import { ZOMBIE_STYLES } from './renderer';
 
-/** 눈높이, 벽 높이, 2층 바닥 높이(타일) */
+/** 눈높이, 벽 높이(타일). 바닥 높이(2층 1.6, 낮은 상자 0.8, 계단 경사)는 game/heights.ts — 서버와 같은 값 */
 const EYE = 1.45;
 const WALL_H = 5;
-const UPPER_H = 1.6;
 const RAIL_H = 0.55;
 /** 화물 상자(홀 안의 작은 벽 덩어리) 높이. 눈높이보다 높아야 '넘겨다보이는데 총알은 막히는' 일이 없다 */
 const CRATE_H = 1.75;
@@ -57,14 +58,6 @@ const LIGHT: Record<string, { reach: number; angle: number; fog: number; ambient
 /** 임시 좀비 실루엣의 옷 색(서버 ZombieType 순서: 일반·러너·탱커·부머·스피터·비명·돌격) */
 const ZOMBIE_TINT = ['#5b6f8f', '#4a4f57', '#6b6f78', '#5f7a3c', '#6d4c8a', '#9aa0a6', '#8a4b3c'];
 
-interface Stair {
-  /** 오르는 방향(dx, dy) */
-  ux: number;
-  uy: number;
-  low: number;
-  high: number;
-}
-
 interface ZombieNode {
   mesh: THREE.Mesh;
   type: number;
@@ -87,9 +80,8 @@ export class FpRenderer {
 
   private map: MapView | null = null;
   private mapGroup: THREE.Group | null = null;
-  /** 칸마다 네 모서리 높이(왼위, 오른위, 오른아래, 왼아래). 벽은 NaN */
-  private corner: Float32Array = new Float32Array(0);
-  private stairs = new Map<number, Stair>();
+  /** 바닥 높이(서버와 같은 계산) */
+  private heights: Heights | null = null;
 
   private readonly plane = new THREE.PlaneGeometry(1, 1);
   private readonly zombieMats: THREE.MeshLambertMaterial[] = [];
@@ -193,102 +185,23 @@ export class FpRenderer {
         if (o instanceof THREE.Mesh) o.geometry.dispose();
       });
     }
-    this.buildHeights(map);
+    this.heights = new Heights(map);
     this.mapGroup = this.buildMap(map);
     this.scene.add(this.mapGroup);
     this.clearEntities();
   }
 
-  /** 칸의 네 모서리 높이와 계단 정보를 만든다 */
-  private buildHeights(map: MapView): void {
-    const w = map.w;
-    const n = w * map.h;
-    const lift = buildLift(map);
-    this.corner = new Float32Array(n * 4).fill(NaN);
-    this.stairs.clear();
-    const open = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < map.h && map.rows[y][x] !== '#';
-    const kind = (x: number, y: number) => (open(x, y) ? (map.levels?.[y]?.[x] ?? '0') : '#');
-    const L = (x: number, y: number) => (lift ? lift[y * w + x] : 0);
-    for (let y = 0; y < map.h; y++) {
-      for (let x = 0; x < w; x++) {
-        if (!open(x, y)) continue;
-        const i = y * w + x;
-        const k = kind(x, y);
-        if (k !== 's' || !lift) {
-          const hgt = k === '1' ? UPPER_H : 0;
-          this.corner.fill(hgt, i * 4, i * 4 + 4);
-          continue;
-        }
-        // 계단: 더 높은 이웃 쪽이 오르는 방향
-        const v = L(x, y);
-        let ux = 0;
-        let uy = -1;
-        let hi = -1;
-        let lo = 2;
-        let lux = 0;
-        let luy = 1;
-        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-          if (!open(x + dx, y + dy)) continue;
-          const nv = L(x + dx, y + dy);
-          if (nv > v && nv > hi) {
-            hi = nv;
-            ux = dx;
-            uy = dy;
-          }
-          if (nv < v && nv < lo) {
-            lo = nv;
-            lux = dx;
-            luy = dy;
-          }
-        }
-        if (hi < 0) {
-          // 높은 이웃이 없으면 낮은 이웃의 반대쪽으로 오른다
-          ux = -lux;
-          uy = -luy;
-        }
-        const hiKind = hi >= 0 ? kind(x + ux, y + uy) : '#';
-        const loKind = lo <= 1 ? kind(x - ux, y - uy) : '#';
-        // 끝 높이: 이웃이 계단이면 두 칸 값의 가운데, 층이면 그 층 높이
-        const high = (hi < 0 ? v : hiKind === 's' ? (v + hi) / 2 : hi) * UPPER_H;
-        const lowN = open(x - ux, y - uy) ? L(x - ux, y - uy) : v;
-        const low = (loKind === 's' ? (v + lowN) / 2 : loKind === '#' ? v : lowN) * UPPER_H;
-        this.stairs.set(i, { ux, uy, low, high });
-        // 모서리: 왼위(0), 오른위(1), 오른아래(2), 왼아래(3)
-        const at = (cx: number, cy: number) => {
-          const t = ux !== 0 ? (ux > 0 ? cx : 1 - cx) : uy > 0 ? cy : 1 - cy;
-          return low + (high - low) * t;
-        };
-        this.corner[i * 4] = at(0, 0);
-        this.corner[i * 4 + 1] = at(1, 0);
-        this.corner[i * 4 + 2] = at(1, 1);
-        this.corner[i * 4 + 3] = at(0, 1);
-      }
-    }
-  }
-
-  /** (x, y)의 바닥 높이 */
+  /** (x, y)의 바닥 높이(서버와 같은 계산 — game/heights.ts) */
   heightAt(x: number, y: number): number {
-    const map = this.map;
-    if (!map) return 0;
-    const tx = Math.floor(x);
-    const ty = Math.floor(y);
-    if (tx < 0 || ty < 0 || tx >= map.w || ty >= map.h) return 0;
-    const i = ty * map.w + tx;
-    const c0 = this.corner[i * 4];
-    if (Number.isNaN(c0)) return 0;
-    const st = this.stairs.get(i);
-    if (!st) return c0;
-    const fx = x - tx;
-    const fy = y - ty;
-    const t = st.ux !== 0 ? (st.ux > 0 ? fx : 1 - fx) : st.uy > 0 ? fy : 1 - fy;
-    return st.low + (st.high - st.low) * t;
+    return this.heights ? this.heights.floorAt(x, y) : 0;
   }
 
   private buildMap(map: MapView): THREE.Group {
     const group = new THREE.Group();
     const w = map.w;
     const open = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < map.h && map.rows[y][x] !== '#';
-    const cornerOf = (x: number, y: number, k: number) => this.corner[(y * w + x) * 4 + k];
+    const hs = this.heights!;
+    const cornerOf = (x: number, y: number, k: number) => hs.corner(x, y, k);
 
     const crateTile = findCrates(map);
     const isCrate = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < map.h && crateTile[y * w + x] === 1;
@@ -309,14 +222,18 @@ export class FpRenderer {
     for (let y = 0; y < map.h; y++) {
       for (let x = 0; x < w; x++) {
         if (!open(x, y)) continue;
-        const i = y * w + x;
+        const kind = hs.kindAt(x, y);
         const h0 = cornerOf(x, y, 0);
         const h1 = cornerOf(x, y, 1);
         const h2 = cornerOf(x, y, 2);
         const h3 = cornerOf(x, y, 3);
-        const target = this.stairs.has(i) ? stair : h0 > 0 ? upper : floor;
-        // 바닥(위를 보게): 왼위 → 왼아래 → 오른아래 → 오른위
-        target.quad([x, h0, y], [x, h3, y + 1], [x + 1, h2, y + 1], [x + 1, h1, y], x, y, x + 1, y + 1);
+        // 바닥(위를 보게): 왼위 → 왼아래 → 오른아래 → 오른위. 낮은 상자는 윗면에 상자 무늬 한 장
+        if (kind === KIND_BOX) {
+          crate.quad([x, h0, y], [x, h3, y + 1], [x + 1, h2, y + 1], [x + 1, h1, y], 0, 0, 1, 1);
+        } else {
+          const target = kind === KIND_STAIRS ? stair : kind === KIND_UPPER ? upper : floor;
+          target.quad([x, h0, y], [x, h3, y + 1], [x + 1, h2, y + 1], [x + 1, h1, y], x, y, x + 1, y + 1);
+        }
 
         // 네 방향: 벽이면 벽면, 높이가 다른 칸이면 옆면(+ 난간)
         // 각 변: [이웃 dx, dy, 내 모서리 a, b, 이웃 모서리 a', b', 변의 두 점]
@@ -344,9 +261,12 @@ export class FpRenderer {
           const ob = cornerOf(x + dx, y + dy, nb);
           // 내가 더 높은 쪽일 때만 옆면을 만든다(양쪽에서 두 번 만들지 않게)
           if (ha > oa + 1e-3 || hb > ob + 1e-3) {
-            face.quad([p[0], ha, p[1]], [p[0], oa, p[1]], [q[0], ob, q[1]], [q[0], hb, q[1]], 0, 0, 1, Math.max(ha - oa, hb - ob));
-            // 2층(평평한 칸)의 가장자리에는 난간
-            if (!this.stairs.has(i) && !this.stairs.has((y + dy) * w + x + dx)) {
+            const drop = Math.max(ha - oa, hb - ob);
+            // 낮은 상자의 옆면은 상자 무늬, 그 밖(2층·계단)의 옆면은 돌담
+            if (kind === KIND_BOX) crate.quad([p[0], ha, p[1]], [p[0], oa, p[1]], [q[0], ob, q[1]], [q[0], hb, q[1]], 0, 0, 1, drop / BOX_H);
+            else face.quad([p[0], ha, p[1]], [p[0], oa, p[1]], [q[0], ob, q[1]], [q[0], hb, q[1]], 0, 0, 1, drop);
+            // 난간: 2층(높이 1.6) 가장자리 가운데 걸어서는 못 내려가는 턱(LEDGE_DROP 초과)에만. 상자 쪽(0.8 차이)은 그냥 내려설 수 있으므로 없다
+            if (kind === KIND_UPPER && hs.kindAt(x + dx, y + dy) !== KIND_STAIRS && Math.min(ha - oa, hb - ob) > LEDGE_DROP) {
               rail.quad([p[0], ha + RAIL_H, p[1]], [p[0], ha, p[1]], [q[0], hb, q[1]], [q[0], hb + RAIL_H, q[1]], 0, 0, 2, 1);
             }
           }
@@ -382,7 +302,8 @@ export class FpRenderer {
 
   /** 총을 쐈다: 궤적 한 줄. 내가 쏜 것이면 총구 불빛과 반동도 */
   addShot(x1: number, y1: number, x2: number, y2: number, now: number, mine: boolean): void {
-    const h1 = this.heightAt(x1, y1) + EYE - 0.25;
+    // 내가 쏜 탄은 지금 내 눈높이(뛰는 중이면 그 높이)에서, 남이 쏜 탄은 그 자리의 바닥 기준으로
+    const h1 = (mine ? this.eyeGround : this.heightAt(x1, y1)) + EYE - 0.25;
     const h2 = this.heightAt(x2, y2) + 0.9;
     const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(x1, h1, y1), new THREE.Vector3(x2, h2, y2)]);
     const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: 0xffe0a0, transparent: true, opacity: 0.85, fog: false }));
@@ -451,11 +372,11 @@ export class FpRenderer {
   }
 
   /**
-   * @param eye 내 눈의 위치(예측한 내 캐릭터, 관전 중이면 따라가는 사람)
+   * @param eye 내 위치(예측한 내 캐릭터, 관전 중이면 따라가는 사람). z = 발 높이(없으면 그 자리의 바닥) — 눈은 z + EYE
    * @param yaw 바라보는 방향(맵 각도: 0이 +x, 시계 방향이 +)
    * @param pitch 위아래(라디안, 위가 +). 보기만 바뀌고 사격 판정에는 쓰이지 않는다
    */
-  draw(f: FpFrame, eye: { x: number; y: number }, yaw: number, pitch: number): void {
+  draw(f: FpFrame, eye: { x: number; y: number; z?: number }, yaw: number, pitch: number): void {
     if (!this.map) return;
     const rect = this.canvas.getBoundingClientRect();
     if (Math.abs(rect.width - this.cssW) > 1 || Math.abs(rect.height - this.cssH) > 1) this.resize();
@@ -467,11 +388,12 @@ export class FpRenderer {
     this.torch.angle = light.angle;
 
     // 카메라: 맵 각도 yaw → three의 Y축 회전(기본은 -Z를 봄. +X를 보려면 -90도)
-    // 눈높이는 바닥 높이를 부드럽게 따라간다(계단·턱에서 화면이 뚝 끊기지 않게)
-    const ground = this.heightAt(eye.x, eye.y);
+    // 눈높이는 발 높이를 부드럽게 따라간다(계단·턱에서 화면이 뚝 끊기지 않게)
+    const ground = eye.z ?? this.heightAt(eye.x, eye.y);
     const dtSec = Math.min(0.1, Math.max(0, (now - this.lastDrawAt) / 1000));
     this.lastDrawAt = now;
-    this.eyeGround = Math.abs(ground - this.eyeGround) > 2.5 ? ground : this.eyeGround + (ground - this.eyeGround) * Math.min(1, dtSec * 14);
+    // 발 높이(z)는 이미 프레임마다 이어지는 값이라, 뛰는 느낌이 무뎌지지 않게 빠르게 따라간다(서버 보정으로 튀는 것만 눌러 준다)
+    this.eyeGround = Math.abs(ground - this.eyeGround) > 2.5 ? ground : this.eyeGround + (ground - this.eyeGround) * Math.min(1, dtSec * 24);
     this.camera.position.set(eye.x, this.eyeGround + EYE, eye.y);
     this.camera.rotation.set(pitch, -yaw - Math.PI / 2, 0);
     this.muzzle.intensity = now < this.muzzleUntil ? 26 : 0;
@@ -516,7 +438,7 @@ export class FpRenderer {
       const m = node.mesh;
       m.material = now < node.flashUntil ? this.zombieFlashMats[z.type] : this.zombieMats[z.type];
       m.scale.set(wid, hgt, 1);
-      m.position.set(z.x, this.heightAt(z.x, z.y) + hgt / 2 + Math.abs(Math.sin(node.phase)) * 0.05, z.y);
+      m.position.set(z.x, (z.z ?? this.heightAt(z.x, z.y)) + hgt / 2 + Math.abs(Math.sin(node.phase)) * 0.05, z.y);
       m.rotation.set(0, face, Math.sin(node.phase) * 0.06);
     }
     for (const [id, node] of this.zombies) {
@@ -544,7 +466,7 @@ export class FpRenderer {
         node = { mesh, skin, label, name };
         this.players.set(p.id, node);
       }
-      const base = this.heightAt(p.x, p.y);
+      const base = p.z ?? this.heightAt(p.x, p.y);
       const down = p.s === 'I';
       const hgt = down ? 0.75 : 1.7;
       const wid = 1.7 * this.playerMat(skin).aspect;

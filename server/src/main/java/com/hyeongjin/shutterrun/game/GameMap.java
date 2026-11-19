@@ -39,10 +39,20 @@ public final class GameMap implements Solid {
 
 	/** 칸의 층: 1층(땅) */
 	public static final int LEVEL_GROUND = 0;
-	/** 칸의 층: 2층(높은 곳). 1층과는 계단으로만 오간다. */
+	/** 칸의 층: 2층(높은 곳, 높이 1.6). 계단이나 낮은 상자를 밟고 올라간다. */
 	public static final int LEVEL_UPPER = 1;
-	/** 칸의 층: 계단. 1층·2층 어느 쪽과도 이어진다. */
+	/** 칸의 층: 계단. 낮은 끝에서 높은 끝으로 기운 경사면 */
 	public static final int LEVEL_STAIRS = 2;
+	/** 칸의 층: 낮은 상자(높이 0.8). 뛰어서 올라설 수 있고, 상자를 밟고 2층으로 뛰어오를 수 있다. */
+	public static final int LEVEL_BOX = 3;
+
+	/** 2층 바닥 높이, 낮은 상자 높이(타일) */
+	public static final double UPPER_HEIGHT = Heights.UPPER_H;
+	public static final double BOX_HEIGHT = Heights.BOX_H;
+	/** 길찾기: 한 칸을 옮겨 가며 뛰어오를 수 있는 높이(점프 정점 약 0.96보다 조금 낮게) */
+	public static final double CLIMB_MAX = 0.9;
+	/** 길찾기: 대각선으로 갈 수 있는 네 칸의 높이 차 */
+	public static final double DIAGONAL_FLAT = 0.6;
 
 	private final String id;
 	private final String name;
@@ -57,10 +67,12 @@ public final class GameMap implements Solid {
 	private final List<ExitZone> exitZones;
 	/** 칸마다의 층(LEVEL_*). 벽 칸은 0. 층이 없는 맵은 모두 0 */
 	private final byte[] levels;
-	/** 2층이나 계단이 하나라도 있는가. 없으면 층 규칙을 모두 건너뛴다(예전 맵과 똑같이 동작). */
+	/** 2층·계단·낮은 상자가 하나라도 있는가. 없으면 모든 바닥 높이가 0이다(예전 맵과 똑같이 동작). */
 	private final boolean hasLevels;
-	/** 클라이언트에 보내는 층 줄들('0' 1층, '1' 2층, 's' 계단). 층이 없는 맵은 null */
+	/** 클라이언트에 보내는 층 줄들('0' 1층, '1' 2층, 's' 계단, 'b' 낮은 상자). 층이 없는 맵은 null */
 	private final List<String> levelRows;
+	/** 바닥 높이 계산(규칙서 2장) */
+	private final Heights heights;
 
 	GameMap(String id, String name, String description, int width, int height, List<String> rows, boolean[] walls,
 			List<Tile> humanSpawns, List<Tile> zombieSpawns, List<Tile> exits, List<ExitZone> exitZones) {
@@ -88,7 +100,7 @@ public final class GameMap implements Solid {
 				StringBuilder sb = new StringBuilder(width);
 				for (int x = 0; x < width; x++) {
 					byte l = this.levels[y * width + x];
-					sb.append(l == LEVEL_UPPER ? '1' : l == LEVEL_STAIRS ? 's' : '0');
+					sb.append(l == LEVEL_UPPER ? '1' : l == LEVEL_STAIRS ? 's' : l == LEVEL_BOX ? 'b' : '0');
 				}
 				out.add(sb.toString());
 			}
@@ -96,6 +108,7 @@ public final class GameMap implements Solid {
 		} else {
 			this.levelRows = null;
 		}
+		this.heights = new Heights(width, height, walls, this.levels);
 		this.id = id;
 		this.name = name;
 		this.description = description;
@@ -118,12 +131,12 @@ public final class GameMap implements Solid {
 		return walls[ty * width + tx];
 	}
 
-	/** 2층이나 계단이 있는 맵인가 */
+	/** 2층·계단·낮은 상자가 있는 맵인가 */
 	public boolean hasLevels() {
 		return hasLevels;
 	}
 
-	/** 타일의 층(LEVEL_GROUND·LEVEL_UPPER·LEVEL_STAIRS). 맵 밖과 벽은 1층으로 본다. */
+	/** 타일의 층(LEVEL_GROUND·LEVEL_UPPER·LEVEL_STAIRS·LEVEL_BOX). 맵 밖과 벽은 1층으로 본다. */
 	public int levelAt(int tx, int ty) {
 		if (!hasLevels || tx < 0 || ty < 0 || tx >= width || ty >= height) {
 			return LEVEL_GROUND;
@@ -136,51 +149,41 @@ public final class GameMap implements Solid {
 		return levelAt((int) Math.floor(x), (int) Math.floor(y));
 	}
 
-	/** 사격 층: 2층 칸에 서 있으면 2층, 그 밖(1층·계단)은 1층 */
-	public int shotLevelAt(double x, double y) {
-		return levelAt(x, y) == LEVEL_UPPER ? LEVEL_UPPER : LEVEL_GROUND;
+	/** 좌표 (x, y)의 바닥 높이(규칙서 2장). 1층 0, 2층 1.6, 낮은 상자 0.8, 계단은 경사면. 벽·맵 밖은 0 */
+	public double floorAt(double x, double y) {
+		return heights.floorAt(x, y);
 	}
 
-	/** 두 층이 서로 닿을 수 있는가: 같은 층이거나 한쪽이 계단 */
-	public static boolean levelsMeet(int a, int b) {
-		return a == b || a == LEVEL_STAIRS || b == LEVEL_STAIRS;
+	/** 칸 (tx, ty)의 바닥 높이를 (x, y)에서 잰 값. (x, y)가 칸 밖이면 그 칸에서 가장 가까운 점의 높이 */
+	public double floorInTile(int tx, int ty, double x, double y) {
+		return heights.floorInTile(tx, ty, x, y);
 	}
 
-	/** 두 좌표에 있는 것끼리 닿을 수 있는가(접촉 피해·줍기·소생). 층이 없는 맵은 항상 true */
-	public boolean levelsMeet(double x1, double y1, double x2, double y2) {
-		return !hasLevels || levelsMeet(levelAt(x1, y1), levelAt(x2, y2));
+	/** 칸 중심의 바닥 높이 */
+	public double tileFloor(int tx, int ty) {
+		return heights.center(tx, ty);
 	}
 
 	/**
-	 * 이웃 칸으로 한 걸음 갈 수 있는가(층만 본다 — 벽은 따로 확인).
-	 * 상하좌우는 두 칸의 층이 같거나 한쪽이 계단이어야 하고, 대각선은 네 칸(지금·목표·양옆)에 1층과 2층이 함께 있으면 안 된다.
+	 * 칸 A(ax, ay)에서 이웃 칸 B(bx, by)로 걸어서(필요하면 뛰어서) 갈 수 있는가 — 높이만 본다(벽은 따로 확인).
+	 * 상하좌우: 오르는 높이(B 중심 - A 중심)가 CLIMB_MAX 이하. 내려가는 쪽은 높이 차와 상관없이 갈 수 있다(난간은 뛰어넘는다).
+	 * 대각선: 네 칸(지금·목표·양옆)의 중심 높이 차가 DIAGONAL_FLAT 이하일 때만(턱 모서리를 비스듬히 넘지 않게).
+	 * 방향이 있는 규칙이다: 낮은 상자 위로는 올라가지만 2층에서 1층으로는 내려가기만 한다.
 	 */
-	public boolean canPass(int ax, int ay, int bx, int by) {
+	public boolean canMove(int ax, int ay, int bx, int by) {
 		if (!hasLevels) {
 			return true;
 		}
-		int a = levelAt(ax, ay);
-		int b = levelAt(bx, by);
+		double a = heights.center(ax, ay);
+		double b = heights.center(bx, by);
 		if (ax == bx || ay == by) {
-			return levelsMeet(a, b);
+			return b - a <= CLIMB_MAX;
 		}
-		int c = levelAt(bx, ay);
-		int d = levelAt(ax, by);
-		boolean ground = a == LEVEL_GROUND || b == LEVEL_GROUND || c == LEVEL_GROUND || d == LEVEL_GROUND;
-		boolean upper = a == LEVEL_UPPER || b == LEVEL_UPPER || c == LEVEL_UPPER || d == LEVEL_UPPER;
-		return !(ground && upper);
-	}
-
-	/**
-	 * mover(층 moverLevel에 서 있는 것)에게 이 칸이 층 때문에 막히는가.
-	 * 1층에 있으면 2층 칸이, 2층에 있으면 1층 칸이 벽처럼 막는다. 계단 위에서는 막히지 않고, 계단 칸은 누구도 막지 않는다.
-	 */
-	public boolean blocksLevel(int tx, int ty, int moverLevel) {
-		if (!hasLevels || moverLevel == LEVEL_STAIRS) {
-			return false;
-		}
-		int l = levelAt(tx, ty);
-		return l != LEVEL_STAIRS && l != moverLevel;
+		double c = heights.center(bx, ay);
+		double d = heights.center(ax, by);
+		double max = Math.max(Math.max(a, b), Math.max(c, d));
+		double min = Math.min(Math.min(a, b), Math.min(c, d));
+		return max - min <= DIAGONAL_FLAT;
 	}
 
 	/** 클라이언트에 보내는 층 줄들. 층이 없는 맵은 null */

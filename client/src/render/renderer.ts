@@ -1,4 +1,5 @@
-import { buildLift, sampleLift } from './levels';
+import { Heights, UPPER_H } from '../game/heights';
+import { buildLift } from './levels';
 import type { ViewItem, ViewPlayer, ViewZombie } from '../game/snapshotBuffer';
 import type { MapView } from '../net/protocol';
 
@@ -46,7 +47,7 @@ const RIFLE_IMG = {
  * 2·3번은 나중에 추가할 맵용으로 남겨 둔다(여기에 맵 id → 번호만 넣으면 된다).
  */
 const FLOOR_FILES = ['floor1.jpg', 'floor2.jpg', 'floor3.jpg'];
-const MAP_FLOOR: Record<string, number> = { warehouse: 0, subway: 0, villa: 2, italy: 2 };
+const MAP_FLOOR: Record<string, number> = { warehouse: 0, subway: 0, villa: 2, italy: 2, rooftops: 1 };
 
 /** 맵마다 벽 색(위·아래 그라데이션)과 바닥에 맞닿은 테두리 색. 없으면 철판 벽(회색 + 주황 테두리) */
 const MAP_WALL: Record<string, { top: string; bottom: string; edge: string }> = {
@@ -54,6 +55,8 @@ const MAP_WALL: Record<string, { top: string; bottom: string; edge: string }> = 
   villa: { top: '#b9a586', bottom: '#86735a', edge: '#b4552f' },
   // 이탈리아: 같은 회반죽 벽 + 테라코타
   italy: { top: '#c2ab88', bottom: '#8a745a', edge: '#b4552f' },
+  // 옥상 골목: 어두운 벽돌 + 녹슨 철 테두리
+  rooftops: { top: '#8d6f62', bottom: '#5e4a43', edge: '#c9772e' },
 };
 /** 바닥 그림 한 장이 덮는 타일 수(가로·세로). 크게 깔아야 반복 무늬가 덜 보인다 */
 const FLOOR_TILES = 6;
@@ -351,7 +354,8 @@ export class Renderer {
   private mapLayer: HTMLCanvasElement | null = null;
   private map: MapView | null = null;
   /** 칸마다 높이(0 = 1층, 1 = 2층, 계단은 그 사이). 층이 없는 맵은 null */
-  private lift: Float32Array | null = null;
+  /** 바닥 높이(서버와 같은 계산). 사람·좀비를 높이에 맞춰 그리는 데 쓴다 */
+  private heights: Heights | null = null;
   // 효과(서버 판정과 무관한 그림). event 메시지로 받아 잠깐 그린다.
   private tracers: Tracer[] = [];
   private readonly hitAt = new Map<number, number>();
@@ -415,15 +419,29 @@ export class Renderer {
     this.map = map;
     this.mapLayer = null;
     const lift = buildLift(map);
-    this.lift = lift;
+    this.heights = new Heights(map);
     void this.ready.then(() => {
       if (this.map === map) this.mapLayer = buildMapLayer(map, this.sprites!, lift);
     });
   }
 
-  /** (x, y)에 서 있는 것의 높이(0 = 1층, 1 = 2층, 계단은 그 사이). 층이 없는 맵은 늘 0 */
-  private liftAt(x: number, y: number): number {
-    return this.lift && this.map ? sampleLift(this.lift, this.map, x, y) : 0;
+  /**
+   * 그릴 때 쓰는 높이. 발 높이 z는 서버가 준 값(없으면 그 자리의 바닥).
+   * lift: 1층 0 · 2층 1 기준의 발 높이(크기를 키우는 데 씀), ground: 발밑 바닥의 같은 기준 값(그림자), air: 바닥에서 뜬 높이(타일, 뛰는 중이면 0보다 큼)
+   */
+  private heightOf(e: { x: number; y: number; z?: number }): { lift: number; ground: number; air: number } {
+    const hs = this.heights;
+    if (!hs || (hs.flat && !e.z)) return { lift: 0, ground: 0, air: 0 };
+    const z = e.z ?? hs.floorAt(e.x, e.y);
+    // 발밑 바닥: 가운데와 네 모서리 중 올라설 수 있는(z + 0.35 이하) 가장 높은 바닥 — 상자·2층 가장자리에 걸쳐 서 있어도 뜬 것으로 보지 않게
+    let floor = -Infinity;
+    const r = 0.35;
+    for (const [ox, oy] of FOOT_SAMPLES) {
+      const fh = hs.floorAt(e.x + ox * r, e.y + oy * r);
+      if (fh <= z + 0.35 && fh > floor) floor = fh;
+    }
+    if (floor === -Infinity) floor = Math.min(z, hs.floorAt(e.x, e.y));
+    return { lift: z / UPPER_H, ground: floor / UPPER_H, air: Math.max(0, z - floor) };
   }
 
   /** CSS 크기에 맞춰 캔버스 해상도를 정한다. 고해상도 화면(devicePixelRatio)에서 흐려지지 않게 실제 픽셀 수를 늘린다. */
@@ -949,8 +967,11 @@ export class Renderer {
       }
     }
     // 발밑 그림자
-    const zlift = this.liftAt(z.x, z.y);
-    drawShadow(ctx, z.x, z.y, 0.34 * style.scale * (1 + LIFT_SCALE * zlift), 0.45 + 0.2 * zlift);
+    // 높이: 그림자는 발밑 바닥에 남고, 몸은 높이만큼 크게·뛴 만큼 위로 그려 뛰는 것이 보이게 한다
+    const zh = this.heightOf(z);
+    const zlift = zh.lift;
+    const zair = Math.min(1, zh.air);
+    drawShadow(ctx, z.x, z.y, 0.34 * style.scale * (1 + LIFT_SCALE * zh.ground) * (1 - 0.3 * zair), (0.45 + 0.2 * zh.ground) * (1 - 0.45 * zair));
     const mo = this.motionOf('z' + z.id, z.x, z.y, now);
     const walk = Math.min(1, mo.speed / 1.2);
     // 돌진 준비 중에는 떨린다
@@ -968,8 +989,8 @@ export class Renderer {
       hitK > 0.35 ? 'hurt' : near ? (Math.floor(now / 200 + z.id) % 2 ? 'attack' : 'idle') : walk > 0.3 && Math.sin(mo.phase) > 0 ? 'move' : 'idle';
     const fr = this.pose(key, want) ?? this.pose(key, 'idle');
     ctx.save();
-    ctx.translate(z.x + shake, z.y);
-    if (zlift > 0) ctx.scale(1 + LIFT_SCALE * zlift, 1 + LIFT_SCALE * zlift); // 2층에 있으면 가까이 있는 것처럼 조금 크게
+    ctx.translate(z.x + shake, z.y - zh.air * JUMP_RISE);
+    if (zlift > 0) ctx.scale(1 + LIFT_SCALE * zlift, 1 + LIFT_SCALE * zlift); // 높이 있으면 가까이 있는 것처럼 조금 크게
     ctx.rotate(z.a);
     const zflip = updateFlip(mo, z.a);
     if (zflip < 0) ctx.scale(1, -1); // 왼쪽을 볼 때는 좌우로 뒤집어 거꾸로 서지 않게
@@ -1015,8 +1036,10 @@ export class Renderer {
       }
     }
     if (!img) return;
-    const plift = this.liftAt(p.x, p.y);
-    if (p.s !== 'I') drawShadow(ctx, p.x, p.y, 0.36 * (1 + LIFT_SCALE * plift), 0.45 + 0.2 * plift);
+    const ph = this.heightOf(p);
+    const plift = ph.lift;
+    const pair = Math.min(1, ph.air);
+    if (p.s !== 'I') drawShadow(ctx, p.x, p.y, 0.36 * (1 + LIFT_SCALE * ph.ground) * (1 - 0.3 * pair), (0.45 + 0.2 * ph.ground) * (1 - 0.45 * pair));
     // 쓰러진 사람: 쓰러진 모습 그림이 있으면 그걸 또렷하게, 없으면 기본 그림을 흐리고 회색으로
     const downFrame = p.s === 'I' ? this.pose(`s${skin + 1}`, 'dead') : undefined;
     ctx.globalAlpha = p.s === 'A' ? 1 : downFrame ? 0.9 : 0.55;
@@ -1036,8 +1059,8 @@ export class Renderer {
     const sway = Math.sin(mo.phase) * 0.07 * walk;
     const breathe = alive ? 1 + (1 - walk) * 0.012 * Math.sin(now / 520 + p.id) : 1;
     ctx.save();
-    ctx.translate(p.x, p.y);
-    if (plift > 0) ctx.scale(1 + LIFT_SCALE * plift, 1 + LIFT_SCALE * plift); // 2층에 있으면 조금 크게
+    ctx.translate(p.x, p.y - ph.air * JUMP_RISE);
+    if (plift > 0) ctx.scale(1 + LIFT_SCALE * plift, 1 + LIFT_SCALE * plift); // 높이 있으면 조금 크게(뛰면 더)
     ctx.rotate(p.a);
     const pflip = updateFlip(mo, p.a);
     if (pflip < 0) ctx.scale(1, -1); // 왼쪽을 겨눌 때는 좌우로 뒤집어 머리가 거꾸로 서지 않게
@@ -1851,6 +1874,10 @@ const CRATE_MAX_SPAN = 4;
  */
 /** 2층에 있는 캐릭터를 얼마나 크게 그리는가(1층 대비). 위에서 내려다보는 화면에서 높은 곳이 가까워 보이게 */
 const LIFT_SCALE = 0.08;
+/** 뛴 높이 1타일에 그림을 화면 위쪽으로 올리는 정도(타일). 그림자는 제자리에 남는다 */
+const JUMP_RISE = 0.35;
+/** 발밑 바닥을 잴 때 보는 점: 가운데와 네 모서리(반지름 0.35 기준) */
+const FOOT_SAMPLES: [number, number][] = [[0, 0], [-1, -1], [1, -1], [1, 1], [-1, 1]];
 
 /** '#rrggbb' 색을 f배 밝게(1보다 크면)·어둡게(작으면) */
 function shade(hex: string, f: number): string {
@@ -2177,6 +2204,23 @@ function buildMapLayer(map: MapView, sprites: Sprites, lift: Float32Array | null
 
   // 1-3) 높낮이(2.5D): 2층 바닥은 밝게, 계단은 단 무늬, 1층과 맞닿은 가장자리에는 난간·앞면·그림자
   if (lift) drawLevels(g, map, lift, T);
+
+  // 1-4) 낮은 상자(levels의 'b'): 뛰어서 올라설 수 있는 높이 0.8의 상자. 길을 막는 벽 상자와 구분되게 조금 작고 밝게, 밝은 테두리를 두른다
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      if (at(x, y) === '#' || map.levels?.[y]?.[x] !== 'b') continue;
+      const pad = T * 0.08;
+      const size = T - pad * 2;
+      g.fillStyle = 'rgba(0, 0, 0, 0.32)';
+      g.fillRect(x * T + pad + T * 0.07, y * T + pad + T * 0.09, size, size);
+      g.drawImage(sprites.crate, x * T + pad, y * T + pad, size, size);
+      g.fillStyle = 'rgba(255, 232, 180, 0.3)';
+      g.fillRect(x * T + pad, y * T + pad, size, size);
+      g.strokeStyle = 'rgba(255, 244, 214, 0.9)';
+      g.lineWidth = Math.max(1, T * 0.05);
+      g.strokeRect(x * T + pad + g.lineWidth / 2, y * T + pad + g.lineWidth / 2, size - g.lineWidth, size - g.lineWidth);
+    }
+  }
 
   // 2) 시작 지점
   for (let y = 0; y < map.h; y++) {

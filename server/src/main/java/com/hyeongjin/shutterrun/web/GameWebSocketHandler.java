@@ -85,7 +85,8 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 				if (room != null) {
 					double vt = in.vt() == null ? Double.NaN : in.vt();
 					double ad = in.ad() == null ? Double.NaN : in.ad();
-					room.offer(new Command.Input(state.conn, in.seq(), in.mx(), in.my(), in.aim(), in.fire(), vt, ad));
+					room.offer(new Command.Input(state.conn, in.seq(), in.mx(), in.my(), in.aim(), in.fire(), vt, ad,
+							Boolean.TRUE.equals(in.j())));
 				}
 			}
 			case ClientMessage.Weapon w -> {

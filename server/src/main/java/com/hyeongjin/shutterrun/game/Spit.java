@@ -16,21 +16,34 @@ public final class Spit {
 	double y;
 	final double vx;
 	final double vy;
-	/** 뱉은 좀비가 서 있던 층(GameMap.LEVEL_GROUND 또는 LEVEL_UPPER). 1층 침은 2층 칸에 막히고 2층 사람을 맞히지 못한다. */
-	final int level;
+	/**
+	 * 높이: 뱉은 높이(z0)에서 목표의 가슴 높이(z1)로 직선으로 날아간다(reach = 뱉을 때 목표까지의 수평 거리).
+	 * 목표를 지나서도 같은 기울기로 계속 가고, 바닥보다 낮아지면 사라진다. 그래서 1층에서 뱉은 침은 2층 턱에 막힌다.
+	 */
+	final double z0;
+	final double z1;
+	final double reach;
 	double traveled;
 
+	/** 높이가 없는 테스트용: 가슴 높이로 수평으로 날아간다 */
 	Spit(int zombieId, double x, double y, double dx, double dy) {
-		this(zombieId, x, y, dx, dy, GameMap.LEVEL_GROUND);
+		this(zombieId, x, y, dx, dy, 1.0, 1.0, 1.0);
 	}
 
-	Spit(int zombieId, double x, double y, double dx, double dy, int level) {
-		this.level = level;
+	Spit(int zombieId, double x, double y, double dx, double dy, double z0, double z1, double reach) {
 		this.zombieId = zombieId;
 		this.x = x;
 		this.y = y;
 		this.vx = dx * SPEED;
 		this.vy = dy * SPEED;
+		this.z0 = z0;
+		this.z1 = z1;
+		this.reach = Math.max(reach, 1e-6);
+	}
+
+	/** 지금 날아가는 높이 */
+	double height() {
+		return z0 + (z1 - z0) * (traveled / reach);
 	}
 
 	public double x() {

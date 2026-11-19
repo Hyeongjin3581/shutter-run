@@ -20,13 +20,13 @@ import java.util.Random;
  * - 피해 판정을 좀비 이동 뒤에 두는 이유: 이번 틱에 실제로 닿은 결과를 바로 반영하기 위해서.
  * - 탈출 판정을 피해 판정보다 먼저 두어서, 셔터에 들어간 같은 틱에 좀비에게 닿으면 탈출을 인정한다(플레이어에게 관대한 쪽).
  *
- * 층(1층·2층·계단)이 있는 맵의 규칙(GameMap.levels):
- * - 이동: 움직이는 것의 층은 움직이기 전 중심이 놓인 칸의 층이다. 1층에 있으면 2층 칸이, 2층에 있으면 1층 칸이 벽처럼 막고,
- *   계단 위에서는 진짜 벽·바리케이드만 막는다(Terrain.forPosition). 그래서 두 층은 계단으로만 오간다. 좀비 길찾기(흐름장)도 같다.
- * - 사격: 2층에서 쏜 탄은 1층·계단 위를 지나가며 어느 층의 좀비든 맞힌다. 1층(계단 포함)에서 쏜 탄은 2층 칸에서 막히고
- *   2층 위의 좀비를 맞히지 못한다. 좀비의 침·시야도 같은 원칙이다.
- * - 접촉 피해·부머 폭발·아이템 줍기·소생은 두 쪽의 층이 맞을 때(같은 층이거나 한쪽이 계단)만 일어난다.
- * 층이 없는 맵에서는 이 규칙이 모두 꺼져서 예전과 똑같이 동작한다.
+ * 높이가 있는 맵의 규칙(규칙서 docs/heights-spec.md, GameMap.floorAt):
+ * - 이동: 사람·좀비는 발 높이 z와 위쪽 속도 vz를 가진다. 0.35까지의 턱은 걸어 오르고, 그보다 높은 바닥은 벽처럼 막히며,
+ *   1.0보다 낮은 곳으로는 걸어서 못 나간다(난간). 뛰면(JUMP_V) 낮은 상자에 오르고, 상자에서 2층으로 오르고, 난간을 넘어 떨어진다.
+ *   좀비는 흐름장이 가리키는 쪽에 그런 턱·난간이 있으면 스스로 뛴다.
+ * - 사격·시야·침: "보이면 맞는다". 총구(눈)에서 대상 가슴까지의 선분이 바닥에 가리지 않으면 닿는다. 위아래 조준은 서버가 맞춘다.
+ * - 접촉 피해·부머 폭발·아이템 줍기·소생은 높이 차가 1.2 이하일 때만 일어난다.
+ * 높이가 없는 맵에서는 모든 바닥이 0이라 예전과 똑같이 움직이고, 점프만 더해진다.
  */
 public final class World {
 
@@ -39,6 +39,9 @@ public final class World {
 	private static final double TIME_EPS = 1e-6;
 	/** 레이캐스트 한 걸음(타일). 좀비 반지름(0.35)보다 충분히 작아야 사이로 빠져나가지 않는다. */
 	private static final double RAY_STEP = 0.1;
+	/** 좀비 자동 점프: 흐름장 방향으로 이만큼 앞의 바닥을 보고, 이 높이까지의 턱이면 뛰어오른다. */
+	private static final double JUMP_LOOKAHEAD = 0.6;
+	private static final double JUMP_REACH = 0.95;
 
 	// 특수좀비 능력 수치(설명은 ZombieType의 description과 같다)
 	static final double SPIT_SIGHT = 6.0;
@@ -78,6 +81,7 @@ public final class World {
 	private final List<Zombie> hits = new ArrayList<>();
 	private final List<Double> hitDist = new ArrayList<>();
 	private final double[] pos = new double[2];
+	private final MoverSolid mover = new MoverSolid();
 
 	/** 좀비 위치를 기억하는 프레임 수(틱). 0.05초 × 10 = 0.5초로 LAG_COMP_MAX_SECONDS보다 길게 둔다. */
 	static final int HISTORY = 10;
@@ -156,6 +160,7 @@ public final class World {
 		}
 		GameMap.Tile tile = spawns.get(index);
 		Human h = new Human(playerId, tile.cx(), tile.cy());
+		h.z = map.floorAt(h.x, h.y);
 		humans.put(playerId, h);
 		return h;
 	}
@@ -199,17 +204,17 @@ public final class World {
 	}
 
 	/**
-	 * (x, y)에 있는 것이 걸어가서 닿을 수 있는 층(같은 층이거나 한쪽이 계단)의 사람 중 가장 가까운 사람.
-	 * 층이 없는 맵에서는 nearestTargetableHuman과 같다.
+	 * 높이 z에 있는 것이 그대로 다가가 닿을 수 있는(높이 차 REACH_HEIGHT 이하) 사람 중 가장 가까운 사람.
+	 * 높이가 없는 맵에서는 nearestTargetableHuman과 같다.
 	 */
-	public Human nearestReachableHuman(double x, double y) {
+	public Human nearestReachableHuman(double x, double y, double z) {
 		if (!map.hasLevels()) {
 			return nearestTargetableHuman(x, y);
 		}
 		Human best = null;
 		double bestD = Double.MAX_VALUE;
 		for (Human h : humans.values()) {
-			if (!h.isTargetable() || !map.levelsMeet(h.x, h.y, x, y)) {
+			if (!h.isTargetable() || Math.abs(h.z - z) > Rules.REACH_HEIGHT) {
 				continue;
 			}
 			double d = (h.x - x) * (h.x - x) + (h.y - y) * (h.y - y);
@@ -281,6 +286,7 @@ public final class World {
 		h.mx = mx;
 		h.my = my;
 		h.fire = fire;
+		h.jump = false;
 		if (Double.isFinite(aim)) {
 			h.aim = Math.IEEEremainder(aim, 2 * Math.PI);
 		}
@@ -304,6 +310,17 @@ public final class World {
 		setInput(playerId, seq, mx, my, aim, fire);
 		h.viewTime = viewTime;
 		h.aimDist = Double.isFinite(aimDist) ? aimDist : Double.NaN;
+	}
+
+	/** jump: 스페이스를 누르고 있는가. 누르고 있으면 땅에 닿을 때마다 뛴다(moveHumans). */
+	public void setInput(int playerId, long seq, double mx, double my, double aim, boolean fire, double viewTime,
+			double aimDist, boolean jump) {
+		Human h = humans.get(playerId);
+		if (h == null || seq <= h.lastSeq) {
+			return;
+		}
+		setInput(playerId, seq, mx, my, aim, fire, viewTime, aimDist);
+		h.jump = jump;
 	}
 
 	/** 3일 차 테스트 호환용: 방아쇠를 당기지 않은 입력 */
@@ -344,6 +361,9 @@ public final class World {
 		if (h != null) {
 			h.x = x;
 			h.y = y;
+			h.z = map.floorAt(x, y);
+			h.vz = 0;
+			h.grounded = true;
 		}
 	}
 
@@ -370,6 +390,7 @@ public final class World {
 			h.mx = 0;
 			h.my = 0;
 			h.fire = false;
+			h.jump = false;
 		}
 	}
 
@@ -384,6 +405,7 @@ public final class World {
 			h.mx = 0;
 			h.my = 0;
 			h.fire = false;
+			h.jump = false;
 		}
 	}
 
@@ -475,6 +497,7 @@ public final class World {
 		double jx = (random.nextDouble() - 0.5) * 0.3;
 		double jy = (random.nextDouble() - 0.5) * 0.3;
 		Zombie z = new Zombie(nextZombieId++, type, x + jx, y + jy, speed);
+		z.z = map.floorAt(z.x, z.y);
 		zombies.add(z);
 		return z;
 	}
@@ -486,6 +509,7 @@ public final class World {
 
 	public Zombie placeZombie(double x, double y, double speed, ZombieType type) {
 		Zombie z = new Zombie(nextZombieId++, type, x, y, speed);
+		z.z = map.floorAt(x, y);
 		zombies.add(z);
 		return z;
 	}
@@ -601,18 +625,122 @@ public final class World {
 		return Math.min(time, Math.max(time - Rules.LAG_COMP_MAX_SECONDS, h.viewTime));
 	}
 
-	/** 총과 상관없이 같은 속도로 움직인다. 바리케이드에도 막힌다. 층이 있는 맵에서는 다른 층 칸에도 막힌다(계단으로만 오간다). */
+	/**
+	 * 총과 상관없이 같은 속도로 움직인다. 바리케이드에도 막힌다. 한 틱의 순서는 규칙서 3장 그대로다(화면의 예측과 같아야 한다):
+	 * 점프 → 수평 이동(이동 전 상태로 막힌 칸을 정한다) → 수직(바닥에 붙거나 떨어진다).
+	 * 쓰러진 사람은 움직이지 않지만 공중에서 쓰러졌으면 바닥까지는 떨어진다.
+	 */
 	private void moveHumans() {
 		double step = Rules.PLAYER_SPEED * Rules.DT;
 		for (Human h : humans.values()) {
-			if (!h.isTargetable() || (h.mx == 0 && h.my == 0)) {
+			if (h.escaped) {
 				continue;
 			}
-			double[] p = TileCollider.move(terrain.forPosition(h.x, h.y), h.x, h.y, Rules.PLAYER_RADIUS, h.mx * step,
-					h.my * step);
-			h.x = p[0];
-			h.y = p[1];
+			if (h.isTargetable()) {
+				if (h.jump) {
+					startJump(h);
+				}
+				if (h.mx != 0 || h.my != 0) {
+					double[] p = TileCollider.move(mover.of(h), h.x, h.y, Rules.PLAYER_RADIUS, h.mx * step, h.my * step);
+					h.x = p[0];
+					h.y = p[1];
+				}
+			}
+			settle(h, Rules.PLAYER_RADIUS);
 		}
+	}
+
+	// ---------------------------------------------------------------- 높이·점프(규칙서 3장)
+
+	/**
+	 * 움직이는 것 하나에게 "막힌 칸"이 무엇인지(규칙서 3장 2번). 벽·바리케이드에 더해,
+	 * 그 칸에서 나와 가장 가까운 점의 바닥이 너무 높거나(z + STEP_UP 초과), 땅에 서 있는데 너무 낮으면(z - LEDGE_DROP 미만 = 난간) 막힌다.
+	 * 판정에 쓰는 (x, y, z, grounded)는 이동 전 값으로 고정한다(x축·y축 모두 같은 값). 틱 스레드에서만 쓰므로 하나를 돌려 쓴다.
+	 */
+	private final class MoverSolid implements Solid {
+
+		private double x;
+		private double y;
+		private double z;
+		private boolean grounded;
+
+		MoverSolid of(Body b) {
+			x = b.x;
+			y = b.y;
+			z = b.z;
+			grounded = b.grounded;
+			return this;
+		}
+
+		@Override
+		public boolean isWall(int tx, int ty) {
+			if (terrain.isWall(tx, ty)) {
+				return true;
+			}
+			if (!map.hasLevels()) {
+				return false;
+			}
+			double fh = map.floorInTile(tx, ty, x, y);
+			return fh > z + Rules.STEP_UP || (grounded && fh < z - Rules.LEDGE_DROP);
+		}
+	}
+
+	/** 땅에 서 있으면 뛰어오른다(공중에서는 다시 뛰지 못한다). */
+	private static void startJump(Body b) {
+		if (b.grounded) {
+			b.vz = Rules.JUMP_V;
+			b.grounded = false;
+		}
+	}
+
+	/**
+	 * 수직 이동(규칙서 3장 3번). 땅에 서 있으면 발밑 바닥에 붙고(STICK_DOWN보다 많이 낮아지면 떨어지기 시작),
+	 * 공중이면 중력으로 움직이다 바닥에 닿으면 선다.
+	 */
+	private void settle(Body b, double r) {
+		if (b.grounded) {
+			double g = groundUnder(b.x, b.y, b.z, r);
+			if (g < b.z - Rules.STICK_DOWN) {
+				b.grounded = false;
+				b.vz = 0;
+			} else {
+				b.z = g;
+			}
+		}
+		if (!b.grounded) {
+			b.vz -= Rules.GRAVITY * Rules.DT;
+			b.z += b.vz * Rules.DT;
+			double g = groundUnder(b.x, b.y, b.z, r);
+			if (b.z <= g) {
+				b.z = g;
+				b.vz = 0;
+				b.grounded = true;
+			}
+		}
+	}
+
+	/**
+	 * 발밑 바닥(규칙서 3장 4번): 중심과 네 모서리 가운데 벽 칸이 아닌 점의 바닥 높이 중 z + STEP_UP 이하인 것의 최댓값.
+	 * 그래서 턱에 반쯤 걸쳐 있으면 높은 쪽에 서 있고, 몸이 다 벗어나야 떨어진다. 하나도 없으면 중심의 바닥 높이.
+	 */
+	private double groundUnder(double x, double y, double z, double r) {
+		if (!map.hasLevels()) {
+			return 0;
+		}
+		double limit = z + Rules.STEP_UP;
+		double best = Double.NEGATIVE_INFINITY;
+		for (int k = 0; k < 5; k++) {
+			double sx = k == 0 ? x : (k == 1 || k == 4) ? x - r : x + r;
+			double sy = k == 0 ? y : (k == 1 || k == 2) ? y - r : y + r;
+			if (map.isWall((int) Math.floor(sx), (int) Math.floor(sy))) {
+				continue;
+			}
+			double fh = map.floorAt(sx, sy);
+			if (fh <= limit && fh > best) {
+				best = fh;
+			}
+		}
+		return best == Double.NEGATIVE_INFINITY ? map.floorAt(x, y) : best;
 	}
 
 	/** 셔터가 열린 뒤 이번 판의 탈출구 타일에 발이 닿으면 탈출. 맵에서 빠지고 더는 공격받지 않는다. */
@@ -647,7 +775,7 @@ public final class World {
 			while (it.hasNext()) {
 				Item item = it.next();
 				if (Math.hypot(item.x - h.x, item.y - h.y) <= Rules.PICKUP_RADIUS
-						&& map.levelsMeet(item.x, item.y, h.x, h.y) && apply(h, item.type)) {
+						&& Math.abs(map.floorAt(item.x, item.y) - h.z) <= Rules.REACH_HEIGHT && apply(h, item.type)) {
 					it.remove();
 					emit(GameEvent.pickup(h.playerId, item.type));
 				}
@@ -739,7 +867,8 @@ public final class World {
 	 * 바리케이드는 통과한다. 좀비 위치는 쏜 사람이 보던 시각으로 되돌린 위치를 쓴다(지연 보정, positionAt). 넉백·피해는 지금의 좀비에 준다.
 	 * 관통 총(소총)은 첫 좀비에서 멈추지 않고 줄지어 선 좀비를 최대 Gun.PIERCE_LIMIT번 뚫는다(한 발에 최대 3마리, 한 마리에 한 번씩).
 	 * 마지막으로 맞은 좀비에서 탄이 멈춘다. 그보다 적게 맞으면 벽·사거리 끝까지 간다.
-	 * 층이 있는 맵: 2층에서 쏜 탄은 1층 위를 지나가며 어느 층의 좀비든 맞히고, 1층(계단 포함)에서 쏜 탄은 2층 칸에서 벽처럼 막힌다.
+	 * 높이가 있는 맵: "보이면 맞는다". 광선에 걸린 좀비마다 총구(z + 1.3)에서 그 좀비 가슴까지의 선분이 바닥에 가리지 않으면 맞는다
+	 * (위아래 조준은 서버가 맞춘다). 그래서 2층에서는 아래의 좀비를, 1층에서는 2층 가장자리에 보이는 좀비를 맞히고, 턱에 가린 좀비는 못 맞힌다.
 	 * 플레이어에게 반동은 없고, 맞은 좀비만 넉백·잠깐 멈춤을 받는다.
 	 */
 	private void fire(double time) {
@@ -775,26 +904,38 @@ public final class World {
 
 			// 1) 벽(고정 벽)이나 사거리 끝까지 갈 수 있는 거리. 가는 길에 바리케이드가 있고, 쏜 사람이 그 칸을 직접 겨눴으면
 			//    탄은 그 바리케이드에서 멈춘다(겨누지 않았으면 지금처럼 통과 — 뒤에서 좀비를 쏠 수 있게).
-			int shotLevel = map.shotLevelAt(h.x, h.y);
-			double free = 0;
+			//    reach: 벽까지의 거리(이 안의 좀비가 후보). flat: 총구 높이의 수평선이 벽이나 그보다 높은 바닥(2층 턱)을 만나는 곳
+			//    (못 맞힌 탄의 궤적 끝). 높이가 없는 맵에서는 둘이 같다.
+			double muzzle = h.z + Rules.MUZZLE_HEIGHT;
+			double reach = 0;
+			double flat = 0;
+			boolean flatOpen = true;
 			int bx = Integer.MIN_VALUE;
 			int by = Integer.MIN_VALUE;
 			for (double d = RAY_STEP; d <= gun.range(); d += RAY_STEP) {
-				int tx = (int) Math.floor(h.x + dx * d);
-				int ty = (int) Math.floor(h.y + dy * d);
-				if (map.isWall(tx, ty) || blocksShot(shotLevel, tx, ty)) {
-					break; // 고정 벽, 또는 1층에서 쏜 탄이 2층 칸(난간 아래 벽)에 닿음
+				double px = h.x + dx * d;
+				double py = h.y + dy * d;
+				int tx = (int) Math.floor(px);
+				int ty = (int) Math.floor(py);
+				if (map.isWall(tx, ty)) {
+					break;
 				}
-				if (bx == Integer.MIN_VALUE && terrain.isBarricade(tx, ty) && aimsAtTile(h, tx, ty)) {
+				if (flatOpen && map.floorAt(px, py) > muzzle) {
+					flatOpen = false; // 총구보다 높은 바닥(턱)에 닿음
+				}
+				if (flatOpen && terrain.isBarricade(tx, ty) && aimsAtTile(h, tx, ty)) {
 					bx = tx;
 					by = ty;
 					break;
 				}
-				free = d;
+				reach = d;
+				if (flatOpen) {
+					flat = d;
+				}
 			}
-			// 2) 그 안에서 광선이 닿는 좀비(보던 시각의 위치), 가까운 순
+			// 2) 그 안에서 광선이 닿고 총구에서 보이는 좀비(보던 시각의 위치), 가까운 순
 			double rewind = rewindTime(h, time);
-			collectHits(h.x, h.y, dx, dy, free, rewind, shotLevel);
+			collectHits(h.x, h.y, muzzle, dx, dy, reach, rewind);
 			// 한 발이 맞힐 수 있는 좀비 수: 보통 1마리, 관통 총은 1 + PIERCE_LIMIT마리. 그만큼 맞히면 탄은 마지막 좀비에서 멈춘다.
 			int maxHits = gun.maxHits();
 			if (hits.size() > maxHits) {
@@ -802,7 +943,9 @@ public final class World {
 				hitDist.subList(maxHits, hitDist.size()).clear();
 			}
 			boolean stopped = hits.size() == maxHits;
-			double end = stopped ? hitDist.get(maxHits - 1) : free;
+			// 궤적 끝: 탄이 멈춘 좀비, 아니면 벽·턱·사거리 끝(맞은 좀비가 그보다 멀면 거기까지)
+			double end = stopped ? hitDist.get(maxHits - 1)
+					: Math.max(flat, hits.isEmpty() ? 0 : hitDist.get(hits.size() - 1));
 			double ex = h.x + dx * end;
 			double ey = h.y + dy * end;
 			emit(GameEvent.shot(h.playerId, round2(h.x), round2(h.y), round2(ex), round2(ey),
@@ -818,7 +961,7 @@ public final class World {
 			// 4) 범위 공격(바주카포): 터진 곳 ±blastHalf 타일 안의 좀비 모두. 직접 맞은 좀비도 여기서 한 번만 맞는다.
 			if (gun.blastHalf() > 0) {
 				emit(GameEvent.blast(h.playerId, round2(ex), round2(ey)));
-				collectBlast(ex, ey, gun.blastHalf(), rewind, shotLevel);
+				collectBlast(ex, ey, gun.blastHalf(), rewind);
 			}
 			for (int k = 0; k < hits.size(); k++) {
 				Zombie hit = hits.get(k);
@@ -890,21 +1033,29 @@ public final class World {
 		return ax >= tx - m && ax <= tx + 1 + m && ay >= ty - m && ay <= ty + 1 + m;
 	}
 
-	/** 1층(계단 포함)에서 쏜 탄은 2층 칸을 지나가지 못한다. 2층에서 쏜 탄은 층에 막히지 않는다. */
-	private boolean blocksShot(int shotLevel, int tx, int ty) {
-		return shotLevel != GameMap.LEVEL_UPPER && map.levelAt(tx, ty) == GameMap.LEVEL_UPPER;
-	}
-
-	/** 사격 층 shotLevel에서 쏜 것이 (x, y)에 있는 대상을 맞힐 수 있는가: 1층에서는 2층 칸 위의 대상을 맞히지 못한다. */
-	private boolean canHitAt(int shotLevel, double x, double y) {
-		return shotLevel == GameMap.LEVEL_UPPER || map.levelAt(x, y) != GameMap.LEVEL_UPPER;
+	/**
+	 * (x1, y1, h1)에서 (x2, y2, h2)까지의 선분이 바닥에 가리지 않는가: 0.1 간격의 모든 점에서 선분 높이 ≥ 바닥 높이.
+	 * 높이가 없는 맵에서는 항상 true. 벽은 보지 않는다(부르는 쪽이 따로 확인한다).
+	 */
+	private boolean floorClear(double x1, double y1, double h1, double x2, double y2, double h2) {
+		if (!map.hasLevels()) {
+			return true;
+		}
+		double d = Math.hypot(x2 - x1, y2 - y1);
+		int n = (int) Math.ceil(d / RAY_STEP);
+		for (int i = 1; i < n; i++) {
+			double t = i / (double) n;
+			if (h1 + (h2 - h1) * t < map.floorAt(x1 + (x2 - x1) * t, y1 + (y2 - y1) * t)) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
 	 * 범위 공격: (cx, cy) 중심 가로·세로 ±half 안의 좀비(보던 시각의 위치)를 hits에 담는다. 넉백은 폭발 중심에서 바깥쪽으로.
-	 * 1층에서 쏜 폭발은 2층 위의 좀비에게 닿지 않는다.
 	 */
-	private void collectBlast(double cx, double cy, double half, double t, int shotLevel) {
+	private void collectBlast(double cx, double cy, double half, double t) {
 		hits.clear();
 		hitDist.clear();
 		for (Zombie z : zombies) {
@@ -912,7 +1063,7 @@ public final class World {
 				continue;
 			}
 			positionAt(z, t, pos);
-			if (Math.abs(pos[0] - cx) <= half && Math.abs(pos[1] - cy) <= half && canHitAt(shotLevel, pos[0], pos[1])) {
+			if (Math.abs(pos[0] - cx) <= half && Math.abs(pos[1] - cy) <= half) {
 				hits.add(z);
 				hitDist.add(0.0);
 			}
@@ -922,9 +1073,9 @@ public final class World {
 	/**
 	 * (ox, oy)에서 (dx, dy) 방향으로 maxDist까지 가는 광선이 닿는 좀비를 가까운 순으로 hits·hitDist에 담는다.
 	 * 좀비 위치는 라운드 시각 t의 위치(positionAt). 원(반지름 ZOMBIE_RADIUS)과 광선의 교차를 직접 계산한다.
-	 * shotLevel: 쏜 사람의 사격 층(canHitAt).
+	 * oz: 총구 높이. 총구에서 좀비 가슴까지가 바닥에 가린 좀비는 뺀다(floorClear).
 	 */
-	private void collectHits(double ox, double oy, double dx, double dy, double maxDist, double t, int shotLevel) {
+	private void collectHits(double ox, double oy, double oz, double dx, double dy, double maxDist, double t) {
 		hits.clear();
 		hitDist.clear();
 		double r2 = Rules.ZOMBIE_RADIUS * Rules.ZOMBIE_RADIUS;
@@ -933,9 +1084,6 @@ public final class World {
 				continue;
 			}
 			positionAt(z, t, pos);
-			if (!canHitAt(shotLevel, pos[0], pos[1])) {
-				continue; // 1층에서 쏜 탄은 2층 위의 좀비를 맞히지 못한다
-			}
 			double cx = pos[0] - ox;
 			double cy = pos[1] - oy;
 			double along = cx * dx + cy * dy; // 광선 방향으로 좀비 중심까지
@@ -948,6 +1096,9 @@ public final class World {
 			double exit = along + half;
 			if (exit < RAY_STEP || entry > maxDist) {
 				continue;
+			}
+			if (!floorClear(ox, oy, oz, pos[0], pos[1], z.z + Rules.CHEST_HEIGHT * z.type.size())) {
+				continue; // 턱에 가려 보이지 않는 좀비
 			}
 			double d = Math.max(0, entry);
 			int k = 0;
@@ -969,74 +1120,98 @@ public final class World {
 	 * 가려는 칸이 바리케이드면 때린다(바리케이드로 완전히 막혔을 때만 그쪽으로 간다 — FlowFieldSteering 참고).
 	 */
 	private void moveZombies(double time) {
-		double minDist = Rules.ZOMBIE_RADIUS * 2;
 		for (int i = 0; i < zombies.size(); i++) {
 			Zombie z = zombies.get(i);
 			if (z.dead) {
 				continue;
 			}
+			moveZombie(i, z, time);
+			settle(z, Rules.ZOMBIE_RADIUS); // 걷든 밀리든 멈춰 있든 수직 이동은 틱마다 한 번
+		}
+	}
 
-			if (z.kvx != 0 || z.kvy != 0) {
-				double[] p = TileCollider.move(terrain.forPosition(z.x, z.y), z.x, z.y, Rules.ZOMBIE_RADIUS,
-						z.kvx * Rules.DT, z.kvy * Rules.DT);
-				z.x = p[0];
-				z.y = p[1];
-				z.kvx *= Rules.KNOCKBACK_DECAY;
-				z.kvy *= Rules.KNOCKBACK_DECAY;
-				if (Math.hypot(z.kvx, z.kvy) < 0.05) {
-					z.kvx = 0;
-					z.kvy = 0;
-				}
+	/** 좀비 한 마리의 수평 이동(넉백 → 능력 → 흐름장 + 분리). 턱·난간 앞에서는 스스로 뛴다. */
+	private void moveZombie(int i, Zombie z, double time) {
+		double minDist = Rules.ZOMBIE_RADIUS * 2;
+		if (z.kvx != 0 || z.kvy != 0) {
+			double[] p = TileCollider.move(mover.of(z), z.x, z.y, Rules.ZOMBIE_RADIUS, z.kvx * Rules.DT, z.kvy * Rules.DT);
+			z.x = p[0];
+			z.y = p[1];
+			z.kvx *= Rules.KNOCKBACK_DECAY;
+			z.kvy *= Rules.KNOCKBACK_DECAY;
+			if (Math.hypot(z.kvx, z.kvy) < 0.05) {
+				z.kvx = 0;
+				z.kvy = 0;
 			}
-			if (time < z.stunUntil) {
-				continue;
-			}
-			if (useAbility(z, time)) {
-				continue; // 이번 틱은 능력을 쓰느라(침, 움츠림, 돌진) 걷지 않는다.
-			}
+		}
+		if (time < z.stunUntil) {
+			return;
+		}
+		if (useAbility(z, time)) {
+			return; // 이번 틱은 능력을 쓰느라(침, 움츠림, 돌진) 걷지 않는다.
+		}
 
-			steering.desiredDirection(z, this, dir);
+		steering.desiredDirection(z, this, dir);
+		autoJump(z);
 
-			double sx = 0;
-			double sy = 0;
-			int cx = (int) Math.floor(z.x);
-			int cy = (int) Math.floor(z.y);
-			for (int gy = cy - 1; gy <= cy + 1; gy++) {
-				for (int gx = cx - 1; gx <= cx + 1; gx++) {
-					for (int j = grid.first(gx, gy); j != SpatialGrid.NONE; j = grid.next(j)) {
-						if (j == i) {
-							continue;
-						}
-						Zombie o = zombies.get(j);
-						double dx = z.x - o.x;
-						double dy = z.y - o.y;
-						double d = Math.hypot(dx, dy);
-						if (d < minDist && d > 1e-9) {
-							double push = (minDist - d) / minDist;
-							sx += dx / d * push;
-							sy += dy / d * push;
-						}
+		double sx = 0;
+		double sy = 0;
+		int cx = (int) Math.floor(z.x);
+		int cy = (int) Math.floor(z.y);
+		for (int gy = cy - 1; gy <= cy + 1; gy++) {
+			for (int gx = cx - 1; gx <= cx + 1; gx++) {
+				for (int j = grid.first(gx, gy); j != SpatialGrid.NONE; j = grid.next(j)) {
+					if (j == i) {
+						continue;
+					}
+					Zombie o = zombies.get(j);
+					double dx = z.x - o.x;
+					double dy = z.y - o.y;
+					double d = Math.hypot(dx, dy);
+					if (d < minDist && d > 1e-9) {
+						double push = (minDist - d) / minDist;
+						sx += dx / d * push;
+						sy += dy / d * push;
 					}
 				}
 			}
+		}
 
-			double mx = dir[0] + sx * SEPARATION_WEIGHT;
-			double my = dir[1] + sy * SEPARATION_WEIGHT;
-			double len = Math.hypot(mx, my);
-			if (len < 1e-9) {
-				continue;
-			}
-			if (len > 1) {
-				mx /= len;
-				my /= len;
-			}
-			double speed = z.speed * (time < z.boostUntil ? SCREAM_BOOST : 1);
-			double step = speed * Rules.DT;
-			double[] p = TileCollider.move(terrain.forPosition(z.x, z.y), z.x, z.y, Rules.ZOMBIE_RADIUS, mx * step,
-					my * step);
-			z.x = p[0];
-			z.y = p[1];
-			bashBarricade(z, time);
+		double mx = dir[0] + sx * SEPARATION_WEIGHT;
+		double my = dir[1] + sy * SEPARATION_WEIGHT;
+		double len = Math.hypot(mx, my);
+		if (len < 1e-9) {
+			return;
+		}
+		if (len > 1) {
+			mx /= len;
+			my /= len;
+		}
+		double speed = z.speed * (time < z.boostUntil ? SCREAM_BOOST : 1);
+		double step = speed * Rules.DT;
+		double[] p = TileCollider.move(mover.of(z), z.x, z.y, Rules.ZOMBIE_RADIUS, mx * step, my * step);
+		z.x = p[0];
+		z.y = p[1];
+		bashBarricade(z, time);
+	}
+
+	/**
+	 * 좀비 자동 점프(규칙서 5장): 흐름장이 가리키는 방향(분리 힘을 섞기 전의 dir)으로 JUMP_LOOKAHEAD 앞의 바닥이
+	 * 걸어 오르기엔 높지만 뛰면 닿는 턱(z + STEP_UP 초과, z + JUMP_REACH 이하)이거나 난간 너머(z - LEDGE_DROP 미만)이면 뛴다.
+	 * 흐름장은 0.9까지만 오르는 길을 고르므로(GameMap.canMove) 못 오를 턱 앞에서 헛뛰지 않는다.
+	 */
+	private void autoJump(Zombie z) {
+		if (!z.grounded || !map.hasLevels() || (dir[0] == 0 && dir[1] == 0)) {
+			return;
+		}
+		double ax = z.x + dir[0] * JUMP_LOOKAHEAD;
+		double ay = z.y + dir[1] * JUMP_LOOKAHEAD;
+		if (terrain.isWall((int) Math.floor(ax), (int) Math.floor(ay))) {
+			return;
+		}
+		double fh = map.floorAt(ax, ay);
+		if ((fh > z.z + Rules.STEP_UP && fh <= z.z + JUMP_REACH) || fh < z.z - Rules.LEDGE_DROP) {
+			startJump(z);
 		}
 	}
 
@@ -1058,18 +1233,20 @@ public final class World {
 	 * - 스피터: 6타일 안에 사람이 보이면 멈춰 서서 2.5초마다 침을 뱉는다.
 	 * - 비명 좀비: 8타일 안에 사람이 보이면 8초마다 비명. 주변 7타일 좀비가 3초 동안 1.5배 빨라진다(걷기는 계속).
 	 * - 돌격 좀비: 6타일 안에 사람이 보이면 0.7초 움츠렸다가 0.8초 동안 직선으로 돌진. 벽에 부딪히면 1.5초 기절.
-	 * "보인다" = 두 점 사이에 고정 벽이 없다(바리케이드 너머는 보인다).
+	 * "보인다" = 두 점 사이에 고정 벽이 없고(바리케이드 너머는 보인다), 좀비 눈에서 사람 가슴까지가 바닥(2층 턱)에 가리지 않는다.
 	 */
 	private boolean useAbility(Zombie z, double time) {
 		switch (z.type) {
 			case SPITTER -> {
 				Human t = nearestTargetableHuman(z.x, z.y);
-				if (t == null || Math.hypot(t.x - z.x, t.y - z.y) > SPIT_SIGHT || !lineOfSight(z.x, z.y, t.x, t.y)) {
+				if (t == null || Math.hypot(t.x - z.x, t.y - z.y) > SPIT_SIGHT || !sees(z, t)) {
 					return false;
 				}
 				if (time >= z.actionAt) {
 					double d = Math.hypot(t.x - z.x, t.y - z.y);
-					spits.add(new Spit(z.id, z.x, z.y, (t.x - z.x) / d, (t.y - z.y) / d, map.shotLevelAt(z.x, z.y)));
+					// 가슴 높이에서 목표의 가슴 높이로 직선으로 날아간다(높이가 같으면 수평)
+					spits.add(new Spit(z.id, z.x, z.y, (t.x - z.x) / d, (t.y - z.y) / d, z.z + Rules.CHEST_HEIGHT,
+							t.z + Rules.CHEST_HEIGHT, d));
 					z.actionAt = time + SPIT_COOLDOWN;
 				}
 				return true;
@@ -1079,7 +1256,7 @@ public final class World {
 					return false;
 				}
 				Human t = nearestTargetableHuman(z.x, z.y);
-				if (t != null && Math.hypot(t.x - z.x, t.y - z.y) <= SCREAM_SIGHT && lineOfSight(z.x, z.y, t.x, t.y)) {
+				if (t != null && Math.hypot(t.x - z.x, t.y - z.y) <= SCREAM_SIGHT && sees(z, t)) {
 					for (Zombie o : zombies) {
 						if (o != z && !o.dead && Math.hypot(o.x - z.x, o.y - z.y) <= SCREAM_RADIUS) {
 							o.boostUntil = time + SCREAM_BOOST_SECONDS;
@@ -1109,8 +1286,7 @@ public final class World {
 		}
 		if (z.mode == Zombie.MODE_CHARGE) {
 			double step = CHARGE_SPEED * Rules.DT;
-			double[] p = TileCollider.move(terrain.forPosition(z.x, z.y), z.x, z.y, Rules.ZOMBIE_RADIUS, z.cdx * step,
-					z.cdy * step);
+			double[] p = TileCollider.move(mover.of(z), z.x, z.y, Rules.ZOMBIE_RADIUS, z.cdx * step, z.cdy * step);
 			double moved = Math.hypot(p[0] - z.x, p[1] - z.y);
 			z.x = p[0];
 			z.y = p[1];
@@ -1138,7 +1314,7 @@ public final class World {
 			return false;
 		}
 		double d = Math.hypot(t.x - z.x, t.y - z.y);
-		if (d > CHARGE_SIGHT || d < 1e-6 || !lineOfSight(z.x, z.y, t.x, t.y)) {
+		if (d > CHARGE_SIGHT || d < 1e-6 || !sees(z, t)) {
 			return false;
 		}
 		// 움츠리기 시작할 때 방향을 정한다. 그동안 옆으로 비키면 피할 수 있다.
@@ -1149,31 +1325,38 @@ public final class World {
 		return true;
 	}
 
-	/**
-	 * (x1, y1)에서 (x2, y2)가 보이는가: 두 점 사이에 고정 벽이 없다(0.25타일 간격으로 확인).
-	 * 층이 있는 맵: 1층(계단 포함)에서 볼 때는 2층 칸이 시야를 막고, 2층 위의 대상은 보이지 않는다. 2층에서는 아래가 다 보인다.
-	 */
+	/** 좀비 z의 눈에서 사람 t의 가슴이 보이는가 */
+	private boolean sees(Zombie z, Human t) {
+		return lineOfSight(z.x, z.y, z.z + Rules.MUZZLE_HEIGHT, t.x, t.y, t.z + Rules.CHEST_HEIGHT);
+	}
+
+	/** 바닥에 서 있는 것끼리의 시야(눈 높이 → 가슴 높이). 테스트용 */
 	boolean lineOfSight(double x1, double y1, double x2, double y2) {
-		int fromLevel = map.shotLevelAt(x1, y1);
-		if (!canHitAt(fromLevel, x2, y2)) {
-			return false;
-		}
+		return lineOfSight(x1, y1, map.floorAt(x1, y1) + Rules.MUZZLE_HEIGHT, x2, y2,
+				map.floorAt(x2, y2) + Rules.CHEST_HEIGHT);
+	}
+
+	/**
+	 * (x1, y1, h1)에서 (x2, y2, h2)가 보이는가: 두 점 사이에 고정 벽이 없고(0.25타일 간격으로 확인),
+	 * 선분이 바닥에 가리지 않는다(floorClear). 그래서 1층에서는 2층 안쪽이 안 보이고, 2층 가장자리에서는 아래가 보인다.
+	 */
+	boolean lineOfSight(double x1, double y1, double h1, double x2, double y2, double h2) {
 		double d = Math.hypot(x2 - x1, y2 - y1);
 		int n = (int) Math.ceil(d / 0.25);
 		for (int i = 1; i < n; i++) {
 			double t = i / (double) n;
 			int tx = (int) Math.floor(x1 + (x2 - x1) * t);
 			int ty = (int) Math.floor(y1 + (y2 - y1) * t);
-			if (map.isWall(tx, ty) || blocksShot(fromLevel, tx, ty)) {
+			if (map.isWall(tx, ty)) {
 				return false;
 			}
 		}
-		return true;
+		return floorClear(x1, y1, h1, x2, y2, h2);
 	}
 
 	/**
 	 * 침 이동: 한 틱을 두 번에 나눠 움직여(0.175타일씩) 사람을 건너뛰지 않게 한다.
-	 * 침은 뱉은 좀비의 층을 가진다: 1층 침은 2층 칸에 막히고 2층 사람을 맞히지 못한다. 2층 침은 아래로 날아가 누구든 맞힌다.
+	 * 침은 뱉은 높이에서 목표의 가슴 높이로 직선으로 날아가고(Spit.height), 바닥보다 낮아지면 사라진다. 사람의 몸 높이를 지날 때만 맞는다.
 	 */
 	private void moveSpits(double time) {
 		Iterator<Spit> it = spits.iterator();
@@ -1186,13 +1369,14 @@ public final class World {
 				s.traveled += Spit.SPEED * Rules.DT / 2;
 				int stx = (int) Math.floor(s.x);
 				int sty = (int) Math.floor(s.y);
-				if (terrain.isWall(stx, sty) || blocksShot(s.level, stx, sty) || s.traveled > Spit.RANGE) {
+				double sh = s.height();
+				if (terrain.isWall(stx, sty) || s.traveled > Spit.RANGE || sh < map.floorAt(s.x, s.y)) {
 					gone = true;
 					break;
 				}
 				for (Human h : humans.values()) {
 					if (h.isTargetable() && Math.hypot(h.x - s.x, h.y - s.y) <= Spit.HIT_RADIUS
-							&& canHitAt(s.level, h.x, h.y)) {
+							&& sh >= h.z - 0.2 && sh <= h.z + 1.9) {
 						if (time >= h.hurtUntil && time >= Rules.SPAWN_PROTECTION_SECONDS) {
 							damage(h, 1, s.zombieId, time);
 						}
@@ -1234,13 +1418,13 @@ public final class World {
 		}
 	}
 
-	/** 부머 폭발: 반경 안의 살아 있는 인간에게 1 피해(맞은 뒤 무적 시간 중이면 무시). 층이 다른 사람(난간 위·아래)은 맞지 않는다. */
+	/** 부머 폭발: 반경 안의 살아 있는 인간에게 1 피해(맞은 뒤 무적 시간 중이면 무시). 높이가 다른 사람(난간 위·아래)은 맞지 않는다. */
 	private void explode(Zombie boomer, double time) {
 		emit(GameEvent.exploded(boomer.id, round2(boomer.x), round2(boomer.y)));
 		for (Human h : humans.values()) {
 			if (h.isTargetable() && time >= h.hurtUntil && time >= Rules.SPAWN_PROTECTION_SECONDS
 					&& Math.hypot(h.x - boomer.x, h.y - boomer.y) <= ZombieType.BOOMER_RADIUS
-					&& map.levelsMeet(h.x, h.y, boomer.x, boomer.y)) {
+					&& Math.abs(h.z - boomer.z) <= Rules.REACH_HEIGHT) {
 				damage(h, 1, boomer.id, time);
 			}
 		}
@@ -1256,6 +1440,7 @@ public final class World {
 			h.mx = 0;
 			h.my = 0;
 			h.fire = false;
+			h.jump = false;
 			h.reviveProgress = 0;
 			h.loseItems();
 			emit(GameEvent.died(h.playerId, zombieId));
@@ -1274,7 +1459,7 @@ public final class World {
 			Human helper = null;
 			for (Human o : humans.values()) {
 				if (o != h && o.isTargetable() && Math.hypot(o.x - h.x, o.y - h.y) <= Rules.REVIVE_RADIUS
-						&& map.levelsMeet(o.x, o.y, h.x, h.y)) {
+						&& Math.abs(o.z - h.z) <= Rules.REACH_HEIGHT) {
 					helper = o;
 					break;
 				}
@@ -1304,8 +1489,9 @@ public final class World {
 			for (int gx = cx - 1; gx <= cx + 1; gx++) {
 				for (int j = grid.first(gx, gy); j != SpatialGrid.NONE; j = grid.next(j)) {
 					Zombie z = zombies.get(j);
-					if (!z.dead && Math.hypot(h.x - z.x, h.y - z.y) < contact && map.levelsMeet(h.x, h.y, z.x, z.y)) {
-						return z; // 층이 다르면(난간 위·아래) 닿아도 공격하지 못한다
+					if (!z.dead && Math.hypot(h.x - z.x, h.y - z.y) < contact
+							&& Math.abs(h.z - z.z) <= Rules.REACH_HEIGHT) {
+						return z; // 높이가 다르면(난간 위·아래) 겹쳐 보여도 공격하지 못한다
 					}
 				}
 			}

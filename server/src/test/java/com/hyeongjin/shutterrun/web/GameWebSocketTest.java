@@ -131,7 +131,7 @@ class GameWebSocketTest {
 	}
 
 	@Test
-	void 도감은_좀비_7종과_맵_4개와_총_아이템을_돌려준다() throws Exception {
+	void 도감은_좀비_7종과_맵_5개와_총_아이템을_돌려준다() throws Exception {
 		HttpResponse<String> res = http.send(
 				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/codex")).build(),
 				HttpResponse.BodyHandlers.ofString());
@@ -139,7 +139,8 @@ class GameWebSocketTest {
 
 		assertThat(res.statusCode()).isEqualTo(200);
 		assertThat(codex.get("zombies").size()).isEqualTo(7);
-		assertThat(codex.get("maps").size()).isEqualTo(4);
+		assertThat(codex.get("maps").size()).isEqualTo(5);
+		assertThat(codex.get("maps").get(4).get("id").asString()).isEqualTo("rooftops");
 		assertThat(codex.get("maps").get(3).get("id").asString()).isEqualTo("italy");
 		assertThat(codex.get("maps").get(2).get("id").asString()).isEqualTo("villa");
 		assertThat(codex.get("maps").get(2).get("levels").size()).isEqualTo(44); // 층이 있는 맵만 levels를 싣는다

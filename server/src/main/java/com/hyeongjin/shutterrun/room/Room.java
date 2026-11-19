@@ -455,7 +455,8 @@ public final class Room {
 	private void handleInput(Command.Input in) {
 		Player p = findByConn(in.conn());
 		if (p != null) {
-			world.setInput(p.id, in.seq(), in.mx(), in.my(), in.aim(), in.fire(), in.viewTime(), in.aimDist());
+			world.setInput(p.id, in.seq(), in.mx(), in.my(), in.aim(), in.fire(), in.viewTime(), in.aimDist(),
+					in.jump());
 		}
 	}
 
@@ -829,16 +830,17 @@ public final class Room {
 			int revive = h.isDead() ? (int) Math.round(h.reviveProgress() / Rules.REVIVE_SECONDS * 100) : 0;
 			list.add(new ServerMessage.SnapPlayer(h.playerId(), round2(h.x()), round2(h.y()), round2(h.aim()), state,
 					h.hp(), h.gun().name(), h.magazine(), h.reserveAmmo(), h.isReloading() ? 1 : 0, h.lastSeq(),
-					h.ownedMask(), h.barricades(), revive));
+					h.ownedMask(), h.barricades(), revive, round2(h.z()), round2(h.vz()), h.isGrounded() ? 1 : 0));
 		}
 		double time = roundTime();
-		List<Number> z = new ArrayList<>(world.zombies().size() * 5);
+		List<Number> z = new ArrayList<>(world.zombies().size() * 6);
 		for (Zombie zombie : world.zombies()) {
 			z.add(zombie.id());
 			z.add(round2(zombie.x()));
 			z.add(round2(zombie.y()));
 			z.add(zombie.type().ordinal());
 			z.add(zombie.flags(time));
+			z.add(round2(zombie.z()));
 		}
 		List<Number> it = new ArrayList<>(world.items().size() * 4);
 		for (Item item : world.items()) {

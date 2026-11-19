@@ -447,15 +447,16 @@ const TILE_COLORS: Record<string, [string, string]> = {
   E: ['#e0b04c', '탈출구 후보(판마다 한 곳만 열림)'],
 };
 
-/** 층이 있는 맵의 바닥 색(levels의 '1' = 2층, 's' = 계단). 1층은 TILE_COLORS의 바닥색 그대로 */
+/** 층이 있는 맵의 바닥 색(levels의 '1' = 2층, 's' = 계단, 'b' = 낮은 상자). 1층은 TILE_COLORS의 바닥색 그대로 */
 const LEVEL_COLORS: Record<string, [string, string]> = {
-  '1': ['#5b7099', '2층(1층을 내려다보며 쏠 수 있고, 좀비는 계단으로만 올라옴)'],
+  '1': ['#5b7099', '2층(아래를 내려다보며 쏠 수 있다. 계단으로, 또는 상자를 밟고 뛰어서 오른다)'],
   s: ['#b9a24c', '계단'],
+  b: ['#a0703c', '낮은 상자(스페이스로 뛰어서 올라선다)'],
 };
 
 /**
  * 맵 타일을 그대로 작은 그림으로 그린다(서버가 쓰는 맵과 같다). px: 타일 하나의 크기.
- * levels가 있으면 2층·계단 바닥을 다른 색으로 칠한다.
+ * levels가 있으면 2층·계단·낮은 상자를 다른 색으로 칠한다.
  */
 function miniMap(rows: string[], w: number, h: number, px: number, levels?: string[] | null): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -472,9 +473,9 @@ function miniMap(rows: string[], w: number, h: number, px: number, levels?: stri
   return canvas;
 }
 
-/** 맵에 2층이나 계단이 하나라도 있는가 */
+/** 맵에 2층·계단·낮은 상자가 하나라도 있는가 */
 function hasLevels(levels?: string[] | null): boolean {
-  return !!levels && levels.some((row) => /[1s]/.test(row));
+  return !!levels && levels.some((row) => /[1sb]/.test(row));
 }
 
 function renderMapCodex(c: Codex): HTMLElement {
@@ -945,7 +946,7 @@ renderMute();
 els.muteBtn.addEventListener('click', () => {
   toggleMute();
   renderMute();
-  els.muteBtn.blur(); // 버튼에 초점이 남아 스페이스(발사)가 버튼을 누르지 않게
+  els.muteBtn.blur(); // 버튼에 초점이 남아 스페이스(점프)가 버튼을 누르지 않게
 });
 window.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyM' || e.repeat) return;
@@ -1327,10 +1328,11 @@ function onSnapForPrediction(snap: Snap): void {
   if (!controllable || !serverMe) {
     predictor.deactivate();
   } else if (!predictor.active) {
-    predictor.reset(serverMe.x, serverMe.y);
+    predictor.reset(serverMe.x, serverMe.y, serverMe.z, serverMe.vz ?? 0, serverMe.gr !== 0);
     currentAim = serverMe.a;
   } else {
-    predictor.reconcile(serverMe.x, serverMe.y, serverMe.q);
+    // 높이(z)·수직 속도·땅에 서 있는지도 서버 값에서 다시 계산한다(뛰는 중에도 어긋나지 않게)
+    predictor.reconcile(serverMe.x, serverMe.y, serverMe.q, serverMe.z, serverMe.vz ?? 0, serverMe.gr !== 0);
   }
 }
 
@@ -1353,10 +1355,12 @@ function inputTick(): void {
   if (!predictor?.active || !connection || !rules || !serverMe || snapPaused) return; // 멈춘 동안은 보내지도, 움직이지도 않는다
   const { mx, my } = moveVector();
   // 화면이 지금 그리는 시각을 같이 보낸다: 서버는 그 시각의 좀비 위치로 명중을 판정한다(보이는 대로 맞게)
-  const seq = connection.input(mx, my, currentAim, input.firing(), lastViewTime, currentAimDist);
+  // 점프: 스페이스를 누르고 있는 동안. 카운트다운 중에는 서버가 움직이지 않으므로 보내지도 예측하지도 않는다
+  const jump = snapPhase === 'PLAYING' && input.jumping();
+  const seq = connection.input(mx, my, currentAim, input.firing(), lastViewTime, currentAimDist, jump);
   // 카운트다운 중에는 서버가 움직이지 않으므로 예측도 제자리. 총과 상관없이 속도는 같다.
   const step = snapPhase === 'PLAYING' ? rules.playerSpeed / rules.tickRate : 0;
-  predictor.apply(seq, mx, my, step);
+  predictor.apply(seq, mx, my, step, jump);
 }
 
 /** 화면 왼쪽 위 알림. 4초 뒤 사라지고 최대 5줄만 남긴다. */
@@ -1428,7 +1432,7 @@ function frame(now: number): void {
 
   // 나는 예측 위치로, 다른 사람과 좀비는 보간한 서버 위치로 그린다.
   const players = predicted
-    ? view.players.map((p) => (p.id === myId ? { ...p, x: predicted.x, y: predicted.y, a: currentAim } : p))
+    ? view.players.map((p) => (p.id === myId ? { ...p, x: predicted.x, y: predicted.y, z: predicted.z, a: currentAim } : p))
     : view.players;
   const mineAny = players.find((p) => p.id === myId);
   // 내가 조종할 수 있는 상태: 살아 있고 탈출하지 않음(최신 스냅숏 기준)

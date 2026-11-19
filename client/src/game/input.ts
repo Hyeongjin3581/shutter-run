@@ -1,6 +1,6 @@
 /**
- * 키보드(WASD·방향키), 마우스(조준·발사), 숫자 키(총 고르기) 입력을 모은다.
- * 서버에는 "누르고 있는 방향", 조준 각도, "방아쇠를 당기고 있는가"만 보낸다. 위치·명중은 서버가 계산한다(설계 문서 4.1).
+ * 키보드(WASD·방향키, 스페이스 = 점프), 마우스(조준·발사), 숫자 키(총 고르기) 입력을 모은다.
+ * 서버에는 "누르고 있는 방향", 조준 각도, "방아쇠를 당기고 있는가", "점프 키를 누르고 있는가"만 보낸다. 위치·명중은 서버가 계산한다(설계 문서 4.1).
  */
 
 const UP = new Set(['KeyW', 'ArrowUp']);
@@ -107,9 +107,14 @@ export class InputController {
     return { mx, my };
   }
 
-  /** 방아쇠: 마우스 왼쪽 버튼 또는 스페이스를 누르고 있는 동안. 연사 간격은 서버가 지킨다. */
+  /** 방아쇠: 마우스 왼쪽 버튼을 누르고 있는 동안. 연사 간격은 서버가 지킨다. (스페이스는 점프) */
   firing(): boolean {
-    return this.enabled && (this.mouseDown || this.pressed.has('Space'));
+    return this.enabled && this.mouseDown;
+  }
+
+  /** 점프: 스페이스를 누르고 있는 동안. 땅에 닿을 때마다 뛰는 것은 서버(와 예측기)가 정한다 */
+  jumping(): boolean {
+    return this.enabled && this.pressed.has('Space');
   }
 }
 

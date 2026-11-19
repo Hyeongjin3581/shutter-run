@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LEVEL_GROUND, LEVEL_STAIRS, LEVEL_UPPER, moveCircle, normalize, overlapsWall, Predictor, WallGrid } from './predictor';
+import { groundUnder, moveCircle, normalize, overlapsWall, Predictor, stepBody, WallGrid, type Body } from './predictor';
 
 const R = 0.35;
 const STEP = 4.0 / 20; // 서버 PLAYER_SPEED × DT
@@ -89,7 +89,7 @@ describe('Predictor', () => {
     p.reset(2, 2.5);
     p.apply(1, 1, 0, STEP);
     p.reconcile(6.5, 4.5, 1);
-    expect(p.renderPos(0)).toEqual({ x: 6.5, y: 4.5 });
+    expect(p.renderPos(0)).toEqual({ x: 6.5, y: 4.5, z: 0 });
   });
 
   it('반올림 때문에 벽과 살짝 겹친 서버 좌표에서도 벽을 따라 미끄러진다', () => {
@@ -131,92 +131,228 @@ describe('Predictor', () => {
 });
 
 /**
- * 높낮이 맵(9×5). 2층 = (4~6, 1~2), 계단 = (3, 1) — 왼쪽 (2, 1)은 1층, 오른쪽 (4, 1)은 2층. (3, 2)는 벽.
- * #########        000000000
- * #.......#        000s11100
- * #..#....#        000011100
- * #.......#        000000000
- * #########        000000000
+ * 높낮이 맵(11×6). 규칙서 docs/heights-spec.md 3장.
+ * 1층 → 계단 (3~4, 1) → 2층 (5~8, 1~2). (9, 1~2)는 2층 옆의 1층(턱 높이 1.6). (8, 3)은 낮은 상자(0.8), 그 아래 (8, 4)는 1층.
+ * ###########      00000000000
+ * #.........#      000ss111100
+ * #..##.....#      00000111100
+ * #.........#      00000000b00
+ * #.........#      00000000000
+ * ###########      00000000000
  */
-const LEVEL_ROWS = ['#########', '#.......#', '#..#....#', '#.......#', '#########'];
-const LEVELS = ['000000000', '000s11100', '000011100', '000000000', '000000000'];
-const levelGrid = () => new WallGrid({ w: 9, h: 5, rows: LEVEL_ROWS, levels: LEVELS });
+const H_ROWS = ['###########', '#.........#', '#..##.....#', '#.........#', '#.........#', '###########'];
+const H_LEVELS = ['00000000000', '000ss111100', '00000111100', '00000000b00', '00000000000', '00000000000'];
+const heightGrid = () => new WallGrid({ w: 11, h: 6, rows: H_ROWS, levels: H_LEVELS });
 
-describe('높낮이(1층·2층·계단, 서버와 같은 규칙)', () => {
-  it('칸의 층을 읽는다(벽·맵 밖은 1층)', () => {
-    const g = levelGrid();
-    expect(g.levelAt(1.5, 1.5)).toBe(LEVEL_GROUND);
-    expect(g.levelAt(3.5, 1.5)).toBe(LEVEL_STAIRS);
-    expect(g.levelAt(5.5, 2.5)).toBe(LEVEL_UPPER);
-    expect(g.levelAt(3.5, 2.5)).toBe(LEVEL_GROUND); // 벽
-    expect(g.levelAt(-1, 99)).toBe(LEVEL_GROUND);
-    expect(g.isWall(5, 2)).toBe(false); // 2층 바닥은 벽이 아니다(바리케이드를 세울 수 있는 칸)
-  });
+/** (x, y)의 바닥에 서 있는 예측기 */
+function standing(g: WallGrid, x: number, y: number): Predictor {
+  const p = new Predictor(g, R);
+  p.reset(x, y);
+  return p;
+}
 
-  it('1층에서는 2층 칸이 벽처럼 막는다', () => {
-    const g = levelGrid();
-    const [x, y] = moveCircle(g, 5.5, 3.5, R, 0, -0.5); // 아래에서 2층 쪽으로
-    expect(x).toBe(5.5);
-    expect(y).toBeCloseTo(3 + R, 5);
-    const [x2] = moveCircle(g, 7.5, 1.5, R, -0.5, 0); // 오른쪽에서 2층 쪽으로
-    expect(x2).toBeCloseTo(7 + R, 5);
-  });
-
-  it('2층에서는 1층 칸이 막는다(난간에서 떨어지지 않는다)', () => {
-    const g = levelGrid();
-    const [, y] = moveCircle(g, 5.5, 2.5, R, 0, 0.5);
-    expect(y).toBeCloseTo(3 - R, 5);
-    const [x] = moveCircle(g, 6.5, 1.5, R, 0.5, 0);
-    expect(x).toBeCloseTo(7 - R, 5);
-    // 난간을 따라 미끄러진다(축 분리)
-    const [sx, sy] = moveCircle(g, 5.0, 2.6, R, 0.2, 0.2);
-    expect(sx).toBeCloseTo(5.2, 10);
-    expect(sy).toBeCloseTo(3 - R, 5);
+describe('높이·점프(규칙서 3장, 서버와 같은 계산 순서)', () => {
+  it('바닥 높이를 읽는다', () => {
+    const g = heightGrid();
+    expect(g.heights.floorAt(1.5, 1.5)).toBe(0);
+    expect(g.heights.floorAt(6.5, 2.5)).toBe(1.6);
+    expect(g.heights.floorAt(8.5, 3.5)).toBe(0.8);
+    expect(g.heights.floorAt(4, 1.5)).toBeCloseTo(0.8, 10); // 2칸 계단의 가운데
+    expect(g.isWall(6, 2)).toBe(false); // 2층 바닥은 벽이 아니다(바리케이드를 세울 수 있는 칸)
+    expect(g.isMapWall(3, 2)).toBe(true);
+    expect(standing(g, 6.5, 2.5).z).toBe(1.6);
   });
 
   it('계단으로 1층에서 2층으로 올라가고 다시 내려온다', () => {
-    const g = levelGrid();
-    const p = new Predictor(g, R);
-    p.reset(1.5, 1.5);
+    const g = heightGrid();
+    const p = standing(g, 1.5, 1.5);
     let seq = 0;
-    for (let i = 0; i < 20; i++) p.apply(++seq, 1, 0, STEP); // 오른쪽으로 4타일
-    expect(p.x).toBeGreaterThan(5);
-    expect(g.levelAt(p.x, p.y)).toBe(LEVEL_UPPER);
-    for (let i = 0; i < 10; i++) p.apply(++seq, 0, 1, STEP); // 2층에서 아래로: 난간에 막힌다
-    expect(p.y).toBeCloseTo(3 - R, 5);
-    for (let i = 0; i < 30; i++) p.apply(++seq, -1, -1, STEP); // 왼쪽 위로: 계단을 지나 1층으로
+    const zs: number[] = [];
+    for (let i = 0; i < 25; i++) {
+      p.apply(++seq, 1, 0, STEP); // 오른쪽으로 5타일
+      zs.push(p.z);
+    }
+    expect(p.x).toBeGreaterThan(6);
+    expect(p.z).toBe(1.6);
+    expect(p.grounded).toBe(true);
+    for (let i = 1; i < zs.length; i++) expect(zs[i]).toBeGreaterThanOrEqual(zs[i - 1]); // 오르는 동안 높이는 줄지 않는다
+    for (let i = 0; i < 30; i++) p.apply(++seq, -1, 0, STEP); // 다시 왼쪽으로
     expect(p.x).toBeCloseTo(1 + R, 5);
-    expect(g.levelAt(p.x, p.y)).toBe(LEVEL_GROUND);
+    expect(p.z).toBe(0);
+    expect(p.grounded).toBe(true);
   });
 
-  it('계단 위에서는 진짜 벽만 막는다', () => {
-    const g = levelGrid();
-    const [, y] = moveCircle(g, 3.5, 1.5, R, 0, 0.5); // 계단 아래 (3, 2)는 벽
-    expect(y).toBeCloseTo(2 - R, 5);
-    expect(overlapsWall(g, 3.5, 1.5, 0.6)).toBe(true); // 위아래 벽과 겹친다(양옆 1층·2층 칸은 막지 않는다)
-    expect(overlapsWall(g, 3.5, 1.5, R)).toBe(false);
-    expect(overlapsWall(g, 3.5, 1.5, R, LEVEL_GROUND)).toBe(false);
-    expect(overlapsWall(g, 3.9, 1.5, R, LEVEL_GROUND)).toBe(true); // 1층 기준이면 오른쪽 2층 칸에 걸린다
-    expect(overlapsWall(g, 3.9, 1.5, R)).toBe(false); // 계단 위 기준이면 걸리지 않는다
+  it('2층 가장자리는 걸어서는 못 나간다(난간)', () => {
+    const g = heightGrid();
+    const p = standing(g, 6.5, 2.5);
+    let seq = 0;
+    for (let i = 0; i < 10; i++) p.apply(++seq, 0, 1, STEP); // 아래 1층 쪽으로
+    expect(p.y).toBeCloseTo(3 - R, 5);
+    expect(p.z).toBe(1.6);
+    for (let i = 0; i < 4; i++) p.apply(++seq, 1, 1, STEP); // 난간을 따라 미끄러진다(축 분리)
+    expect(p.x).toBeGreaterThan(6.9);
+    expect(p.y).toBeCloseTo(3 - R, 5);
   });
 
-  it('서버 보정: 2층 난간에 붙은 위치가 반올림으로 겹쳐도 2층 기준으로 푼다', () => {
-    const g = levelGrid();
+  it('뛰면 난간을 넘어 1층으로 떨어진다', () => {
+    const g = heightGrid();
+    const p = standing(g, 6.5, 2.5);
+    let seq = 0;
+    for (let i = 0; i < 5; i++) p.apply(++seq, 0, 1, STEP);
+    expect(p.y).toBeCloseTo(3 - R, 5);
+    p.apply(++seq, 0, 1, STEP, true); // 점프
+    expect(p.grounded).toBe(false);
+    expect(p.z).toBeGreaterThan(1.6);
+    for (let i = 0; i < 25; i++) p.apply(++seq, 0, 1, STEP);
+    expect(p.y).toBeGreaterThan(3 + R); // 난간 너머
+    expect(p.z).toBe(0);
+    expect(p.grounded).toBe(true);
+  });
+
+  it('낮은 상자는 걸어서는 못 오르고 뛰어서 오른다', () => {
+    const g = heightGrid();
+    const p = standing(g, 8.5, 4.5);
+    let seq = 0;
+    for (let i = 0; i < 6; i++) p.apply(++seq, 0, -1, STEP); // 위쪽 상자로 걸어가면 막힌다
+    expect(p.y).toBeCloseTo(4 + R, 5);
+    expect(p.z).toBe(0);
+    for (let i = 0; i < 12; i++) p.apply(++seq, 0, -1, STEP, i < 3); // 뛰어서
+    expect(p.y).toBeLessThan(4);
+    expect(p.z).toBe(0.8);
+    expect(p.grounded).toBe(true);
+  });
+
+  it('상자에서 2층으로 뛰어오른다', () => {
+    const g = heightGrid();
+    const p = standing(g, 8.5, 3.5);
+    expect(p.z).toBe(0.8);
+    let seq = 0;
+    for (let i = 0; i < 4; i++) p.apply(++seq, 0, -1, STEP); // 걸어서는 2층(1.6)에 못 오른다
+    expect(p.y).toBeCloseTo(3 + R, 5);
+    expect(p.z).toBe(0.8);
+    for (let i = 0; i < 12; i++) p.apply(++seq, 0, -1, STEP, i < 3);
+    expect(p.y).toBeLessThan(3);
+    expect(p.z).toBe(1.6);
+    expect(p.grounded).toBe(true);
+  });
+
+  it('땅에서 2층으로 바로는 못 뛰어오른다', () => {
+    const g = heightGrid();
+    const p = standing(g, 9.5, 1.5);
+    let seq = 0;
+    let top = 0;
+    for (let i = 0; i < 40; i++) {
+      p.apply(++seq, -1, 0, STEP, true); // 스페이스를 누른 채 2층 쪽으로
+      top = Math.max(top, p.z);
+    }
+    expect(p.x).toBeCloseTo(9 + R, 5);
+    expect(top).toBeLessThan(1.25); // 2층(1.6)에 닿으려면 1.25는 넘어야 한다
+    expect(top).toBeGreaterThan(0.7);
+  });
+
+  it('스페이스를 누르고 있으면 땅에 닿을 때마다 다시 뛴다', () => {
+    const g = heightGrid();
+    const p = standing(g, 1.5, 4.5);
+    let jumps = 0;
+    let wasGrounded = true;
+    for (let seq = 1; seq <= 40; seq++) {
+      p.apply(seq, 0, 0, STEP, true);
+      if (wasGrounded && !p.grounded) jumps++;
+      wasGrounded = p.grounded;
+    }
+    expect(jumps).toBeGreaterThanOrEqual(3);
+  });
+
+  it('카운트다운 중(step 0)에는 뛰지도 않는다', () => {
+    const p = standing(heightGrid(), 1.5, 4.5);
+    p.apply(1, 0, 0, 0, true);
+    expect(p.z).toBe(0);
+    expect(p.grounded).toBe(true);
+  });
+
+  it('한 틱의 계산 순서: 점프 → 수평 이동 → 수직', () => {
+    const g = heightGrid();
+    const b: Body = { x: 1.5, y: 4.5, z: 0, vz: 0, grounded: true };
+    stepBody(g, b, R, 0.2, 0, true);
+    expect(b.x).toBeCloseTo(1.7, 10);
+    expect(b.vz).toBeCloseTo(6.5 - 22 * 0.05, 10);
+    expect(b.z).toBeCloseTo((6.5 - 22 * 0.05) * 0.05, 10);
+    expect(b.grounded).toBe(false);
+    // 발밑 바닥: 가운데와 네 모서리 중 z + 0.35 이하인 가장 높은 바닥
+    expect(groundUnder(g, 8.5, 3.9, 0.8, R)).toBe(0.8); // 상자 위
+    expect(groundUnder(g, 8.5, 4.2, 0, R)).toBe(0); // 상자에 걸쳐 있어도 못 오를 높이는 치지 않는다
+    expect(groundUnder(g, 8.5, 4.2, 0.5, R)).toBe(0.8);
+  });
+
+  it('서버 보정: 공중 상태(z, vz, gr)에서 남은 입력을 다시 계산한다', () => {
+    const g = heightGrid();
+    const p = standing(g, 1.5, 4.5);
+    p.apply(1, 1, 0, STEP, true);
+    p.apply(2, 1, 0, STEP, true);
+    p.apply(3, 1, 0, STEP, true);
+    // 서버가 입력 1까지 반영한 상태를 그대로 돌려주면(반올림 없이) 어긋남이 없다
+    const b: Body = { x: 1.5, y: 4.5, z: 0, vz: 0, grounded: true };
+    stepBody(g, b, R, STEP, 0, true);
+    const before = { x: p.x, z: p.z };
+    p.reconcile(b.x, b.y, 1, b.z, b.vz, b.grounded);
+    expect(p.lastCorrection).toBeLessThan(1e-9);
+    expect(p.x).toBeCloseTo(before.x, 10);
+    expect(p.z).toBeCloseTo(before.z, 10);
+    expect(p.pendingCount).toBe(2);
+    // 서버가 "뛰지 않았다"고 하면 그 상태에서 다시 계산한다
+    p.reconcile(1.7, 4.5, 1, 0, 0, true);
+    expect(p.grounded).toBe(false); // 남은 입력 2·3에서 다시 뛴다
+    expect(p.renderPos(1).z).toBeGreaterThan(0);
+  });
+
+  it('서버 보정: 2층 난간에 붙은 위치가 반올림으로 겹쳐도 풀고 난간을 따라 움직인다', () => {
+    const g = heightGrid();
     const p = new Predictor(g, R);
-    p.reset(5.5, 2.65); // 서버 위치 3 - R - EPS가 2.65로 반올림돼 오면 아래 1층 칸과 닿는다
-    expect(overlapsWall(g, p.x, p.y, R, LEVEL_UPPER)).toBe(false);
+    p.reset(6.5, 2.65, 1.6, 0, true); // 서버 위치 3 - R - EPS가 2.65로 반올림돼 오면 아래 1층 칸과 닿는다
     expect(Math.abs(p.y - 2.65)).toBeLessThanOrEqual(0.0100001);
-    p.apply(1, 1, 0, STEP); // 겹침이 풀렸으니 난간을 따라 움직일 수 있다
-    expect(p.x).toBeCloseTo(5.7, 10);
+    expect(p.y).toBeLessThan(2.65);
+    p.apply(1, 1, 0, STEP);
+    expect(p.x).toBeCloseTo(6.7, 10);
+    expect(p.z).toBe(1.6);
   });
 
-  it('층이 없는 맵과 전부 1층인 맵은 예전과 똑같이 움직인다', () => {
+  it('높이를 받지 못하면 그 자리의 바닥에 선 것으로 본다', () => {
+    const p = new Predictor(heightGrid(), R);
+    p.reset(6.5, 1.5);
+    expect(p.z).toBe(1.6);
+    p.apply(1, 0, 0, STEP);
+    p.reconcile(6.5, 1.5, 1);
+    expect(p.z).toBe(1.6);
+    expect(p.grounded).toBe(true);
+  });
+
+  it('층이 없는 맵과 전부 1층인 맵은 예전과 똑같이 움직인다(뛰어도 수평 이동은 같다)', () => {
     const rows = ['########', '#....#.#', '#....#.#', '#....#.#', '#......#', '########'];
     const flat = new WallGrid({ w: 8, h: 6, rows, levels: rows.map((r) => '0'.repeat(r.length)) });
     const none = new WallGrid({ w: 8, h: 6, rows, levels: null });
+    expect(flat.heights.flat).toBe(true);
     for (const [x, y, dx, dy] of [[4.6, 2.5, 0.2, 0.2], [1.5, 2.5, -0.5, 0], [2.5, 4.5, 0.2, 0.2], [6.5, 1.5, -0.2, -0.2]]) {
-      expect(moveCircle(flat, x, y, R, dx, dy)).toEqual(moveCircle(grid, x, y, R, dx, dy));
-      expect(moveCircle(none, x, y, R, dx, dy)).toEqual(moveCircle(grid, x, y, R, dx, dy));
+      const want = moveCircle(grid, x, y, R, dx, dy);
+      for (const g of [flat, none, grid]) {
+        for (const jump of [false, true]) {
+          const b: Body = { x, y, z: 0, vz: 0, grounded: true };
+          stepBody(g, b, R, dx, dy, jump);
+          expect([b.x, b.y]).toEqual(want);
+          expect(b.grounded).toBe(!jump);
+          if (!jump) expect(b.z).toBe(0);
+        }
+      }
     }
+    // 평지에서 뛰면 올라갔다가 제자리(높이 0)로 돌아온다
+    const p = standing(grid, 2, 2.5);
+    p.apply(1, 0, 0, STEP, true);
+    let top = p.z;
+    for (let seq = 2; seq <= 14; seq++) {
+      p.apply(seq, 0, 0, STEP);
+      top = Math.max(top, p.z);
+    }
+    expect(top).toBeGreaterThan(0.7);
+    expect(p.z).toBe(0);
+    expect(p.grounded).toBe(true);
   });
 });

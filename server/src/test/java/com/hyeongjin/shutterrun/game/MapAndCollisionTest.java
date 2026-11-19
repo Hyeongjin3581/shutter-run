@@ -69,7 +69,8 @@ class MapAndCollisionTest {
 		// 분수 광장(1층)과 발코니(2층)는 벽 없이 맞닿아 있지만(난간) 걸어서 넘을 수 없다
 		assertThat(map.isWall(37, 18)).isFalse();
 		assertThat(map.levelAt(37, 18)).isEqualTo(GameMap.LEVEL_GROUND);
-		assertThat(map.canPass(37, 18, 38, 18)).isFalse();
+		assertThat(map.canMove(37, 18, 38, 18)).isFalse(); // 땅 → 2층(1.6)은 못 오른다
+		assertThat(map.canMove(38, 18, 37, 18)).isTrue(); // 2층 → 땅은 난간을 넘어 내려갈 수 있다
 
 		// B(성벽 담장길, 2층): 서쪽 계단(41~43 × 38~39)과 북쪽 계단(57~58 × 11~13) 양쪽으로 뚫려 있다
 		assertThat(map.levelAt(42, 38)).isEqualTo(GameMap.LEVEL_STAIRS);
@@ -92,7 +93,8 @@ class MapAndCollisionTest {
 			GameMap map = MapLoader.loadResource(path);
 			assertThat(map.hasLevels()).isFalse();
 			assertThat(map.levels()).isNull();
-			assertThat(new Terrain(map).forPosition(3.5, 3.5)).isInstanceOf(Terrain.class); // 층별 지형을 거치지 않는다
+			assertThat(map.floorAt(3.5, 3.5)).isZero(); // 모든 바닥 높이가 0
+			assertThat(map.canMove(3, 3, 4, 4)).isTrue();
 		}
 	}
 

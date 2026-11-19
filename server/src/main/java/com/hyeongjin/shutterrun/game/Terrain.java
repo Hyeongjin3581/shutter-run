@@ -18,31 +18,10 @@ public final class Terrain implements Solid {
 	/** 바리케이드가 있는 타일 인덱스(세운 순서). 스냅숏을 만들 때 맵 전체를 훑지 않으려고 따로 둔다. */
 	private final Set<Integer> barricades = new LinkedHashSet<>();
 	private int version;
-	/** 층별 지형(1층에 선 것에게는 2층 칸이, 2층에 선 것에게는 1층 칸이 벽). forLevel 참고 */
-	private final Solid groundView;
-	private final Solid upperView;
 
 	public Terrain(GameMap map) {
 		this.map = map;
 		this.barricadeHp = new double[map.width() * map.height()];
-		this.groundView = (tx, ty) -> isWall(tx, ty) || map.blocksLevel(tx, ty, GameMap.LEVEL_GROUND);
-		this.upperView = (tx, ty) -> isWall(tx, ty) || map.blocksLevel(tx, ty, GameMap.LEVEL_UPPER);
-	}
-
-	/**
-	 * 층 level(GameMap.LEVEL_*)에 서 있는 것이 움직일 때 쓰는 지형.
-	 * 벽·바리케이드에 더해 다른 층 칸도 막힌 것으로 본다. 계단 위(LEVEL_STAIRS)거나 층이 없는 맵이면 이 지형 그대로다.
-	 */
-	public Solid forLevel(int level) {
-		if (!map.hasLevels() || level == GameMap.LEVEL_STAIRS) {
-			return this;
-		}
-		return level == GameMap.LEVEL_UPPER ? upperView : groundView;
-	}
-
-	/** 좌표 (x, y)에 서 있는 것이 움직일 때 쓰는 지형 */
-	public Solid forPosition(double x, double y) {
-		return map.hasLevels() ? forLevel(map.levelAt(x, y)) : this;
 	}
 
 	public GameMap map() {

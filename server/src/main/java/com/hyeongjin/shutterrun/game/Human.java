@@ -2,18 +2,18 @@ package com.hyeongjin.shutterrun.game;
 
 /**
  * 맵 위의 인간 캐릭터. 방의 틱 스레드에서만 다룬다.
- * 클라이언트가 보낸 것은 이동 방향(mx, my), 조준 각도(aim), 방아쇠 상태(fire), 재장전 요청뿐이고
+ * 클라이언트가 보낸 것은 이동 방향(mx, my), 조준 각도(aim), 방아쇠 상태(fire), 점프(jump), 재장전 요청뿐이고
  * 위치·체력·발사·탄약은 서버가 계산한다.
  */
-public final class Human {
+public final class Human extends Body {
 
 	final int playerId;
-	double x;
-	double y;
 	double aim;
 	double mx;
 	double my;
 	boolean fire;
+	/** 점프 입력(스페이스를 누르고 있는가). 누르고 있으면 땅에 닿을 때마다 뛴다. */
+	boolean jump;
 	long lastSeq = -1;
 	/** 마지막 입력 때 이 사람 화면이 그리던 라운드 시각(보간 시점). 없으면 NaN(지연 보정 없이 판정) */
 	double viewTime = Double.NaN;

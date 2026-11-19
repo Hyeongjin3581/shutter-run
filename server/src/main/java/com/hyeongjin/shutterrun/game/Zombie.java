@@ -1,12 +1,10 @@
 package com.hyeongjin.shutterrun.game;
 
 /** AI 좀비. 방의 틱 스레드에서만 다룬다. */
-public final class Zombie {
+public final class Zombie extends Body {
 
 	final int id;
 	final ZombieType type;
-	double x;
-	double y;
 	final double speed;
 	int hp;
 	/** 넉백 속도(타일/초). 틱마다 줄어든다. */

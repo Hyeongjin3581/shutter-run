@@ -36,6 +36,8 @@ const SMOOTH_MS = 90;
 const JUMP_MIN = 0.1;
 const SETTLE = 0.02;
 const SNAP_DISTANCE = 3;
+/** 스냅숏의 좀비 배열에서 한 마리가 차지하는 칸 수: [id, x, y, 종류, 상태, z] (docs/heights-spec.md 4장) */
+export const ZOMBIE_STRIDE = 6;
 
 export interface ViewPlayer {
   id: number;
@@ -52,6 +54,8 @@ export interface ViewPlayer {
   o: number;
   w: number;
   rv: number;
+  /** 발 높이(타일). 서버가 보내지 않으면 없음(그리는 쪽이 바닥 높이로 대신한다) */
+  z?: number;
 }
 
 export interface ViewZombie {
@@ -64,6 +68,8 @@ export interface ViewZombie {
   type: number;
   /** 상태 비트: 1 비명으로 빨라짐, 2 돌진 준비, 4 돌진 중 */
   f: number;
+  /** 발 높이(타일) */
+  z?: number;
 }
 
 export interface ViewItem {
@@ -94,8 +100,8 @@ export interface ViewState {
 interface Entry {
   serverMs: number;
   snap: Snap;
-  /** z 배열을 id → [x, y, 종류, 상태]로 풀어 둔 것(보간할 때 같은 좀비를 찾기 위해) */
-  zombies: Map<number, [number, number, number, number]>;
+  /** z 배열을 id → [x, y, 종류, 상태, 높이]로 풀어 둔 것(보간할 때 같은 좀비를 찾기 위해) */
+  zombies: Map<number, [number, number, number, number, number]>;
 }
 
 /** 마지막으로 그린 위치와 그때의 속도(타일/ms) */
@@ -152,9 +158,9 @@ export class SnapshotBuffer {
       this.targetDelay = Math.min(MAX_DELAY_MS, this.tickMs + this.jitter + DELAY_MARGIN_MS);
     }
     this.advanceDelay(now);
-    const zombies = new Map<number, [number, number, number, number]>();
-    for (let i = 0; i + 4 < snap.z.length; i += 5) {
-      zombies.set(snap.z[i], [snap.z[i + 1], snap.z[i + 2], snap.z[i + 3], snap.z[i + 4]]);
+    const zombies = new Map<number, [number, number, number, number, number]>();
+    for (let i = 0; i + ZOMBIE_STRIDE - 1 < snap.z.length; i += ZOMBIE_STRIDE) {
+      zombies.set(snap.z[i], [snap.z[i + 1], snap.z[i + 2], snap.z[i + 3], snap.z[i + 4], snap.z[i + 5]]);
     }
 
     const prev = this.entries[this.entries.length - 1];
@@ -181,7 +187,7 @@ export class SnapshotBuffer {
   latestZombie(id: number): { x: number; y: number } | undefined {
     const z = this.entries[this.entries.length - 1]?.snap.z;
     if (!z) return undefined;
-    for (let i = 0; i + 4 < z.length; i += 5) {
+    for (let i = 0; i + ZOMBIE_STRIDE - 1 < z.length; i += ZOMBIE_STRIDE) {
       if (z[i] === id) return { x: z[i + 1], y: z[i + 2] };
     }
     return undefined;
@@ -288,14 +294,17 @@ export class SnapshotBuffer {
         o: pb.o,
         w: pb.w,
         rv: pb.rv,
+        z: pb.z === undefined ? undefined : pa.z === undefined ? pb.z : pa.z + (pb.z - pa.z) * t,
       };
     });
     const zombies: ViewZombie[] = [];
-    for (const [id, [bx, by, type, f]] of b.zombies) {
+    for (const [id, [bx, by, type, f, bz]] of b.zombies) {
       const pa = a.zombies.get(id);
       const x = pa ? pa[0] + (bx - pa[0]) * t : bx;
       const y = pa ? pa[1] + (by - pa[1]) * t : by;
-      zombies.push({ id, x, y, a: this.zombieAngles.get(id) ?? Math.PI / 2, type, f });
+      // 높이는 이어 그릴 때(t > 1) 더 나아가지 않는다(뛰어오르던 좀비가 계속 솟구쳐 보이지 않게)
+      const z = pa ? pa[4] + (bz - pa[4]) * Math.min(1, t) : bz;
+      zombies.push({ id, x, y, a: this.zombieAngles.get(id) ?? Math.PI / 2, type, f, z });
     }
     const items: ViewItem[] = [];
     const it = b.snap.it ?? [];

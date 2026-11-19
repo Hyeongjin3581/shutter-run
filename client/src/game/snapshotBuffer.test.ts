@@ -51,7 +51,7 @@ describe('보간 지연 자동 조절', () => {
 describe('네트워크 멈칫 숨기기', () => {
   /** 좀비 한 마리가 틱마다 0.1타일씩 오른쪽으로 걷는다 */
   function walking(tick: number): Snap {
-    return { ...snap(tick), z: [1, tick * 0.1, 5, 0, 0] };
+    return { ...snap(tick), z: [1, tick * 0.1, 5, 0, 0, 0] };
   }
 
   /**
@@ -98,5 +98,38 @@ describe('네트워크 멈칫 숨기기', () => {
   it('멈칫이 없으면 이어 그리기·따라잡기가 끼어들지 않는다', () => {
     const frames = play(300, (t) => 1000 + t * TICK_MS);
     expect(maxStep(frames, 1000 + 100 * TICK_MS)).toBeLessThan(0.05);
+  });
+});
+
+describe('높이(z) 보간', () => {
+  const player = (x: number, z?: number) => ({ id: 7, x, y: 2, a: 0, s: 'A', hp: 3, g: 'PISTOL' as const, m: 12, r: -1, rl: 0, q: 0, o: 1, w: 0, rv: 0, z });
+
+  it('좀비 배열은 한 마리에 6개([id, x, y, 종류, 상태, z])이고 높이도 보간한다', () => {
+    const buffer = new SnapshotBuffer(TICK_MS);
+    buffer.push({ ...snap(1), z: [1, 1, 5, 2, 4, 0, 2, 9, 9, 0, 0, 1.6] }, 1000);
+    buffer.push({ ...snap(2), z: [1, 2, 5, 2, 4, 0.8, 2, 9, 9, 0, 0, 1.6] }, 1050);
+    const view = buffer.sample(1125); // 지연 100ms → 1틱과 2틱 사이
+    expect(view?.zombies).toHaveLength(2);
+    const z1 = view!.zombies.find((z) => z.id === 1)!;
+    expect(z1.type).toBe(2);
+    expect(z1.f).toBe(4);
+    expect(z1.x).toBeGreaterThan(1.1);
+    expect(z1.x).toBeLessThan(1.9);
+    expect(z1.z).toBeCloseTo(0.8 * (z1.x - 1), 5); // 위치와 같은 비율로 보간
+    expect(view!.zombies.find((z) => z.id === 2)!.z).toBe(1.6);
+    expect(buffer.latestZombie(2)).toEqual({ x: 9, y: 9 });
+  });
+
+  it('플레이어 높이도 보간하고, 서버가 보내지 않으면 비워 둔다', () => {
+    const buffer = new SnapshotBuffer(TICK_MS);
+    buffer.push({ ...snap(1), p: [player(1, 0)] }, 1000);
+    buffer.push({ ...snap(2), p: [player(2, 0.6)] }, 1050);
+    const me = buffer.sample(1125)!.players[0];
+    expect(me.x).toBeGreaterThan(1.1);
+    expect(me.z).toBeCloseTo(0.6 * (me.x - 1), 5);
+    const old = new SnapshotBuffer(TICK_MS);
+    old.push({ ...snap(1), p: [player(1)] }, 1000);
+    old.push({ ...snap(2), p: [player(2)] }, 1050);
+    expect(old.sample(1125)?.players[0].z).toBeUndefined();
   });
 });

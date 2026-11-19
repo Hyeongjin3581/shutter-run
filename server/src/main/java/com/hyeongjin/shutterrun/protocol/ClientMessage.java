@@ -49,8 +49,10 @@ public sealed interface ClientMessage {
 	 * mx, my: 방향 벡터(길이 1 이하), aim: 조준 각도(라디안), fire: 방아쇠, seq: 증가하는 번호,
 	 * vt: 이 입력을 보낼 때 화면이 그리던 라운드 시각(보간 시점). 서버는 이 시각의 좀비 위치로 명중을 판정한다(없으면 null).
 	 * ad: 조준점(마우스가 가리키는 곳)까지의 거리. 바리케이드를 직접 겨누고 쏘면 그 바리케이드가 깎인다(없으면 null).
+	 * j: 점프(스페이스를 누르고 있는가). 누르고 있으면 땅에 닿을 때마다 뛴다(없으면 false).
 	 */
-	record Input(long seq, double mx, double my, double aim, boolean fire, Double vt, Double ad) implements ClientMessage {
+	record Input(long seq, double mx, double my, double aim, boolean fire, Double vt, Double ad, Boolean j)
+			implements ClientMessage {
 	}
 
 	/** 총 고르기(1~4 키, 대기실 상점). 가진 총이면 바꿔 들고, 없으면 크레딧으로 산다. */

@@ -8,6 +8,22 @@ public final class Rules {
 
 	public static final double PLAYER_SPEED = 4.0;
 	public static final double PLAYER_RADIUS = 0.35;
+
+	// 높이·점프(규칙서 docs/heights-spec.md 3장). 화면의 내 캐릭터 예측(predictor.ts)과 같은 값이어야 한다.
+	/** 그냥 걸어 오르는 턱 높이 */
+	public static final double STEP_UP = 0.35;
+	/** 이보다 낮은 곳으로는 걸어서 못 내려간다(난간). 뛰어오른 상태면 넘어간다. */
+	public static final double LEDGE_DROP = 1.2;
+	/** 이 안쪽 내리막은 바닥에 붙어서 내려간다(계단). 더 낮아지면 떨어지기 시작한다. */
+	public static final double STICK_DOWN = 0.4;
+	public static final double GRAVITY = 22;
+	/** 점프 처음 속도. 정점 높이 약 0.96: 낮은 상자(0.8)에 오르고, 상자에서 2층(1.6)으로 오른다. 땅에서 2층으로 바로는 못 간다. */
+	public static final double JUMP_V = 6.5;
+	/** 총구·눈 높이, 가슴 높이(발에서부터). 사격·시야가 바닥에 가리는지 볼 때 쓴다. */
+	public static final double MUZZLE_HEIGHT = 1.3;
+	public static final double CHEST_HEIGHT = 0.9;
+	/** 접촉 피해·줍기·소생이 되는 높이 차 */
+	public static final double REACH_HEIGHT = 1.2;
 	/** 좀비에게 3번 맞으면 탈락 */
 	public static final int PLAYER_HP = 3;
 	/** 한 번 맞은 뒤 이 시간 동안은 다시 맞지 않는다. 없으면 좀비와 겹친 채로 3틱(0.15초) 만에 탈락한다. */

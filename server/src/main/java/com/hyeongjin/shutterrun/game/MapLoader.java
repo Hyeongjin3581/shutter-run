@@ -17,7 +17,7 @@ public final class MapLoader {
 
 	/**
 	 * JSON 파일 형식.
-	 * levels(선택): 칸마다의 층. rows와 같은 크기의 문자열들이고 '0' = 1층(땅), '1' = 2층, 's' = 계단. 없으면 모두 1층.
+	 * levels(선택): 칸마다의 층. rows와 같은 크기의 문자열들이고 '0' = 1층(땅), '1' = 2층, 's' = 계단, 'b' = 낮은 상자. 없으면 모두 1층.
 	 * 벽 칸의 값은 무시한다.
 	 */
 	record MapFile(String id, String name, String description, int w, int h, List<String> rows, List<String> levels) {
@@ -89,7 +89,7 @@ public final class MapLoader {
 		List<GameMap.ExitZone> zones = exitZones(exits, w, h);
 		GameMap map = new GameMap(f.id(), f.name(), f.description() == null ? "" : f.description(), w, h, f.rows(),
 				walls, humans, zombies, exits, zones, levels);
-		// 판마다 어느 후보가 열릴지 모르므로, 모든 시작 지점에서 모든 후보에 갈 수 있어야 한다(층이 있으면 계단으로만 오르내린다).
+		// 판마다 어느 후보가 열릴지 모르므로, 모든 시작 지점에서 모든 후보에 갈 수 있어야 한다(높이는 GameMap.canMove 규칙: 0.9까지 오르고, 내려가는 것은 자유).
 		for (GameMap.Tile s : humans) {
 			for (GameMap.ExitZone zone : zones) {
 				if (!canReach(map, s, zone)) {
@@ -126,6 +126,7 @@ public final class MapLoader {
 					case '0' -> GameMap.LEVEL_GROUND;
 					case '1' -> GameMap.LEVEL_UPPER;
 					case 's' -> GameMap.LEVEL_STAIRS;
+					case 'b' -> GameMap.LEVEL_BOX;
 					default -> throw new InvalidMapException("unknown level '" + c + "' at " + x + "," + y);
 				};
 				if (walls[y * w + x]) {
@@ -187,7 +188,7 @@ public final class MapLoader {
 
 	private static final int[][] DIRS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
 
-	/** 시작 지점에서 상하좌우로만 움직여 탈출구 후보에 갈 수 있는지(BFS). 1층과 2층 사이는 계단으로만 오간다. */
+	/** 시작 지점에서 상하좌우로만 움직여 탈출구 후보에 갈 수 있는지(BFS). 높이는 GameMap.canMove 규칙을 따른다. */
 	private static boolean canReach(GameMap map, GameMap.Tile start, GameMap.ExitZone zone) {
 		boolean[] seen = new boolean[map.width() * map.height()];
 		ArrayDeque<GameMap.Tile> queue = new ArrayDeque<>();
@@ -201,7 +202,7 @@ public final class MapLoader {
 			for (int[] d : DIRS) {
 				int nx = t.x() + d[0];
 				int ny = t.y() + d[1];
-				if (!map.isWall(nx, ny) && map.canPass(t.x(), t.y(), nx, ny) && !seen[ny * map.width() + nx]) {
+				if (!map.isWall(nx, ny) && map.canMove(t.x(), t.y(), nx, ny) && !seen[ny * map.width() + nx]) {
 					seen[ny * map.width() + nx] = true;
 					queue.add(new GameMap.Tile(nx, ny));
 				}

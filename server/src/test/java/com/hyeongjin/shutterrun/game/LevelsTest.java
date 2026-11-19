@@ -4,57 +4,90 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
-/** 층(1층·2층·계단) 규칙: 이동, 길찾기, 사격, 접촉, 출현 */
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/** 높이·점프 규칙(docs/heights-spec.md): 바닥 높이, 이동·점프, 길찾기·자동 점프, 사격·시야, 접촉, 출현 */
 class LevelsTest {
 
 	/**
-	 * 2층 단상이 있는 맵. 2층은 (7~9, 1~3), 계단은 (6,2) 하나(양옆 (6,1)·(6,3)은 벽).
+	 * 2층 단상이 있는 맵. 2층은 (7~9, 1~3), 계단은 (5,2)·(6,2) 두 칸(양옆은 벽)으로 서쪽 1층에서 올라간다.
 	 * 단상의 동쪽(x=10)과 남쪽(y=4)은 벽 없이 1층과 맞닿은 난간이다.
 	 */
 	private static final List<String> ROWS = List.of(
-			"############",
-			"#S....#....#",
-			"#..........#",
-			"#.....#....#",
-			"#..........#",
-			"#Z........E#",
-			"############");
+			"#############",
+			"#S...##.....#",
+			"#...........#",
+			"#....##.....#",
+			"#...........#",
+			"#Z.........E#",
+			"#############");
 	private static final List<String> LEVELS = List.of(
-			"000000000000",
-			"000000011100",
-			"000000s11100",
-			"000000011100",
-			"000000000000",
-			"000000000000",
-			"000000000000");
-	private static final GameMap DECK = MapLoader.parse(new MapLoader.MapFile("d", "deck", 12, 7, ROWS, LEVELS));
+			"0000000000000",
+			"0000000111000",
+			"00000ss111000",
+			"0000000111000",
+			"0000000000000",
+			"0000000000000",
+			"0000000000000");
+	private static final GameMap DECK = MapLoader.parse(new MapLoader.MapFile("d", "deck", 13, 7, ROWS, LEVELS));
+
+	/**
+	 * 낮은 상자가 있는 맵. 상자는 (3,1), 2층은 (4,1)·(5,1). 2층으로 가는 길은 상자를 밟고 뛰어오르는 것뿐이다
+	 * (2층의 동쪽 (6,1)과 남쪽 (4~5, 2)는 1층과 맞닿은 난간).
+	 */
+	private static final List<String> BOX_ROWS = List.of(
+			"##########",
+			"#S.......#",
+			"#........#",
+			"#Z......E#",
+			"##########");
+	private static final List<String> BOX_LEVELS = List.of(
+			"0000000000",
+			"000b110000",
+			"0000000000",
+			"0000000000",
+			"0000000000");
+	private static final GameMap BOX = MapLoader.parse(new MapLoader.MapFile("b", "box", 10, 5, BOX_ROWS, BOX_LEVELS));
 
 	/** 보호 시간(3초)이 지났고 첫 웨이브(5초) 전인 시각 */
 	private static final double T = 3.5;
 	private static final double R = Rules.PLAYER_RADIUS;
+	private static final double UP = GameMap.UPPER_HEIGHT;
+	private static final double BOX_H = GameMap.BOX_HEIGHT;
 
 	private long seq = 1;
 	private double now = T;
 
-	private World world() {
-		World w = new World(DECK, new Random(1));
+	private World world(GameMap map) {
+		World w = new World(map, new Random(1));
 		w.spawn(1);
 		return w;
 	}
 
-	/** 사람 1을 (mx, my) 방향으로 ticks틱 걷게 한다. */
-	private void walk(World w, int ticks, double mx, double my) {
+	private World world() {
+		return world(DECK);
+	}
+
+	/** 사람 1을 (mx, my) 방향으로 ticks틱 움직인다. jump: 스페이스를 누르고 있는가 */
+	private void walk(World w, int ticks, double mx, double my, boolean jump) {
 		for (int i = 0; i < ticks; i++) {
-			w.setInput(1, seq++, mx, my, 0);
+			w.setInput(1, seq++, mx, my, 0, false, Double.NaN, Double.NaN, jump);
 			w.step(now);
 			now += Rules.DT;
 		}
+	}
+
+	private void walk(World w, int ticks, double mx, double my) {
+		walk(w, ticks, mx, my, false);
 	}
 
 	/** 사람 1이 angle 방향으로 한 발 쏜다. 이번 틱의 이벤트를 돌려준다. */
@@ -70,103 +103,145 @@ class LevelsTest {
 	@Test
 	void 층_정보를_읽는다() {
 		assertThat(DECK.hasLevels()).isTrue();
-		assertThat(DECK.levelAt(5, 2)).isEqualTo(GameMap.LEVEL_GROUND);
+		assertThat(DECK.levelAt(4, 2)).isEqualTo(GameMap.LEVEL_GROUND);
 		assertThat(DECK.levelAt(6, 2)).isEqualTo(GameMap.LEVEL_STAIRS);
 		assertThat(DECK.levelAt(8, 2)).isEqualTo(GameMap.LEVEL_UPPER);
 		assertThat(DECK.levelAt(6, 1)).isEqualTo(GameMap.LEVEL_GROUND); // 벽 칸은 1층으로 본다
 		assertThat(DECK.levelAt(-1, 99)).isEqualTo(GameMap.LEVEL_GROUND); // 맵 밖
 		assertThat(DECK.levels()).hasSize(7);
-		assertThat(DECK.levels().get(2)).isEqualTo("000000s11100");
+		assertThat(DECK.levels().get(2)).isEqualTo("00000ss111000");
+
+		assertThat(BOX.levelAt(3, 1)).isEqualTo(GameMap.LEVEL_BOX);
+		assertThat(BOX.levels().get(1)).isEqualTo("000b110000"); // 낮은 상자는 'b'로 화면에 간다
 	}
 
 	@Test
 	void 층이_없거나_모두_아래층이면_층_없는_맵이다() {
-		GameMap flat = MapLoader.parse(new MapLoader.MapFile("f", "flat", 12, 7, ROWS));
-		GameMap zeros = MapLoader.parse(new MapLoader.MapFile("f", "flat", 12, 7, ROWS,
-				java.util.Collections.nCopies(7, "000000000000")));
+		GameMap flat = MapLoader.parse(new MapLoader.MapFile("f", "flat", 13, 7, ROWS));
+		GameMap zeros = MapLoader.parse(new MapLoader.MapFile("f", "flat", 13, 7, ROWS,
+				java.util.Collections.nCopies(7, "0000000000000")));
 
 		for (GameMap m : List.of(flat, zeros)) {
 			assertThat(m.hasLevels()).isFalse();
 			assertThat(m.levels()).isNull(); // 화면으로 보내지 않는다
 			assertThat(m.levelAt(8, 2)).isEqualTo(GameMap.LEVEL_GROUND);
-			assertThat(m.canPass(9, 2, 10, 2)).isTrue();
+			assertThat(m.floorAt(8.5, 2.5)).isZero();
+			assertThat(m.canMove(9, 2, 10, 2)).isTrue();
 		}
 	}
 
 	@Test
 	void 벽_칸의_층_값은_무시한다() {
 		List<String> levels = new ArrayList<>(LEVELS);
-		levels.set(0, "1s1s1s1s1s1s"); // 맨 윗줄은 모두 벽
-		GameMap map = MapLoader.parse(new MapLoader.MapFile("d", "deck", 12, 7, ROWS, levels));
+		levels.set(0, "1s1b1s1b1s1b1"); // 맨 윗줄은 모두 벽
+		GameMap map = MapLoader.parse(new MapLoader.MapFile("d", "deck", 13, 7, ROWS, levels));
 
 		assertThat(map.levelAt(3, 0)).isEqualTo(GameMap.LEVEL_GROUND);
-		assertThat(map.levels().get(0)).isEqualTo("000000000000");
+		assertThat(map.levels().get(0)).isEqualTo("0000000000000");
+		assertThat(map.floorAt(2.5, 0.5)).isZero();
 	}
 
 	@Test
 	void 층_줄의_크기나_글자가_틀리면_거절() {
 		List<String> shortRows = LEVELS.subList(0, 6);
-		assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("d", "d", 12, 7, ROWS, shortRows)))
+		assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("d", "d", 13, 7, ROWS, shortRows)))
 				.isInstanceOf(MapLoader.InvalidMapException.class).hasMessageContaining("levels row count");
 
 		List<String> shortLine = new ArrayList<>(LEVELS);
 		shortLine.set(3, "00000");
-		assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("d", "d", 12, 7, ROWS, shortLine)))
+		assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("d", "d", 13, 7, ROWS, shortLine)))
 				.isInstanceOf(MapLoader.InvalidMapException.class).hasMessageContaining("levels row 3");
 
 		List<String> badChar = new ArrayList<>(LEVELS);
-		badChar.set(4, "000000200000");
-		assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("d", "d", 12, 7, ROWS, badChar)))
+		badChar.set(4, "0000002000000");
+		assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("d", "d", 13, 7, ROWS, badChar)))
 				.isInstanceOf(MapLoader.InvalidMapException.class).hasMessageContaining("unknown level '2'");
 	}
 
 	@Test
 	void 시작_지점과_좀비_출현_지점과_탈출구는_아래층이어야_한다() {
-		for (int[] at : new int[][] { { 1, 1 }, { 1, 5 }, { 10, 5 } }) { // S, Z, E
-			List<String> levels = new ArrayList<>(LEVELS);
-			StringBuilder row = new StringBuilder(levels.get(at[1]));
-			row.setCharAt(at[0], '1');
-			levels.set(at[1], row.toString());
-			assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("d", "d", 12, 7, ROWS, levels)))
-					.isInstanceOf(MapLoader.InvalidMapException.class).hasMessageContaining("ground level");
+		for (char level : new char[] { '1', 's', 'b' }) {
+			for (int[] at : new int[][] { { 1, 1 }, { 1, 5 }, { 11, 5 } }) { // S, Z, E
+				List<String> levels = new ArrayList<>(LEVELS);
+				StringBuilder row = new StringBuilder(levels.get(at[1]));
+				row.setCharAt(at[0], level);
+				levels.set(at[1], row.toString());
+				assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("d", "d", 13, 7, ROWS, levels)))
+						.isInstanceOf(MapLoader.InvalidMapException.class).hasMessageContaining("ground level");
+			}
 		}
 	}
 
 	@Test
-	void 계단_없이_위층을_건너야_하는_탈출구는_갈_수_없는_것으로_본다() {
+	void 뛰어도_못_오르는_높이를_건너야_하는_탈출구는_갈_수_없는_것으로_본다() {
 		List<String> rows = List.of("#######", "#S.Z.E#", "#######");
-		List<String> blocked = List.of("0000000", "0000100", "0000000"); // (4,1)이 2층: Z와 E 사이를 막는다
+		List<String> blocked = List.of("0000000", "0000100", "0000000"); // (4,1)이 2층: 땅에서 1.6은 못 오른다
 		assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("x", "x", 7, 3, rows, blocked)))
 				.isInstanceOf(MapLoader.InvalidMapException.class).hasMessageContaining("unreachable");
 
-		List<String> stairs = List.of("0000000", "0000s00", "0000000"); // 그 칸이 계단이면 지나갈 수 있다
+		List<String> box = List.of("0000000", "0000b00", "0000000"); // 낮은 상자(0.8)면 뛰어넘어 갈 수 있다
+		assertThat(MapLoader.parse(new MapLoader.MapFile("x", "x", 7, 3, rows, box)).hasLevels()).isTrue();
+		List<String> stairs = List.of("0000000", "0000s00", "0000000"); // 계단이어도 지나갈 수 있다
 		assertThat(MapLoader.parse(new MapLoader.MapFile("x", "x", 7, 3, rows, stairs)).hasLevels()).isTrue();
 	}
 
-	// ---------------------------------------------------------------- 이동
+	// ---------------------------------------------------------------- 바닥 높이(규칙서 2장)
 
 	@Test
-	void 층_사이는_계단으로만_걸어갈_수_있다() {
-		assertThat(DECK.canPass(9, 2, 10, 2)).isFalse(); // 2층 → 1층(난간)
-		assertThat(DECK.canPass(10, 2, 9, 2)).isFalse();
-		assertThat(DECK.canPass(8, 3, 8, 4)).isFalse();
-		assertThat(DECK.canPass(5, 2, 6, 2)).isTrue(); // 1층 → 계단
-		assertThat(DECK.canPass(6, 2, 7, 2)).isTrue(); // 계단 → 2층
-		assertThat(DECK.canPass(8, 1, 9, 2)).isTrue(); // 2층 안의 대각선
-		// 대각선: 네 칸에 1층과 2층이 함께 있으면 안 된다. (9,4)→(10,3)은 둘 다 1층이지만 옆 칸 (9,3)이 2층
-		assertThat(DECK.canPass(9, 4, 10, 3)).isFalse();
-		assertThat(DECK.canPass(10, 4, 10, 3)).isTrue();
+	void 바닥_높이는_층마다_정해져_있고_계단은_경사면이다() {
+		assertThat(DECK.floorAt(2.5, 2.5)).isZero();
+		assertThat(DECK.floorAt(8.5, 2.5)).isEqualTo(UP);
+		assertThat(DECK.floorAt(5.5, 0.5)).isZero(); // 벽
+		assertThat(DECK.floorAt(-3, 40)).isZero(); // 맵 밖
+		assertThat(BOX.floorAt(3.5, 1.5)).isEqualTo(BOX_H);
+
+		// 두 칸짜리 계단: 서쪽 끝(x=5) 0 → 가운데(x=6) 0.8 → 동쪽 끝(x=7) 1.6
+		assertThat(DECK.floorAt(5.0, 2.5)).isCloseTo(0.0, within(1e-9));
+		assertThat(DECK.floorAt(5.5, 2.5)).isCloseTo(0.4, within(1e-9));
+		assertThat(DECK.floorAt(6.0, 2.5)).isCloseTo(0.8, within(1e-9));
+		assertThat(DECK.floorAt(6.75, 2.1)).isCloseTo(1.4, within(1e-9));
+		assertThat(DECK.tileFloor(6, 2)).isCloseTo(1.2, within(1e-9));
+		// 칸 밖의 점을 주면 그 칸에서 가장 가까운 점의 높이(이동 판정에 쓴다)
+		assertThat(DECK.floorInTile(6, 2, 9.0, 2.5)).isCloseTo(UP, within(1e-9));
+		assertThat(DECK.floorInTile(5, 2, 1.0, 2.5)).isCloseTo(0.0, within(1e-9));
 	}
 
 	@Test
-	void 사람은_아래층에서_위층_칸으로_들어가지_못한다() {
+	void 배포용_맵의_바닥_높이가_기준_구현의_표와_같다() throws Exception {
+		// docs/heights-vectors.json: tools/heights_ref.py가 만든 [x, y, 높이] 표. 화면(TypeScript)도 같은 표로 검사한다.
+		JsonNode vectors = JsonMapper.builder().build()
+				.readTree(Files.readString(Path.of("..", "docs", "heights-vectors.json")));
+		int checked = 0;
+		List<String> ids = new ArrayList<>();
+		for (var entry : vectors.properties()) { // 표에 있는 맵 모두(새 맵이 표에 더해지면 함께 검사된다)
+			String id = entry.getKey();
+			if (getClass().getClassLoader().getResource("maps/" + id + ".json") == null) {
+				continue;
+			}
+			ids.add(id);
+			GameMap map = MapLoader.loadResource("maps/" + id + ".json");
+			for (JsonNode v : entry.getValue()) {
+				double x = v.get(0).asDouble();
+				double y = v.get(1).asDouble();
+				assertThat(map.floorAt(x, y)).as("%s (%s, %s)", id, x, y).isCloseTo(v.get(2).asDouble(), within(1e-6));
+				checked++;
+			}
+		}
+		assertThat(ids).contains("villa", "italy", "warehouse");
+		assertThat(checked).isGreaterThan(100);
+	}
+
+	// ---------------------------------------------------------------- 이동·점프(규칙서 3장)
+
+	@Test
+	void 사람은_땅에서_위층_칸으로_걸어_들어가지_못한다() {
 		World w = world();
 		w.teleport(1, 10.5, 2.5); // 단상 동쪽의 1층
 		walk(w, 10, -1, 0); // 서쪽(단상 쪽)으로
 
 		Human h = w.human(1);
-		assertThat(h.x).isCloseTo(10 + R, within(1e-3)); // 난간에 막힌다
-		assertThat(DECK.levelAt(h.x, h.y)).isEqualTo(GameMap.LEVEL_GROUND);
+		assertThat(h.x).isCloseTo(10 + R, within(1e-3)); // 턱(1.6)이 벽처럼 막는다
+		assertThat(h.z).isZero();
 
 		w.teleport(1, 8.5, 4.5); // 단상 남쪽의 1층
 		walk(w, 10, 0, -1); // 북쪽(단상 쪽)으로
@@ -174,50 +249,166 @@ class LevelsTest {
 	}
 
 	@Test
-	void 사람은_위층에서_아래층_칸으로_내려가지_못한다() {
+	void 땅에서_위층으로는_뛰어도_바로_못_올라간다() {
+		World w = world();
+		w.teleport(1, 11.5, 2.5);
+		Human h = w.human(1);
+
+		double highest = 0;
+		for (int i = 0; i < 40; i++) {
+			walk(w, 1, -1, 0, true); // 계속 뛰면서 단상 쪽으로
+			highest = Math.max(highest, h.z);
+			assertThat(h.x).isGreaterThanOrEqualTo(10 + R - 1e-3);
+		}
+		walk(w, 20, 0, 0);
+
+		// 점프 정점: 틱 단위로 계산하면(vz에서 먼저 중력을 빼고 z를 옮긴다) 0.8. 2층에 들어서려면 1.25(1.6 - STEP_UP)가 필요하다
+		assertThat(highest).isCloseTo(0.8, within(1e-9));
+		assertThat(h.z).isZero();
+		assertThat(h.grounded).isTrue();
+	}
+
+	@Test
+	void 위층_가장자리는_걸어서는_못_나간다() {
 		World w = world();
 		w.teleport(1, 8.5, 2.5); // 단상 위
-		walk(w, 10, 1, 0);
-
 		Human h = w.human(1);
-		assertThat(h.x).isCloseTo(10 - R, within(1e-3)); // 동쪽 난간
-		assertThat(DECK.levelAt(h.x, h.y)).isEqualTo(GameMap.LEVEL_UPPER);
+		assertThat(h.z).isEqualTo(UP);
 
+		walk(w, 10, 1, 0);
+		assertThat(h.x).isCloseTo(10 - R, within(1e-3)); // 동쪽 난간
 		walk(w, 10, 0, 1);
 		assertThat(h.y).isCloseTo(4 - R, within(1e-3)); // 남쪽 난간
-		assertThat(DECK.levelAt(h.x, h.y)).isEqualTo(GameMap.LEVEL_UPPER);
+		assertThat(h.z).isEqualTo(UP);
+		assertThat(h.grounded).isTrue();
+	}
+
+	@Test
+	void 위층_가장자리에서_뛰면_난간을_넘어_아래로_떨어진다() {
+		World w = world();
+		w.teleport(1, 8.5, 2.5);
+		Human h = w.human(1);
+		walk(w, 10, 1, 0); // 난간까지 걸어가서
+		assertThat(h.z).isEqualTo(UP);
+
+		walk(w, 1, 1, 0, true); // 뛴다
+		assertThat(h.grounded).isFalse();
+		walk(w, 30, 1, 0);
+
+		assertThat(h.x).isGreaterThan(10 + R); // 몸이 다 넘어갔다
+		assertThat(h.z).isZero();
+		assertThat(h.grounded).isTrue();
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP); // 낙하 피해는 없다
 	}
 
 	@Test
 	void 계단으로_위층에_올라가고_다시_내려온다() {
 		World w = world();
-		w.teleport(1, 5.5, 2.5); // 계단 서쪽의 1층
+		w.teleport(1, 4.5, 2.5); // 계단 서쪽의 1층
 		Human h = w.human(1);
 
-		walk(w, 12, 1, 0); // 0.2타일 × 12 = 2.4타일
-		assertThat(DECK.levelAt(h.x, h.y)).isEqualTo(GameMap.LEVEL_UPPER);
-		assertThat(h.x).isCloseTo(7.9, within(1e-6));
+		walk(w, 5, 1, 0); // 계단 첫 칸 가운데쯤
+		assertThat(h.z).isBetween(0.2, 0.8);
+		assertThat(h.grounded).isTrue(); // 걸어 오르는 동안 뜨지 않는다
+		walk(w, 10, 1, 0); // 모두 0.2타일 × 15 = 3.0타일
+		assertThat(h.x).isCloseTo(7.5, within(1e-6));
+		assertThat(h.z).isCloseTo(UP, within(1e-9));
 
-		walk(w, 15, -1, 0);
-		assertThat(DECK.levelAt(h.x, h.y)).isEqualTo(GameMap.LEVEL_GROUND);
-		assertThat(h.x).isLessThan(6);
+		for (int i = 0; i < 20; i++) {
+			walk(w, 1, -1, 0);
+			assertThat(h.grounded).isTrue(); // 내려올 때도 바닥에 붙어 있다
+		}
+		assertThat(h.x).isCloseTo(3.5, within(1e-6));
+		assertThat(h.z).isZero();
 	}
 
-	// ---------------------------------------------------------------- 좀비 길찾기
+	@Test
+	void 낮은_상자는_걸어서는_못_오르고_뛰면_올라선다() {
+		World w = world(BOX);
+		w.teleport(1, 2.0, 1.5);
+		Human h = w.human(1);
+
+		walk(w, 6, 1, 0);
+		assertThat(h.x).isCloseTo(3 - R, within(1e-3)); // 0.8은 걸어 오르기엔 높다
+		assertThat(h.z).isZero();
+
+		w.teleport(1, 2.0, 1.5);
+		walk(w, 1, 1, 0, true); // 뛰면서 다가가면
+		walk(w, 11, 1, 0);
+
+		assertThat(h.z).isEqualTo(BOX_H); // 상자 위에 선다
+		assertThat(h.grounded).isTrue();
+		assertThat(h.x).isCloseTo(4 - R, within(1e-3)); // 상자에서 2층(1.6)으로는 걸어서 못 간다
+	}
 
 	@Test
-	void 흐름장은_난간을_넘지_않고_계단으로_돌아간다() {
+	void 상자를_밟고_뛰면_위층에_올라간다() {
+		World w = world(BOX);
+		w.teleport(1, 3.5, 1.5); // 상자 위
+		Human h = w.human(1);
+		assertThat(h.z).isEqualTo(BOX_H);
+
+		walk(w, 1, 1, 0, true);
+		walk(w, 14, 1, 0);
+
+		assertThat(h.z).isEqualTo(UP);
+		assertThat(h.grounded).isTrue();
+		assertThat(h.x).isCloseTo(6 - R, within(1e-3)); // 2층 동쪽 난간에서 멈춘다
+	}
+
+	@Test
+	void 상자에서는_걸어서_내려올_수_있다() {
+		World w = world(BOX);
+		w.teleport(1, 3.5, 1.5);
+		Human h = w.human(1);
+
+		walk(w, 12, -1, 0); // 0.8은 난간(1.0)보다 낮아 그냥 걸어 내려간다
+
+		assertThat(h.x).isLessThan(3 - R);
+		assertThat(h.z).isZero();
+		assertThat(h.grounded).isTrue();
+	}
+
+	@Test
+	void 높이가_없는_맵에서도_뛸_수_있고_이동은_예전과_같다() {
+		GameMap flat = MapLoader.parse(new MapLoader.MapFile("f", "flat", 13, 7, ROWS));
+		World w = world(flat);
+		w.teleport(1, 3.5, 4.5);
+		Human h = w.human(1);
+
+		walk(w, 5, 1, 0, true);
+		assertThat(h.z).isGreaterThan(0.5);
+		assertThat(h.x).isCloseTo(4.5, within(1e-9)); // 뛰어도 걷는 속도는 같다
+		walk(w, 20, 0, 0);
+		assertThat(h.z).isZero();
+		assertThat(h.grounded).isTrue();
+	}
+
+	// ---------------------------------------------------------------- 좀비 길찾기·자동 점프
+
+	@Test
+	void 흐름장은_오르는_쪽은_계단이나_상자로만_가고_내려가는_쪽은_난간을_넘는다() {
 		FlowField f = new FlowField(DECK);
 		f.update(new int[] { 1 * DECK.width() + 8 }); // 사람이 2층 (8,1)에 있다
 
 		assertThat(f.distAt(9, 1)).isEqualTo(1); // 같은 2층
-		assertThat(f.distAt(6, 2)).isEqualTo(2); // 계단: (8,1) → (7,2) → (6,2)
+		assertThat(f.distAt(6, 2)).isEqualTo(2); // 계단: (8,1) ← (7,2) ← (6,2)
 		assertThat(f.distAt(5, 2)).isEqualTo(3);
-		assertThat(f.canStep(10, 1, 9, 1)).isFalse(); // 바로 옆이지만 1층 → 2층은 못 간다
+		assertThat(f.distAt(4, 2)).isEqualTo(4);
+		assertThat(f.canStep(10, 1, 9, 1)).isFalse(); // 바로 옆이지만 땅에서 2층(1.6)으로는 못 오른다
+		assertThat(f.canStep(9, 1, 10, 1)).isTrue(); // 2층에서 땅으로는 내려갈 수 있다(방향이 있는 규칙)
 		// (10,1)은 단상 바로 옆 1층: 계단까지 단상을 남쪽으로 돌아가야 한다
-		// (5,2) 3 → (5,3) 4 → (5,4) 5 → (6,4)…(10,4) 10 → (10,3) 11 → (10,2) 12 → (10,1) 13
-		// (벽 모서리 (6,3)과 단상 모서리 (9,3) 때문에 대각선으로 질러가지 못한다)
-		assertThat(f.distAt(10, 1)).isEqualTo(13);
+		assertThat(f.distAt(10, 1)).isEqualTo(15);
+
+		f.update(new int[] { 1 * DECK.width() + 10 }); // 사람이 단상 동쪽의 1층 (10,1)에 있다
+		assertThat(f.distAt(9, 1)).isEqualTo(1); // 2층의 좀비는 난간을 넘어 바로 내려온다
+
+		FlowField box = new FlowField(BOX);
+		box.update(new int[] { 1 * BOX.width() + 5 }); // 사람이 2층 (5,1)에 있다
+		assertThat(box.distAt(4, 1)).isEqualTo(1);
+		assertThat(box.distAt(3, 1)).isEqualTo(2); // 상자 → 2층(0.8 오름)
+		assertThat(box.distAt(2, 1)).isEqualTo(3); // 땅 → 상자(0.8 오름)
+		assertThat(box.canStep(4, 2, 4, 1)).isFalse(); // 땅 → 2층은 불가
 	}
 
 	@Test
@@ -228,32 +419,92 @@ class LevelsTest {
 
 		boolean usedStairs = false;
 		boolean reached = false;
-		for (int i = 0; i < 300 && !reached; i++) {
-			int before = DECK.levelAt(z.x, z.y);
+		for (int i = 0; i < 400 && !reached; i++) {
 			w.step(now);
 			now += Rules.DT;
-			int after = DECK.levelAt(z.x, z.y);
-			// 1층에서 2층으로(또는 반대로) 한 틱에 건너뛰지 않는다
-			assertThat(GameMap.levelsMeet(before, after)).isTrue();
-			usedStairs |= after == GameMap.LEVEL_STAIRS;
-			reached = after == GameMap.LEVEL_UPPER;
+			usedStairs |= DECK.levelAt(z.x, z.y) == GameMap.LEVEL_STAIRS;
+			reached = z.grounded && z.z == UP;
 		}
 
 		assertThat(usedStairs).isTrue();
 		assertThat(reached).isTrue();
 	}
 
-	// ---------------------------------------------------------------- 사격
+	@Test
+	void 좀비는_상자를_밟고_뛰어서_위층의_사람에게_온다() {
+		World w = world(BOX);
+		w.teleport(1, 5.2, 1.5); // 2층
+		Zombie z = w.placeZombie(1.5, 1.5, 3.0); // 서쪽 1층
+
+		boolean onBox = false;
+		boolean reached = false;
+		for (int i = 0; i < 400 && !reached; i++) {
+			w.step(now);
+			now += Rules.DT;
+			onBox |= z.grounded && z.z == BOX_H;
+			reached = z.grounded && z.z == UP;
+		}
+
+		assertThat(onBox).isTrue();
+		assertThat(reached).isTrue();
+	}
 
 	@Test
-	void 위층에서_아래층의_좀비를_쏠_수_있다() {
+	void 좀비는_난간을_뛰어넘어_아래층의_사람에게_온다() {
 		World w = world();
-		w.teleport(1, 8.5, 2.5); // 2층
-		Zombie east = w.placeZombie(10.5, 2.5, 0); // 동쪽 난간 아래 1층
+		w.teleport(1, 11.5, 2.5); // 단상 동쪽의 1층
+		Zombie z = w.placeZombie(8.5, 2.5, 3.0); // 2층
+		assertThat(z.z).isEqualTo(UP);
+
+		boolean down = false;
+		for (int i = 0; i < 200 && !down; i++) {
+			w.step(now);
+			now += Rules.DT;
+			down = z.grounded && z.z == 0 && z.x > 10;
+		}
+
+		assertThat(down).isTrue();
+	}
+
+	@Test
+	void 좀비는_서_있을_때도_밀려날_때도_난간_밖으로_걸어_나가지_않는다() {
+		World w = world();
+		w.teleport(1, 1.5, 4.5); // 사람은 멀리
+		Zombie z = w.placeZombie(9.5, 2.5, 0); // 2층 동쪽 가장자리
+		z.kvx = 20; // 동쪽으로 세게 밀린다
+		z.stunUntil = now + 10;
+
+		for (int i = 0; i < 20; i++) {
+			w.step(now);
+			now += Rules.DT;
+		}
+
+		assertThat(z.x).isCloseTo(10 - Rules.ZOMBIE_RADIUS, within(1e-3));
+		assertThat(z.z).isEqualTo(UP);
+	}
+
+	// ---------------------------------------------------------------- 사격·시야(규칙서 5장: 보이면 맞는다)
+
+	@Test
+	void 위층_가장자리에서_아래층의_좀비를_쏠_수_있다() {
+		World w = world();
+		w.teleport(1, 9.6, 2.5); // 2층 동쪽 난간
+		Zombie below = w.placeZombie(10.8, 2.5, 0); // 난간 아래 1층
 
 		shoot(w, 0);
 
-		assertThat(east.hp()).isEqualTo(ZombieType.NORMAL.hp() - Gun.PISTOL.damage());
+		assertThat(below.hp()).isEqualTo(ZombieType.NORMAL.hp() - Gun.PISTOL.damage());
+	}
+
+	@Test
+	void 위층_안쪽에서는_턱_바로_아래의_좀비가_가려서_안_맞는다() {
+		World w = world();
+		w.teleport(1, 8.0, 2.5); // 난간에서 2칸 안쪽
+		Zombie hugging = w.placeZombie(10.4, 2.5, 0); // 턱 바로 아래
+
+		shoot(w, 0);
+
+		assertThat(hugging.hp()).isEqualTo(ZombieType.NORMAL.hp());
 	}
 
 	@Test
@@ -270,20 +521,33 @@ class LevelsTest {
 	}
 
 	@Test
-	void 아래층에서는_위층의_좀비를_쏠_수_없다() {
+	void 아래층에서도_위층_가장자리에_보이는_좀비는_맞는다() {
 		World w = world();
-		w.teleport(1, 10.5, 2.5); // 동쪽 1층
-		Zombie upper = w.placeZombie(8.5, 2.5, 0); // 2층
-		Zombie beyond = w.placeZombie(4.5, 2.5, 0); // 단상 너머 1층
+		w.teleport(1, 11.5, 2.5); // 동쪽 1층, 턱에서 1.5칸
+		Zombie edge = w.placeZombie(9.6, 2.5, 0); // 2층 난간 끝
+
+		List<GameEvent> events = shoot(w, Math.PI);
+
+		assertThat(edge.hp()).isEqualTo(ZombieType.NORMAL.hp() - Gun.PISTOL.damage());
+		GameEvent shot = events.stream().filter(e -> e.kind().equals("shot")).findFirst().orElseThrow();
+		assertThat(shot.zombie()).isEqualTo(edge.id());
+	}
+
+	@Test
+	void 아래층에서는_턱에_가린_위층_안쪽과_단상_너머의_좀비를_못_맞힌다() {
+		World w = world();
+		w.teleport(1, 10.4, 2.5); // 턱 바로 아래
+		Zombie inside = w.placeZombie(7.5, 2.5, 0); // 2층 안쪽
+		Zombie beyond = w.placeZombie(3.5, 2.5, 0); // 단상 너머 1층
 		w.giveGun(1, Gun.RIFLE);
 
 		List<GameEvent> events = shoot(w, Math.PI);
 
-		assertThat(upper.hp()).isEqualTo(ZombieType.NORMAL.hp());
-		assertThat(beyond.hp()).isEqualTo(ZombieType.NORMAL.hp()); // 단상이 벽처럼 막는다
+		assertThat(inside.hp()).isEqualTo(ZombieType.NORMAL.hp());
+		assertThat(beyond.hp()).isEqualTo(ZombieType.NORMAL.hp());
 		GameEvent shot = events.stream().filter(e -> e.kind().equals("shot")).findFirst().orElseThrow();
 		assertThat(shot.zombie()).isNull();
-		assertThat(shot.x2()).isCloseTo(10.0, within(0.11)); // 궤적은 난간(x=10)에서 끝난다
+		assertThat(shot.x2()).isCloseTo(10.0, within(0.11)); // 궤적은 총구보다 높은 턱(x=10)에서 끝난다
 	}
 
 	@Test
@@ -291,44 +555,55 @@ class LevelsTest {
 		World w = world();
 		w.teleport(1, 3.5, 2.5); // 서쪽 1층
 		Zombie onStairs = w.placeZombie(6.5, 2.5, 0);
-		Zombie upper = w.placeZombie(8.5, 2.5, 0);
-		w.giveGun(1, Gun.RIFLE);
 
 		shoot(w, 0);
 
-		assertThat(w.zombies()).doesNotContain(onStairs);
-		assertThat(upper.hp()).isEqualTo(ZombieType.NORMAL.hp()); // 탄은 2층 칸 앞에서 멈춘다
+		assertThat(onStairs.hp()).isEqualTo(ZombieType.NORMAL.hp() - Gun.PISTOL.damage());
 	}
 
 	@Test
-	void 바주카_폭발도_아래층에서_쏘면_위층의_좀비에게_닿지_않는다() {
-		World w = world();
-		w.teleport(1, 10.5, 2.5);
-		w.giveGun(1, Gun.BAZOOKA);
-		Zombie upper = w.placeZombie(8.5, 2.5, 0); // 폭발 범위 안이지만 2층
-		Zombie ground = w.placeZombie(10.5, 4.5, 0); // 폭발 범위 안의 1층
+	void 상자_위에서_위층의_좀비를_쏠_수_있다() {
+		World w = world(BOX);
+		Zombie upper = w.placeZombie(5.4, 1.5, 0); // 2층
+		w.teleport(1, 3.5, 1.5); // 상자 위: 총구 높이 0.8 + 1.3
 
-		shoot(w, Math.PI); // 난간에 맞고 터진다
+		shoot(w, 0);
 
-		assertThat(upper.hp()).isEqualTo(ZombieType.NORMAL.hp());
-		assertThat(w.zombies()).doesNotContain(ground);
+		assertThat(upper.hp()).isEqualTo(ZombieType.NORMAL.hp() - Gun.PISTOL.damage());
 	}
 
 	@Test
-	void 시야도_아래층에서는_위층이_안_보이고_위층에서는_아래가_보인다() {
+	void 시야도_턱에_가리면_안_보이고_가장자리에서는_위아래가_서로_보인다() {
 		World w = world();
 
-		assertThat(w.lineOfSight(10.5, 2.5, 8.5, 2.5)).isFalse(); // 1층 → 2층 위
-		assertThat(w.lineOfSight(10.5, 2.5, 4.5, 2.5)).isFalse(); // 1층 → 단상 너머 1층
-		assertThat(w.lineOfSight(8.5, 2.5, 10.5, 2.5)).isTrue(); // 2층 → 1층
+		assertThat(w.lineOfSight(10.4, 2.5, 7.5, 2.5)).isFalse(); // 턱 아래 → 2층 안쪽
+		assertThat(w.lineOfSight(11.5, 2.5, 3.5, 2.5)).isFalse(); // 1층 → 단상 너머 1층
+		assertThat(w.lineOfSight(11.5, 2.5, 9.6, 2.5)).isTrue(); // 1층 → 2층 가장자리
+		assertThat(w.lineOfSight(9.6, 2.5, 11.5, 2.5)).isTrue(); // 2층 가장자리 → 1층
 		assertThat(w.lineOfSight(8.5, 2.5, 3.5, 2.5)).isTrue(); // 2층 → 계단 너머 1층
-		assertThat(w.lineOfSight(10.5, 4.5, 2.5, 4.5)).isTrue(); // 1층끼리
+		assertThat(w.lineOfSight(11.5, 4.5, 2.5, 4.5)).isTrue(); // 1층끼리
+		assertThat(w.lineOfSight(4.5, 1.5, 7.5, 1.5)).isFalse(); // 벽 너머
+	}
+
+	@Test
+	void 아래층에서_뱉은_침은_위층_턱에_막힌다() {
+		World w = world();
+		w.teleport(1, 7.5, 2.5); // 2층 안쪽
+		w.spits().add(new Spit(99, 10.4, 2.5, -1, 0, Rules.CHEST_HEIGHT, UP + Rules.CHEST_HEIGHT, 2.9));
+
+		for (int i = 0; i < 30; i++) {
+			w.step(now);
+			now += Rules.DT;
+		}
+
+		assertThat(w.spits()).isEmpty();
+		assertThat(w.human(1).hp()).isEqualTo(Rules.PLAYER_HP);
 	}
 
 	// ---------------------------------------------------------------- 접촉·줍기
 
 	@Test
-	void 층이_다른_좀비는_닿아_있어도_사람을_공격하지_못한다() {
+	void 높이가_다른_좀비는_닿아_있어도_사람을_공격하지_못한다() {
 		World w = world();
 		w.teleport(1, 9.6, 1.5); // 2층 난간 끝
 		w.placeZombie(10.2, 1.5, 0); // 난간 바로 아래 1층(원이 겹치는 거리)
@@ -340,7 +615,7 @@ class LevelsTest {
 	}
 
 	@Test
-	void 같은_층이면_같은_거리에서_공격당한다() {
+	void 같은_높이면_같은_거리에서_공격당한다() {
 		World w = world();
 		w.teleport(1, 9.6, 4.5); // 둘 다 1층
 		w.placeZombie(10.2, 4.5, 0);
@@ -351,7 +626,7 @@ class LevelsTest {
 	}
 
 	@Test
-	void 층이_다른_곳의_아이템은_줍지_못한다() {
+	void 높이가_다른_곳의_아이템은_줍지_못한다() {
 		World w = world();
 		w.placeItem(ItemType.BARRICADE, 9.6, 1.5); // 2층
 		w.teleport(1, 10.2, 1.5); // 0.6타일 옆의 1층
@@ -408,6 +683,6 @@ class LevelsTest {
 				assertThat(big.levelAt(z.x(), z.y())).isEqualTo(GameMap.LEVEL_GROUND);
 			}
 		}
-		assertThat(maxId).isGreaterThanOrEqualTo(Rules.ZOMBIES_PER_PLAYER); // 충분히 많이 나왔다
+		assertThat(maxId).isGreaterThanOrEqualTo(Rules.ZOMBIES_PER_PLAYER); // 상한까지 나왔다
 	}
 }

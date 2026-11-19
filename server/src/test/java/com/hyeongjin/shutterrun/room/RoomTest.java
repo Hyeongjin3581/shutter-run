@@ -395,6 +395,45 @@ class RoomTest {
 		assertThat(room.phase()).isEqualTo(RoomPhase.LOBBY);
 	}
 
+	@Test
+	void 점프_입력을_보내면_뛰고_스냅숏에_높이가_실린다() {
+		FakeConnection a = join("a", "형진");
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS);
+		JsonNode before = a.last("snap").get("p").get(0);
+		assertThat(before.get("z").asDouble()).isZero();
+		assertThat(before.get("vz").asDouble()).isZero();
+		assertThat(before.get("gr").asInt()).isEqualTo(1);
+
+		// 스페이스를 누르고 있는 입력(j). 보던 시각·조준 거리는 없이
+		room.offer(new Command.Input(a, 1, 0, 0, 0, false, Double.NaN, Double.NaN, true));
+		room.tick();
+		JsonNode air = a.last("snap").get("p").get(0);
+		assertThat(air.get("z").asDouble()).isEqualTo(0.27); // (6.5 - 22 × 0.05) × 0.05
+		assertThat(air.get("vz").asDouble()).isEqualTo(5.4);
+		assertThat(air.get("gr").asInt()).isZero();
+
+		room.offer(new Command.Input(a, 2, 0, 0, 0, false)); // 스페이스를 떼면 한 번만 뛰고 내려온다
+		ticks(15);
+		JsonNode landed = a.last("snap").get("p").get(0);
+		assertThat(landed.get("z").asDouble()).isZero();
+		assertThat(landed.get("gr").asInt()).isEqualTo(1);
+	}
+
+	@Test
+	void 스냅숏의_좀비는_한_마리에_여섯_개씩_실리고_마지막이_높이다() {
+		FakeConnection a = startSolo();
+		room.worldForTest().placeZombie(20.5, 16.5, 0);
+		room.tick();
+
+		JsonNode z = a.last("snap").get("z");
+		assertThat(z.size()).isEqualTo(6); // [id, x, y, 종류, 상태, 높이]
+		assertThat(z.get(1).asDouble()).isEqualTo(20.5);
+		assertThat(z.get(2).asDouble()).isEqualTo(16.5);
+		assertThat(z.get(3).asInt()).isZero();
+		assertThat(z.get(5).asDouble()).isZero(); // 창고는 높이가 없는 맵
+	}
+
 	// ---------------------------------------------------------------- 5일 차: 크레딧, 총 구매, 탈락 시 총 잃기
 
 	private FakeConnection startSolo() {

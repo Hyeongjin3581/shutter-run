@@ -30,6 +30,18 @@ public enum ZombieType {
 	CHARGER("돌격 좀비", "가까이(6타일) 오면 0.7초 동안 몸을 움츠렸다가 직선으로 빠르게 돌진한다. 돌진에 맞으면 2칸. 벽에 부딪히면 잠깐 기절한다.",
 			12, 0.9, 1, 0.5, 4, 0.04, 2, 2);
 
+	/** 몸집(일반 좀비 = 1). 화면의 ZOMBIE_STYLES.scale과 같은 값. 가슴 높이 = 0.9 × 몸집 */
+	public double size() {
+		return switch (this) {
+			case RUNNER -> 0.9;
+			case TANK -> 1.45;
+			case BOOMER -> 1.25;
+			case SCREAMER -> 0.95;
+			case CHARGER -> 1.15;
+			default -> 1.0;
+		};
+	}
+
 	/** 부머 폭발 반경(타일) */
 	public static final double BOOMER_RADIUS = 2.0;
 
