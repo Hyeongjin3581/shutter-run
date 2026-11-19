@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { OTHER_PLAYER_GAIN, clampVolume, distanceCutoff, distanceGain, parseVolume, shooterGain, shotJitter } from './sfx';
+import {
+  DEAF_RELEASE_SECONDS,
+  OTHER_PLAYER_GAIN,
+  clampVolume,
+  deafAmount,
+  deafCutoff,
+  deafVolume,
+  distanceCutoff,
+  distanceGain,
+  parseVolume,
+  shooterGain,
+  shotJitter,
+} from './sfx';
 
 describe('쏜 사람에 따른 총소리 크기', () => {
   it('내 총소리는 그대로, 다른 플레이어 총소리는 65%', () => {
@@ -47,5 +59,29 @@ describe('효과음 거리 감쇠', () => {
     expect(distanceCutoff(0)).toBe(16000);
     expect(distanceCutoff(10)).toBeLessThan(distanceCutoff(2));
     expect(distanceCutoff(100)).toBe(700);
+  });
+});
+
+describe('소리 차단(비명 좀비)', () => {
+  it('막힌 동안은 1, 끝난 뒤 서서히 0으로 돌아온다', () => {
+    const until = 10_000;
+    expect(deafAmount(5_000, 0)).toBe(0); // 막힌 적 없음
+    expect(deafAmount(5_000, until)).toBe(1);
+    expect(deafAmount(until, until)).toBe(1);
+    const half = until + (DEAF_RELEASE_SECONDS * 1000) / 2;
+    expect(deafAmount(half, until)).toBeCloseTo(0.5, 5);
+    expect(deafAmount(until + DEAF_RELEASE_SECONDS * 1000, until)).toBe(0);
+    expect(deafAmount(until + 60_000, until)).toBe(0);
+  });
+
+  it('막힐수록 높은 소리가 깎이고(저역 통과) 작아진다', () => {
+    expect(deafCutoff(0)).toBeCloseTo(20000, 3);
+    expect(deafCutoff(1)).toBeCloseTo(380, 3);
+    expect(deafCutoff(0.5)).toBeLessThan(deafCutoff(0.2));
+    expect(deafCutoff(0.5)).toBeGreaterThan(deafCutoff(0.8));
+    expect(deafCutoff(2)).toBeCloseTo(380, 3); // 범위 밖은 자른다
+    expect(deafVolume(0)).toBe(1);
+    expect(deafVolume(1)).toBeCloseTo(0.3, 5);
+    expect(deafVolume(0.5)).toBeCloseTo(0.65, 5);
   });
 });

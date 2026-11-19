@@ -7,7 +7,7 @@ import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
-/** 드롭 아이템, 바리케이드, 소생, 특수좀비 능력(스피터·비명·돌격) */
+/** 드롭 아이템, 바리케이드, 소생, 특수좀비 능력(러너·스피터·비명·돌격. 규칙서 docs/survival-spec.md) */
 class FeatureTest {
 
 	/** 넓은 방(20×9). 인간 시작 (2,4) */
@@ -36,7 +36,7 @@ class FeatureTest {
 			"#........#........E#",
 			"####################")));
 
-	/** 보호 시간이 지났고 첫 웨이브 전인 시각 */
+	/** 보호 시간이 지났고 좀비가 나오기(40초) 전인 시각 */
 	private static final double T = 3.5;
 
 	// ---------------------------------------------------------------- 드롭·줍기
@@ -85,8 +85,13 @@ class FeatureTest {
 
 		h.hp = 1;
 		w.step(T + Rules.DT);
-		assertThat(h.hp()).isEqualTo(2);
+		assertThat(h.hp()).isEqualTo(1 + Rules.MEDKIT_HEAL); // +50
 		assertThat(w.items()).isEmpty();
+
+		h.hp = Rules.PLAYER_HP - 20;
+		w.placeItem(ItemType.MEDKIT, h.x(), h.y());
+		w.step(T + 2 * Rules.DT);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP); // 100을 넘지 않는다
 	}
 
 	@Test
@@ -109,7 +114,7 @@ class FeatureTest {
 		w.setInput(1, 1, 0, 0, 0, true);
 		int drops = 0;
 		for (int i = 0; i < 4000; i++) {
-			w.placeZombie(h.x() + 3, h.y(), 0);
+			w.placeZombie(h.x() + 3, h.y(), 0, ZombieType.NORMAL, 1); // 한 발에 쓰러진다
 			double t = T + i * Gun.RIFLE.interval() * 2;
 			w.step(t);
 			h.mag[Gun.RIFLE.ordinal()] = Gun.RIFLE.magazine(); // 탄 걱정 없이
@@ -162,7 +167,7 @@ class FeatureTest {
 		assertThat(h.x()).isLessThan(2 - Rules.PLAYER_RADIUS + 1e-3);
 
 		// 바리케이드 너머 좀비를 쏠 수 있다
-		Zombie z = w.placeZombie(5.5, 4.5, 0);
+		Zombie z = w.placeZombie(5.5, 4.5, 0, ZombieType.NORMAL, 1);
 		w.setInput(1, 3, 0, 0, 0, true);
 		w.step(T);
 		assertThat(w.zombies()).doesNotContain(z);
@@ -252,6 +257,7 @@ class FeatureTest {
 		assertThat(a.isDead()).isFalse();
 		assertThat(ticks).isEqualTo((int) Math.round(Rules.REVIVE_SECONDS * Rules.TICK_RATE));
 		assertThat(a.hp()).isEqualTo(Rules.REVIVE_HP);
+		assertThat(Rules.REVIVE_HP).isEqualTo(40);
 		assertThat(a.gun()).isEqualTo(Gun.PISTOL);
 		assertThat(w.drainEvents()).contains(GameEvent.revived(1, 2));
 	}
@@ -312,7 +318,7 @@ class FeatureTest {
 		w.setInput(1, 2, 0, 0, 0, true, Double.NaN, 5.0); // 조준점 = 좀비
 		w.step(T);
 
-		assertThat(w.zombies()).doesNotContain(z);
+		assertThat(z.hp()).isEqualTo(ZombieType.NORMAL.hp() - Gun.RIFLE.damage()); // 맞았다
 		assertThat(w.terrain().barricadeHealth(4 * ROOM.width() + 2)).isEqualTo(1.0);
 		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP);
 	}
@@ -325,7 +331,7 @@ class FeatureTest {
 		Zombie first = w.placeZombie(8.5, 4.5, 0); // 오른쪽으로 쏘면 이 좀비에서 터진다(터진 곳 y = 4.5)
 		Zombie inside = w.placeZombie(9.5, 6.0, 0); // 맞은 곳에서 가로 약 1.4, 세로 1.5 → 범위 안
 		Zombie far = w.placeZombie(9.0, 7.3, 0); // 세로 2.8 → 6×6(±3) 안
-		Zombie tank = w.placeZombie(7.0, 3.0, 0, ZombieType.TANK); // 범위 안이지만 체력 24
+		Zombie tank = w.placeZombie(7.0, 3.0, 0, ZombieType.TANK); // 범위 안
 		Zombie outside = w.placeZombie(9.0, 1.2, 0); // 세로 3.3 → 범위 밖
 
 		w.setInput(1, 1, 0, 0, 0, true);
@@ -333,7 +339,10 @@ class FeatureTest {
 
 		assertThat(Gun.BAZOOKA.magazine()).isEqualTo(3);
 		assertThat(Gun.BAZOOKA.blastHalf()).isEqualTo(3.0);
-		assertThat(w.zombies()).doesNotContain(first, inside, far).contains(tank, outside);
+		int hurt = ZombieType.NORMAL.hp() - Gun.BAZOOKA.damage();
+		assertThat(first.hp()).isEqualTo(hurt);
+		assertThat(inside.hp()).isEqualTo(hurt);
+		assertThat(far.hp()).isEqualTo(hurt);
 		assertThat(tank.hp()).isEqualTo(ZombieType.TANK.hp() - Gun.BAZOOKA.damage());
 		assertThat(outside.hp()).isEqualTo(ZombieType.NORMAL.hp());
 		assertThat(w.drainEvents()).anyMatch(e -> e.kind().equals("blast"));
@@ -394,23 +403,116 @@ class FeatureTest {
 	// ---------------------------------------------------------------- 특수좀비
 
 	@Test
-	void 스피터는_멈춰서_침을_뱉고_맞으면_체력이_준다() {
+	void 러너는_6초마다_2_5초_동안_1_8배로_달린다() {
+		World w = new World(ROOM, new Random(1));
+		w.spawn(1); // (1.5, 4.5)
+		Zombie r = w.placeZombie(18.5, 4.5, 2.0, ZombieType.RUNNER); // 멀리서 걸어온다
+
+		double walk = 0;
+		double sprint = 0;
+		int sprintTicks = 0;
+		for (int i = 0; i < 8 * Rules.TICK_RATE; i++) {
+			double t = T + i * Rules.DT;
+			double bx = r.x();
+			double by = r.y();
+			w.step(t);
+			double moved = Math.hypot(r.x() - bx, r.y() - by);
+			if ((r.flags(t) & 1) != 0) {
+				sprintTicks++;
+				if (sprint == 0 && sprintTicks > 1) {
+					sprint = moved;
+				}
+			} else if (i == 5) {
+				walk = moved;
+			}
+			if (i < 29) {
+				assertThat(r.flags(t) & 1).as("tick %d", i).isZero(); // 처음 1.5초는 걷는다
+			}
+		}
+		// 8초 동안: 1.5초에 한 번(2.5초), 7.5초에 또 한 번(0.5초 지남)
+		assertThat(sprintTicks).isBetween(58, 62);
+		assertThat(walk).isCloseTo(2.0 * Rules.DT, org.assertj.core.data.Offset.offset(0.01));
+		assertThat(sprint / walk).isCloseTo(World.SPRINT_FACTOR, org.assertj.core.data.Offset.offset(0.02));
+		assertThat(World.SPRINT_EVERY).isEqualTo(6.0);
+		assertThat(World.SPRINT_SECONDS).isEqualTo(2.5);
+	}
+
+	@Test
+	void 스피터는_멈춰서_좀비_폭탄을_쏘고_맞으면_체력_5가_닳는다() {
 		World w = new World(ROOM, new Random(1));
 		Human h = w.spawn(1); // (1.5, 4.5)
 		Zombie s = w.placeZombie(6.5, 4.5, 2.0, ZombieType.SPITTER); // 5타일 앞
 
 		w.step(T);
 		assertThat(w.spits()).hasSize(1);
-		assertThat(s.x()).isEqualTo(6.5); // 침을 뱉는 동안은 걷지 않는다
-		for (int i = 1; i <= 20 && h.hp() == Rules.PLAYER_HP; i++) {
+		assertThat(s.x()).isEqualTo(6.5); // 폭탄을 쏘는 동안은 걷지 않는다
+		List<GameEvent> events = new java.util.ArrayList<>(w.drainEvents());
+		for (int i = 1; i <= 25 && h.hp() == Rules.PLAYER_HP; i++) {
 			w.step(T + i * Rules.DT);
+			events.addAll(w.drainEvents());
 		}
-		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 1);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - Rules.BOMB_DAMAGE);
+		assertThat(Rules.BOMB_DAMAGE).isEqualTo(5);
 		assertThat(w.spits()).isEmpty();
+		assertThat(events).anyMatch(e -> e.kind().equals("bomb") && e.player() == 1 && e.zombie() == s.id());
+		assertThat(events).contains(GameEvent.hurt(1, Rules.PLAYER_HP - Rules.BOMB_DAMAGE));
 	}
 
 	@Test
-	void 침은_바리케이드에_막힌다() {
+	void 좀비_폭탄에_맞으면_날아온_방향으로_1_2타일_밀린다() {
+		World w = new World(ROOM, new Random(1));
+		Human h = w.spawn(1);
+		h.x = 8.5; // 방 가운데(뒤에 벽이 없다)
+		h.y = 4.5;
+		w.spits().add(new Spit(99, 10.5, 4.5, -1, 0)); // 오른쪽에서 왼쪽으로 날아온다
+
+		for (int i = 0; i < 40; i++) {
+			w.step(T + i * Rules.DT);
+		}
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - Rules.BOMB_DAMAGE);
+		assertThat(8.5 - h.x()).isCloseTo(Rules.BOMB_PUSH, org.assertj.core.data.Offset.offset(0.1));
+		assertThat(h.y()).isEqualTo(4.5);
+	}
+
+	@Test
+	void 폭탄에_밀려도_벽을_뚫지_않는다() {
+		World w = new World(ROOM, new Random(1));
+		Human h = w.spawn(1); // (1.5, 4.5) — 왼쪽이 바로 벽
+		w.spits().add(new Spit(99, 3.5, 4.5, -1, 0));
+
+		for (int i = 0; i < 40; i++) {
+			w.step(T + i * Rules.DT);
+		}
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - Rules.BOMB_DAMAGE);
+		assertThat(h.x()).isLessThan(1.5).isGreaterThanOrEqualTo(1.0 + Rules.PLAYER_RADIUS - 1e-6);
+		assertThat(TileCollider.overlapsWall(ROOM, h.x(), h.y(), Rules.PLAYER_RADIUS)).isFalse();
+	}
+
+	@Test
+	void 폭탄은_0_3초_안에_연달아_맞지_않고_좀비에게_맞은_뒤의_무적과는_따로다() {
+		World w = new World(ROOM, new Random(1));
+		Human h = w.spawn(1);
+		h.x = 8.5;
+		h.y = 4.5;
+		h.hurtUntil = 1000; // 좀비에게 막 맞은 상태여도 폭탄은 맞는다
+		w.spits().add(new Spit(98, 9.0, 4.5, -1, 0));
+		w.spits().add(new Spit(99, 9.0, 4.5, -1, 0)); // 두 발이 한꺼번에 닿는다
+
+		for (int i = 0; i < 10; i++) {
+			w.step(T + i * Rules.DT);
+		}
+		assertThat(w.spits()).isEmpty();
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - Rules.BOMB_DAMAGE); // 한 번만
+
+		w.spits().add(new Spit(99, h.x() + 0.7, 4.5, -1, 0)); // 0.3초가 지난 뒤
+		for (int i = 10; i < 20; i++) {
+			w.step(T + i * Rules.DT);
+		}
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 2 * Rules.BOMB_DAMAGE);
+	}
+
+	@Test
+	void 폭탄은_바리케이드에_막힌다() {
 		World w = new World(ROOM, new Random(1));
 		Human h = w.spawn(1);
 		w.giveBarricades(1, 1);
@@ -425,33 +527,115 @@ class FeatureTest {
 	}
 
 	@Test
-	void 비명_좀비는_주변_좀비를_빠르게_만든다() {
+	void 비명_좀비는_멈춰_소리치고_9타일_안의_사람은_5에서_7초_동안_소리가_막힌다() {
 		World w = new World(ROOM, new Random(1));
-		w.spawn(1);
-		w.placeZombie(8.5, 2.5, 0, ZombieType.SCREAMER);
-		Zombie near = w.placeZombie(10.5, 2.5, 1.0);
-		Zombie far = w.placeZombie(18.5, 7.5, 1.0); // 비명 반경(7) 밖
+		w.spawn(1); // (1.5, 4.5)
+		Human farHuman = w.spawn(2);
+		farHuman.x = 18.5; // 비명 좀비에게서 10타일 넘게 떨어져 있다
+		farHuman.y = 7.5;
+		Zombie sc = w.placeZombie(8.5, 4.5, 1.0, ZombieType.SCREAMER); // 사람 1에게서 7타일
+		Zombie near = w.placeZombie(10.5, 2.5, 0);
 
 		w.step(T);
-		assertThat(w.drainEvents()).anyMatch(e -> e.kind().equals("scream"));
-		assertThat(near.flags(T) & 1).isEqualTo(1);
-		assertThat(far.flags(T) & 1).isZero();
+		List<GameEvent> events = w.drainEvents();
+		assertThat(events).anyMatch(e -> e.kind().equals("scream") && e.zombie() == sc.id());
+		List<GameEvent> deaf = events.stream().filter(e -> e.kind().equals("deaf")).toList();
+		assertThat(deaf).hasSize(1);
+		assertThat(deaf.get(0).player()).isEqualTo(1);
+		assertThat(deaf.get(0).sec()).isBetween(World.DEAF_MIN, World.DEAF_MAX);
+		assertThat(deaf.get(0).sec() * 10).isCloseTo(Math.rint(deaf.get(0).sec() * 10), org.assertj.core.data.Offset.offset(1e-9)); // 소수 첫째 자리
+		assertThat(sc.flags(T) & 16).isEqualTo(16);
+		assertThat(near.flags(T) & 1).isZero(); // 예전의 "주변 좀비 가속"은 없다
+
+		// 소리치는 0.8초 동안은 걷지 않고, 12초 안에는 다시 소리치지 않는다
+		int screams = 0;
+		for (int i = 1; i <= 15; i++) {
+			w.step(T + i * Rules.DT);
+			assertThat(sc.x()).isEqualTo(8.5);
+			screams += (int) w.drainEvents().stream().filter(e -> e.kind().equals("scream")).count();
+		}
+		for (int i = 16; i < 100; i++) {
+			w.step(T + i * Rules.DT);
+			screams += (int) w.drainEvents().stream().filter(e -> e.kind().equals("scream")).count();
+		}
+		assertThat(screams).isZero();
+		assertThat(sc.flags(T + 99 * Rules.DT) & 16).isZero();
+		assertThat(sc.x()).isLessThan(8.5); // 소리친 뒤에는 다시 걸어온다
+		assertThat(World.SCREAM_COOLDOWN).isEqualTo(12.0);
 	}
 
 	@Test
-	void 돌격_좀비는_움츠렸다가_돌진하고_맞으면_2칸을_잃는다() {
+	void 돌격_좀비는_3초_움츠렸다가_돌진하고_닿으면_바로_쓰러진다() {
 		World w = new World(ROOM, new Random(1));
 		Human h = w.spawn(1); // (1.5, 4.5)
 		Zombie c = w.placeZombie(6.5, 4.5, 1.0, ZombieType.CHARGER);
 
 		w.step(T);
 		assertThat(c.flags(T) & 2).isEqualTo(2); // 움츠림
+		List<GameEvent> events = new java.util.ArrayList<>(w.drainEvents());
 		double t = T;
-		for (int i = 1; i <= 30 && h.hp() == Rules.PLAYER_HP; i++) {
+		for (int i = 1; i <= 100 && !h.isDead(); i++) {
 			t = T + i * Rules.DT;
 			w.step(t);
+			events.addAll(w.drainEvents());
+			if (t < T + World.CHARGE_WINDUP - Rules.DT) {
+				assertThat(c.flags(t) & 2).as("windup at %.2f", t).isEqualTo(2);
+				assertThat(c.x()).isEqualTo(6.5); // 움츠리는 동안은 제자리
+				assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP);
+			}
 		}
-		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - World.CHARGE_DAMAGE);
-		assertThat(t - T).isGreaterThanOrEqualTo(World.CHARGE_WINDUP); // 움츠리는 동안 피할 시간이 있다
+		assertThat(h.isDead()).isTrue();
+		assertThat(h.hp()).isZero(); // 체력 100에서 한 번에
+		assertThat(t - T).isGreaterThanOrEqualTo(World.CHARGE_WINDUP); // 3초 동안 피할 시간이 있다
+		assertThat(t - T).isLessThan(World.CHARGE_WINDUP + World.CHARGE_SECONDS + 0.1);
+		assertThat(events).contains(GameEvent.died(1, c.id()));
+		assertThat(World.CHARGE_WINDUP).isEqualTo(3.0);
+	}
+
+	@Test
+	void 돌진_방향은_출발할_때_정해져서_옆으로_비키면_맞지_않는다() {
+		World w = new World(ROOM, new Random(1));
+		Human h = w.spawn(1); // (1.5, 4.5)
+		Zombie c = w.placeZombie(8.5, 4.5, 1.0, ZombieType.CHARGER);
+
+		boolean dashed = false;
+		for (int i = 0; i < 90; i++) {
+			double t = T + i * Rules.DT;
+			w.step(t);
+			if (!dashed && (c.flags(t) & 4) != 0) {
+				dashed = true;
+				h.y = 1.5; // 돌진이 시작된 순간 옆으로 3타일 비킨다
+			}
+			if (dashed && (c.flags(t) & 4) == 0) {
+				break; // 돌진이 끝났다
+			}
+		}
+		assertThat(dashed).isTrue();
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP);
+		assertThat(c.y()).isCloseTo(4.5, org.assertj.core.data.Offset.offset(0.01)); // 곧장 달렸다
+		assertThat(c.x()).isLessThan(3.0);
+	}
+
+	@Test
+	void 돌진에_맞아도_소생_직후_2초는_버틴다() {
+		World w = new World(ROOM, new Random(1));
+		Human h = w.spawn(1);
+		h.x = 8.5;
+		h.y = 4.5;
+		h.safeUntil = T + 1; // 방금 살아났다(소생하면 hurtUntil·safeUntil이 함께 걸린다)
+		h.hurtUntil = T + 1;
+		Zombie c = w.placeZombie(9.1, 4.5, 0, ZombieType.CHARGER);
+		c.mode = Zombie.MODE_CHARGE;
+		c.modeUntil = T + 10;
+		c.cdx = -1;
+		c.cdy = 0;
+
+		w.step(T);
+		assertThat((c.flags(T) & 4)).isEqualTo(4);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP);
+
+		c.x = 9.1; // 무적이 끝난 뒤 다시 들이받는다
+		w.step(T + 1);
+		assertThat(h.isDead()).isTrue();
 	}
 }

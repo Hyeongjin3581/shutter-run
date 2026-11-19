@@ -21,7 +21,17 @@ public final class Human extends Body {
 	double aimDist = Double.NaN;
 
 	int hp = Rules.PLAYER_HP;
+	/** 이 시각까지 좀비에게 맞지 않는다(맞은 뒤 1초, 소생 뒤 2초) */
 	double hurtUntil;
+	/** 이 시각까지는 돌진에도 쓰러지지 않는다(소생 직후) */
+	double safeUntil;
+	/** 이 시각까지 좀비 폭탄에 다시 맞지 않는다 */
+	double bombUntil;
+	/** 산성액이 다음에 피해를 줄 수 있는 시각(밟고 있는 동안 ACID_INTERVAL마다) */
+	double acidNextAt;
+	/** 밀리는 속도(타일/초, 좀비 폭탄). 틱마다 줄어든다. 서버만 계산한다(화면은 서버 보정으로 따라간다) */
+	double kvx;
+	double kvy;
 	Gun gun = Gun.PISTOL;
 	double nextFireAt;
 
@@ -38,7 +48,6 @@ public final class Human extends Body {
 	int barricades;
 
 	boolean dead;
-	boolean escaped;
 	/** 쓰러진 뒤 동료가 곁에 머문 시간(초). REVIVE_SECONDS가 되면 살아난다. */
 	double reviveProgress;
 
@@ -92,9 +101,9 @@ public final class Human extends Body {
 		reserve[g.ordinal()] = g.reserve();
 	}
 
-	/** 좀비가 쫓고 공격할 대상인가. 죽었거나 탈출했으면 빠진다. */
+	/** 좀비가 쫓고 공격할 대상인가. 쓰러졌으면 빠진다. */
 	public boolean isTargetable() {
-		return !dead && !escaped;
+		return !dead;
 	}
 
 	public boolean isReloading() {
@@ -114,9 +123,6 @@ public final class Human extends Body {
 		return dead;
 	}
 
-	public boolean isEscaped() {
-		return escaped;
-	}
 
 	public int playerId() {
 		return playerId;

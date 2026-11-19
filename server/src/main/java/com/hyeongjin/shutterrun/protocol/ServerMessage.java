@@ -31,16 +31,22 @@ public sealed interface ServerMessage {
 	}
 
 	/**
-	 * exits: 탈출구 후보 [x, y, w, h] 목록. 판마다 이 중 하나가 열리며, 열리기 전에는 어느 것인지 알려 주지 않는다.
+	 * exits: 맵의 E 칸 묶음 [x, y, w, h] 목록. 예전 탈출구 후보로, 지금은 열리지 않는다(바리케이드를 못 세우는 칸일 뿐이다).
 	 * levels: 칸마다의 층(rows와 같은 크기의 문자열들. '0' = 1층, '1' = 2층, 's' = 계단). 층이 없는 맵은 null이고 JSON에서 빠진다.
 	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record MapView(String id, String name, int w, int h, List<String> rows, List<int[]> exits, List<String> levels) {
 	}
 
+	/**
+	 * 규칙 상수(규칙서 docs/survival-spec.md 1장). prepSeconds: 준비(좀비 없음), surviveSeconds: 버티기,
+	 * roundSeconds = 둘의 합, playerHp: 사람 체력(100), respawnSeconds: 좀비 부활 시간, zombiesPerPlayer: 사람 한 명당 좀비 수.
+	 * zombieHp: 일반 좀비의 보통 난이도 체력. exitOpenAt은 예전 탈출 셔터 시각으로, 셔터가 없어져 roundSeconds와 같은 값을 보낸다.
+	 */
 	record RulesView(int tickRate, double playerRadius, double playerSpeed, int roundSeconds, int playerHp,
 			int zombieHp, double exitOpenAt, double reviveRadius, double reviveSeconds, int maxBarricades,
-			List<GunView> guns, List<ItemView> items, List<DifficultyView> difficulties) {
+			List<GunView> guns, List<ItemView> items, List<DifficultyView> difficulties, int prepSeconds,
+			int surviveSeconds, double respawnSeconds, int zombiesPerPlayer) {
 	}
 
 	/** price: 크레딧 가격(권총 0), reserve가 -1이면 예비 탄 무한(최대치), pierce: 관통 */
@@ -70,19 +76,20 @@ public sealed interface ServerMessage {
 
 	/**
 	 * 게임 중 매 틱(초당 20번) 보내는 상태.
-	 * time: 라운드 시작 후 초(카운트다운 중에는 음수), wave: 시작된 웨이브 수, exit: 셔터가 열렸는가, p: 맵 위의 인간들.
-	 * ex: 열린 탈출구 후보 번호(열리기 전에는 -1). pa: 방장이 일시정지했으면 true(시간·좀비·입력이 모두 멈춤).
+	 * time: 라운드 시작 후 초(카운트다운 중에는 음수. 0~40 준비, 40~190 버티기), p: 맵 위의 인간들.
+	 * wave·exit·ex: 예전 웨이브·탈출 셔터 칸. 지금은 늘 0·false·-1이다. pa: 방장이 일시정지했으면 true(시간·좀비·입력이 모두 멈춤).
 	 * z: 좀비를 [id, x, y, 종류, 상태, 높이, ...] 한 마리에 6개씩 평평한 배열로 보낸다(종류: ZombieType 순서, 상태: Zombie.flags,
 	 * 높이: 발 높이). 수백 마리일 수 있어서
 	 * {"id":..,"x":..,"y":..} 객체로 쓰면 키 이름만으로 마리당 15바이트쯤 더 든다(설계 문서 5.2).
-	 * it: 바닥의 아이템 [id, x, y, 종류(ItemType 순서), ...], b: 바리케이드 [tx, ty, 체력%, ...], sp: 스피터 침 [x, y, ...]
+	 * it: 바닥의 아이템 [id, x, y, 종류(ItemType 순서), ...], b: 바리케이드 [tx, ty, 체력%, ...], sp: 좀비 폭탄 [x, y, ...]
+	 * ac: 산성액 [x, y, 남은 초(소수 첫째 자리), ...] 한 개에 3개
 	 */
 	record Snapshot(long tick, String phase, double time, int wave, boolean exit, int ex, boolean pa, List<SnapPlayer> p,
-			List<Number> z, List<Number> it, List<Integer> b, List<Double> sp) implements ServerMessage {
+			List<Number> z, List<Number> it, List<Integer> b, List<Double> sp, List<Double> ac) implements ServerMessage {
 	}
 
 	/**
-	 * s: A(살아 있음), D(연결 끊김), I(탈락), E(탈출). hp: 남은 체력, g: 들고 있는 총.
+	 * s: A(살아 있음), D(연결 끊김), I(쓰러짐). hp: 남은 체력(0~100), g: 들고 있는 총.
 	 * m: 탄창 안의 탄, r: 예비 탄(-1이면 무한), rl: 재장전 중이면 1.
 	 * q: 이 위치까지 반영한 그 플레이어의 마지막 입력 번호(-1이면 아직 없음). 클라이언트는 자기 q보다 뒤의 입력만 다시 계산한다(예측 보정).
 	 * o: 가진 총 비트(bit i = Gun 순서 i), w: 들고 있는 바리케이드 수, rv: 쓰러진 사람의 소생 진행(0~100%)
@@ -94,19 +101,20 @@ public sealed interface ServerMessage {
 	}
 
 	/**
-	 * 스냅숏으로 알 수 없는 "순간"(발사, 처치, 피격, 탈락, 탈출, 웨이브, 셔터 열림). 같은 틱의 스냅숏보다 먼저 보낸다.
-	 * kind에 따라 쓰는 필드가 달라서 비어 있는 필드는 JSON에서 뺀다.
+	 * 스냅숏으로 알 수 없는 "순간"(발사, 처치, 피격, 쓰러짐, 소생, 비명, 소리 막힘, 산성액, 폭탄 등. 종류는 GameEvent).
+	 * 같은 틱의 스냅숏보다 먼저 보낸다. kind에 따라 쓰는 필드가 달라서 비어 있는 필드는 JSON에서 뺀다.
+	 * sec: deaf(소리 막힘)의 시간(초)
 	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record Event(long tick, String kind, Integer player, Integer zombie, Integer hp, Integer wave, Integer count,
-			Double x1, Double y1, Double x2, Double y2, String type, Integer by) implements ServerMessage {
+			Double x1, Double y1, Double x2, Double y2, String type, Integer by, Double sec) implements ServerMessage {
 	}
 
-	/** 라운드 결과. winner: HUMANS(한 명이라도 탈출) 또는 ZOMBIES */
+	/** 라운드 결과. winner: HUMANS(끝까지 버틴 사람이 있음) 또는 ZOMBIES(모두 쓰러짐, 또는 방장이 중간에 끝냄) */
 	record Result(String winner, List<ResultPlayer> players) implements ServerMessage {
 	}
 
-	/** outcome: ESCAPED(탈출), DEAD(탈락), TRAPPED(시간 안에 탈출 못 함) */
+	/** outcome: SURVIVED(끝까지 버팀), DEAD(쓰러져 있음), ALIVE(방장이 중간에 끝냈을 때 살아 있던 사람) */
 	record ResultPlayer(int id, String name, String outcome, int kills, int earned) {
 	}
 

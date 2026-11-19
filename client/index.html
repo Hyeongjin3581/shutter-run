@@ -45,11 +45,11 @@
             </button>
             <button id="maps-btn" type="button" class="menu-btn secondary">
               <span class="menu-icon" aria-hidden="true">🗺️</span>
-              <span>맵 도감<small>탈출할 장소 살펴보기</small></span>
+              <span>맵 도감<small>버틸 장소 살펴보기</small></span>
             </button>
             <button id="zombies-btn" type="button" class="menu-btn secondary">
               <span class="menu-icon" aria-hidden="true">🧟</span>
-              <span>도감<small>좀비 7종 · 총 · 드롭 아이템</small></span>
+              <span>도감<small>좀비 8종 · 총 · 드롭 아이템</small></span>
             </button>
           </div>
         </form>
@@ -57,13 +57,13 @@
         <aside class="panel howto">
           <h2 class="panel-title">이렇게 해요</h2>
           <ol class="steps">
-            <li><b>버티기</b> 화면 밖에서 몰려오는 좀비를 총으로 막는다. 처치하면 팀원 모두 크레딧.</li>
+            <li><b>자리 잡기</b> 처음 40초는 좀비가 없다. 높은 곳·좁은 길목 같은 버티기 좋은 자리를 찾는다.</li>
             <li><b>무장하기</b> 크레딧으로 총을 사고(1~5 키), 떨어진 아이템을 줍고, 바리케이드(6 키)로 길을 막는다. 내 바리케이드는 겨누고 쏘면 부서진다.</li>
-            <li><b>탈출하기</b> 2:30에 숨겨진 셔터 하나가 열린다. 초록 EXIT 화살표를 따라 함께 빠져나간다.</li>
+            <li><b>버티기</b> 그다음 2분 30초 동안 몰려오는 좀비를 막는다. 쓰러진 좀비는 10초 뒤 다시 나온다. 한 명이라도 끝까지 버티면 승리.</li>
           </ol>
           <div class="chips">
-            <span class="chip">특수좀비 6종</span>
-            <span class="chip">맵 2개</span>
+            <span class="chip">좀비 8종</span>
+            <span class="chip">40초 준비 + 2분 30초</span>
             <span class="chip">동료 소생</span>
             <span class="chip">난이도 3단계</span>
             <span class="chip">최대 8명</span>
@@ -119,7 +119,7 @@
               <div id="lobby-guns" class="shop"></div>
               <p class="muted small">
                 여기서 산 총은 다음 판 시작 때 들고 들어갑니다(게임 중에는 1~5 키로 바로 삽니다). 산 총·주운 총은 쓰러지거나 판이 끝나면 사라지고,
-                들고 탈출하면 그 가격만큼 크레딧을 돌려받습니다.
+                들고 끝까지 버티면 그 가격만큼 크레딧을 돌려받습니다.
               </p>
             </div>
 
@@ -183,12 +183,14 @@
             <input id="game-chat-input" autocomplete="off" maxlength="100" placeholder="채팅 (Enter 보내기 · Esc 닫기)" />
           </form>
           <div id="hurt" class="hurt"></div>
+          <!-- 비명 좀비: 소리가 막힌 동안 화면 가장자리 표시와 남은 시간 -->
+          <div id="deaf" class="deaf" hidden><span id="deaf-text"></span></div>
           <div id="countdown" class="countdown" hidden></div>
           <div id="center-msg" class="center-msg" hidden></div>
           <div id="spectate" class="banner" hidden></div>
           <div class="hud-bottom">
             <div class="vitals">
-              <span id="hud-hp" class="hp"></span>
+              <div class="hp-bar" title="체력"><i id="hud-hp-fill"></i><span id="hud-hp" class="hp"></span></div>
               <span id="hud-ammo" class="ammo"></span>
               <span id="hud-walls" class="credits"></span>
               <span id="hud-credits" class="credits"></span>
@@ -206,7 +208,7 @@
             <p class="muted small">잠시 뒤 대기실로 돌아갑니다</p>
           </div>
         </div>
-        <p class="muted help">이동: WASD · 점프: 스페이스(낮은 상자에 오르고, 2층 난간을 넘어 뛰어내린다) · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) · 재장전: R · 총 바꾸기·구매: 1 2 3 4 5 · 바리케이드: 6(마우스로 위치 고르기) · 일시정지(방장): Esc · 소리: M · 크기: 오른쪽 위 막대 · 채팅: Enter · 동료 살리기: 쓰러진 동료 곁에 5초 · <b>1인칭 화면: V</b>(화면을 클릭해 마우스로 둘러보기, W 앞 · S 뒤 · A D 옆걸음)</p>
+        <p class="muted help">규칙: 처음 40초는 준비 시간(좀비 없음) — 자리를 잡고, 그다음 2분 30초를 버티면 승리 · 이동: WASD · 점프: 스페이스(낮은 상자에 오르고, 2층 난간을 넘어 뛰어내린다) · 조준: 마우스 · 발사: 왼쪽 클릭(누르고 있으면 연사) · 재장전: R · 총 바꾸기·구매: 1 2 3 4 5 · 바리케이드: 6(마우스로 위치 고르기) · 일시정지(방장): Esc · 소리: M · 크기: 오른쪽 위 막대 · 채팅: Enter · 동료 살리기: 쓰러진 동료 곁에 5초 · <b>1인칭 화면: V</b>(화면을 클릭해 마우스로 둘러보기, W 앞 · S 뒤 · A D 옆걸음)</p>
       </section>
     </main>
     <script type="module" src="/src/main.ts"></script>

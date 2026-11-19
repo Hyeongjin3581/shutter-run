@@ -8,7 +8,7 @@ import type { MapView } from '../net/protocol';
  * 월드 좌표 단위는 타일이고, 맵은 1타일 = mapTilePx 해상도로 미리 그려 둔 뒤 화면 크기에 맞게 확대·축소한다.
  *
  * 그래픽: 생존자 8명은 직접 만든 AI 그림(public/assets/art/survivors, 메인 그림과 같은 그림체).
- * 좀비 7종도 직접 만든 AI 그림(public/assets/art/zombies).
+ * 좀비 7종도 직접 만든 AI 그림(public/assets/art/zombies). 8번째 원피스 좀비는 그림이 오기 전까지 일반 좀비 그림의 색만 바꿔 쓴다.
  * 바닥(public/assets/art/floors)·화물 상자·바리케이드 드럼통(public/assets/art/props)도 같은 그림체의 AI 그림.
  * 벽, 탈출 셔터, 아이템 아이콘, 화면 밖 표시는 코드로 직접 그린다.
  */
@@ -24,6 +24,8 @@ const EDGE_INSET = 30;
 
 const SURVIVOR_BASE = '/assets/art/survivors/';
 const ZOMBIE_BASE = '/assets/art/zombies/';
+/** 산성액 웅덩이 반지름(타일, docs/survival-spec.md 3장의 부머) */
+export const ACID_RADIUS = 1.3;
 const FLOOR_BASE = '/assets/art/floors/';
 const PROP_BASE = '/assets/art/props/';
 const GUN_BASE = '/assets/art/guns/';
@@ -216,6 +218,8 @@ export interface Frame {
   ghost?: { tx: number; ty: number; ok: boolean } | null;
   /** 난이도(NORMAL·HARD·VERY_HARD). 손전등 범위와 어둠 정도가 달라진다 */
   difficulty?: string;
+  /** 산성액(부머가 쓰러진 자리): [x, y, 남은 초, ...] (docs/survival-spec.md) */
+  acid?: number[];
 }
 
 /**
@@ -228,8 +232,11 @@ export interface Frame {
  */
 type PoseName = 'idle' | 'move' | 'shoot' | 'hurt' | 'dead' | 'attack';
 
+/** 그림 한 장(불러온 그림 또는 코드로 만든 캔버스) */
+type Pic = HTMLImageElement | HTMLCanvasElement;
+
 interface PoseFrame {
-  img: HTMLImageElement;
+  img: Pic;
   /** 몸 중심(그림 px) */
   px: number;
   py: number;
@@ -271,7 +278,8 @@ interface Sprites {
   /** 동작별 그림. 키는 's1:move', 'z3:dead' */
   poses: Map<string, PoseFrame>;
   players: HTMLImageElement[];
-  zombies: HTMLImageElement[];
+  /** 좀비 종류별 기본 그림(서버 ZombieType 순서, 8종). 원피스(7)는 그림이 없으면 일반 좀비 그림을 색만 바꿔 만든다 */
+  zombies: Pic[];
   floors: HTMLImageElement[];
   /** 맵에 놓인 화물 상자 */
   crate: HTMLImageElement;
@@ -292,14 +300,35 @@ async function loadSprites(): Promise<Sprites> {
   const [poses, players, zombies, floors, crate, barrel] = await Promise.all([
     loadPoses(),
     Promise.all([1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => loadImage(`${SURVIVOR_BASE}s${i}.png`))),
-    Promise.all([1, 2, 3, 4, 5, 6, 7].map((i) => loadImage(`${ZOMBIE_BASE}z${i}.png`))),
+    Promise.all([1, 2, 3, 4, 5, 6, 7].map((i) => loadImage(`${ZOMBIE_BASE}z${i}.png`))).then(async (list): Promise<Pic[]> => {
+      // 원피스 좀비(종류 7): 탑뷰 그림(z8.png)이 오기 전까지 일반 좀비 그림을 밝고 누렇게 바꿔 쓴다
+      const z8 = await loadImage(`${ZOMBIE_BASE}z8.png`).catch(() => null);
+      return [...list, z8 ?? tintDress(list[0])];
+    }),
     Promise.all(FLOOR_FILES.map((f) => loadImage(`${FLOOR_BASE}${f}`))),
     loadImage(`${PROP_BASE}crate.png`),
     loadImage(`${PROP_BASE}barrel.png`),
     // 총 그림(있는 총만). 못 불러오면 코드로 그린 총을 그대로 쓴다
     loadImage(`${GUN_BASE}rifle.png`).then((img) => void (GUN_IMAGES.RIFLE = img)).catch(() => undefined),
   ]);
+  // 원피스 좀비의 동작 그림(z8:*)이 없으면 일반 좀비 동작 그림(z1:*)을 같은 색으로 바꿔 쓴다
+  if (![...poses.keys()].some((k) => k.startsWith('z8:'))) {
+    for (const [k, fr] of [...poses]) {
+      if (k.startsWith('z1:')) poses.set(`z8:${k.slice(3)}`, { ...fr, img: tintDress(fr.img) });
+    }
+  }
   return { poses, players, zombies, floors, crate, barrel };
+}
+
+/** 원피스 좀비 임시 그림: 일반 좀비 그림을 밝고 누런 옷 색으로(한 번만 만든다) */
+function tintDress(img: Pic): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const g = c.getContext('2d')!;
+  g.filter = 'sepia(0.85) saturate(0.9) hue-rotate(-12deg) brightness(1.25)';
+  g.drawImage(img, 0, 0);
+  return c;
 }
 
 /**
@@ -315,6 +344,7 @@ export const ZOMBIE_STYLES = [
   { px: 54, py: 56, span: 105, scale: 1.0, legs: { pants: '#3b3336', shoes: '#3a3234' }, upper: true }, // 스피터: 보라 독주머니 팔
   { px: 60, py: 63, span: 116, scale: 0.95, legs: { pants: '#2d2b2f', shoes: '#3b2c28' }, upper: true }, // 비명: 벌린 입
   { px: 68, py: 71, span: 134, scale: 1.15, legs: { pants: '#2c2c2f', shoes: '#3a2f2a' }, upper: true }, // 돌격: 어깨 보호대
+  { px: 60, py: 62, span: 117, scale: 1.0, legs: { pants: '#8d9580', shoes: '#7d8571' }, upper: true }, // 원피스: 맨다리·맨발(그림은 일반 좀비 색을 바꿔 씀)
 ] as { px: number; py: number; span: number; scale: number; legs: { pants: string; shoes: string }; upper?: boolean }[];
 
 /** 아이템 아이콘(서버 ItemType 순서) */
@@ -384,6 +414,8 @@ export class Renderer {
   private readonly lastZombiePos = new Map<number, { x: number; y: number; a: number; type: number }>();
   /** 죽은 좀비의 시체(동작 그림 dead가 있을 때만). 잠시 남았다가 흐려진다 */
   private corpses: { x: number; y: number; a: number; type: number; at: number }[] = [];
+  /** 돌진 준비(상태 비트 2)를 처음 본 시각(좀비 id → ms). 3초 동안 경고를 점점 키운다 */
+  private readonly chargeSeen = new Map<number, number>();
   private sprites: Sprites | null = null;
   private readonly ready: Promise<void>;
   private cssW = 0;
@@ -702,6 +734,7 @@ export class Renderer {
       ctx.fill();
     }
 
+    if (f.acid?.length) this.drawAcid(f.acid, now);
     this.drawBarricades(f.barricades);
     if (f.ghost) this.drawGhost(f.ghost, now);
     for (const it of f.items) this.drawItem(it, now);
@@ -939,25 +972,111 @@ export class Renderer {
     ctx.restore();
   }
 
+  /** 좀비 상태 표시(몸 아래에 깐다). 돌진 준비는 3초 동안 점점 강해지는 경고와 돌진할 방향 */
+  private drawZombieStatus(z: ViewZombie, scale: number, now: number): void {
+    const ctx = this.ctx;
+    if (z.f & 1) {
+      // 달리기: 뒤로 흩날리는 속도선
+      ctx.strokeStyle = 'rgba(255, 210, 90, 0.55)';
+      ctx.lineWidth = 0.05;
+      ctx.lineCap = 'round';
+      const bx = -Math.cos(z.a);
+      const by = -Math.sin(z.a);
+      ctx.beginPath();
+      for (const side of [-0.22, 0, 0.22]) {
+        const ox = -by * side * scale;
+        const oy = bx * side * scale;
+        const len = 0.35 + 0.15 * Math.sin(now / 60 + side * 9);
+        ctx.moveTo(z.x + bx * 0.4 * scale + ox, z.y + by * 0.4 * scale + oy);
+        ctx.lineTo(z.x + bx * (0.4 + len) * scale + ox, z.y + by * (0.4 + len) * scale + oy);
+      }
+      ctx.stroke();
+    }
+    if (z.f & 2) {
+      if (!this.chargeSeen.has(z.id)) this.chargeSeen.set(z.id, now);
+      const k = Math.min(1, (now - this.chargeSeen.get(z.id)!) / 3000); // 0 → 1 (3초)
+      const pulse = 0.5 + 0.5 * Math.sin(now / (90 - 60 * k));
+      ctx.strokeStyle = `rgba(255, ${Math.round(200 - 170 * k)}, 60, ${0.35 + 0.55 * k * pulse})`;
+      ctx.lineWidth = 0.05 + 0.08 * k;
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, (0.75 - 0.2 * k) * scale, 0, Math.PI * 2);
+      ctx.stroke();
+      // 돌진할 방향: 점점 길어지는 붉은 띠
+      const len = 1.5 + 5.5 * k;
+      ctx.fillStyle = `rgba(255, 40, 40, ${0.08 + 0.22 * k})`;
+      ctx.save();
+      ctx.translate(z.x, z.y);
+      ctx.rotate(z.a);
+      ctx.fillRect(0.3, -0.3 * scale, len, 0.6 * scale);
+      ctx.restore();
+    } else {
+      this.chargeSeen.delete(z.id);
+    }
+    if (z.f & 8) {
+      // 방어(탱커): 회색 막
+      ctx.fillStyle = 'rgba(190, 200, 215, 0.22)';
+      ctx.strokeStyle = `rgba(215, 225, 240, ${0.55 + 0.2 * Math.sin(now / 160)})`;
+      ctx.lineWidth = 0.06;
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, 0.62 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    if (z.f & 16) {
+      // 비명: 밖으로 퍼지는 고리 두 개
+      ctx.lineWidth = 0.07;
+      for (const off of [0, 0.5]) {
+        const p = (now / 600 + off) % 1;
+        ctx.strokeStyle = `rgba(190, 120, 255, ${0.7 * (1 - p)})`;
+        ctx.beginPath();
+        ctx.arc(z.x, z.y, (0.5 + p * 3.5) * scale, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+  }
+
+  /** 산성액 웅덩이: 초록으로 일렁이고, 남은 시간이 1.5초 아래면 흐려진다(반지름 1.3) */
+  private drawAcid(acid: number[], now: number): void {
+    const ctx = this.ctx;
+    for (let i = 0; i + 2 < acid.length; i += 3) {
+      const x = acid[i];
+      const y = acid[i + 1];
+      const alpha = Math.max(0, Math.min(1, acid[i + 2] / 1.5));
+      if (alpha <= 0) continue;
+      const wob = Math.sin(now / 350 + x * 3 + y * 5) * 0.06;
+      const r = ACID_RADIUS * (1 + wob);
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+      grad.addColorStop(0, 'rgba(170, 255, 70, 0.75)');
+      grad.addColorStop(0.65, 'rgba(110, 210, 40, 0.55)');
+      grad.addColorStop(1, 'rgba(60, 140, 20, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.ellipse(x, y, r, r * 0.88, (x + y) % 3, 0, Math.PI * 2);
+      ctx.fill();
+      // 거품: 위치를 시간에 따라 바꿔 가며 몇 개
+      ctx.fillStyle = 'rgba(220, 255, 160, 0.7)';
+      for (let b = 0; b < 4; b++) {
+        const ph = (now / 900 + b * 0.37 + x) % 1;
+        const ang = b * 1.7 + x;
+        const d = r * 0.55 * ((b * 0.29 + y) % 1);
+        ctx.globalAlpha = alpha * (1 - ph);
+        ctx.beginPath();
+        ctx.arc(x + Math.cos(ang) * d, y + Math.sin(ang) * d, 0.05 + 0.07 * ph, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
   private drawZombie(z: ViewZombie, flash: boolean, now: number, near = false): void {
     const img = this.sprites?.zombies[z.type] ?? this.sprites?.zombies[0];
     if (!img) return;
     const ctx = this.ctx;
     const style = ZOMBIE_STYLES[z.type] ?? ZOMBIE_STYLES[0];
-    // 상태 표시: 비명으로 빨라짐(붉은 기운), 돌진 준비(흰 고리가 깜빡임), 돌진 중(잔상)
-    if (z.f & 1) {
-      ctx.fillStyle = 'rgba(255, 60, 60, 0.28)';
-      ctx.beginPath();
-      ctx.arc(z.x, z.y, 0.48 * style.scale, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    if (z.f & 2) {
-      ctx.strokeStyle = `rgba(255, 255, 255, ${0.5 + 0.5 * Math.sin(now / 40)})`;
-      ctx.lineWidth = 0.08;
-      ctx.beginPath();
-      ctx.arc(z.x, z.y, 0.6 * style.scale, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+    // 상태 표시(docs/survival-spec.md 3장): 1 달리기(러너), 2 돌진 준비, 4 돌진 중, 8 방어(탱커), 16 비명
+    this.drawZombieStatus(z, style.scale, now);
     if (z.f & 4) {
       ctx.fillStyle = 'rgba(255, 120, 60, 0.25)';
       for (let k = 1; k <= 3; k++) {
@@ -1288,6 +1407,9 @@ export class Renderer {
     for (const fl of this.flashes) hole(fl.x, fl.y, fl.radius, 1 - (now - fl.at) / fl.dur);
     // 쓰러진 사람도 살짝 보이게
     for (const p of f.players) if (p.s === 'I') hole(p.x, p.y, 1.6, 0.6);
+    // 산성액은 어둠 속에서도 희미하게 빛나 밟지 않게 보인다
+    const acid = f.acid ?? [];
+    for (let i = 0; i + 2 < acid.length; i += 3) hole(acid[i], acid[i + 1], ACID_RADIUS * 1.2, 0.45 * Math.min(1, acid[i + 2] / 1.5));
     this.ctx.save();
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
     this.ctx.drawImage(L, 0, 0);
@@ -1582,12 +1704,12 @@ function zombieLegs(type: number, style: { scale: number; legs: { pants: string;
   return fr;
 }
 
-const flashCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
+const flashCache = new WeakMap<Pic, HTMLCanvasElement>();
 /**
  * 맞았을 때 번쩍이는 그림(밝게 + 채도 낮게). 캔버스 필터는 그릴 때마다 걸면 매우 느리므로(연사 총으로 수십 마리가 동시에 번쩍임)
  * 그림마다 한 번만 필터를 걸어 만들어 두고 다시 쓴다.
  */
-function flashSprite(img: HTMLImageElement): HTMLCanvasElement {
+function flashSprite(img: Pic): HTMLCanvasElement {
   let c = flashCache.get(img);
   if (!c) {
     c = document.createElement('canvas');

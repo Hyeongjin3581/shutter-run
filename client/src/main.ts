@@ -1,4 +1,4 @@
-import { explosion, getVolume, gunshot, installAudioUnlock, isMuted, setVolume, toggleMute, zombieDeath, zombieHit } from './audio/sfx';
+import { acidSplash, clearDeaf, deafRemaining, deafen, explosion, getVolume, gunshot, installAudioUnlock, isMuted, setVolume, toggleMute, zombieDeath, zombieHit } from './audio/sfx';
 import { InputController } from './game/input';
 import { Predictor, WallGrid } from './game/predictor';
 import { drawFpGun } from './render/fpHud';
@@ -75,6 +75,9 @@ const els = {
   hurt: $<HTMLDivElement>('#hurt'),
   centerMsg: $<HTMLDivElement>('#center-msg'),
   hudHp: $<HTMLSpanElement>('#hud-hp'),
+  hudHpFill: $<HTMLElement>('#hud-hp-fill'),
+  deaf: $<HTMLDivElement>('#deaf'),
+  deafText: $<HTMLSpanElement>('#deaf-text'),
   hudCredits: $<HTMLSpanElement>('#hud-credits'),
   hudWalls: $<HTMLSpanElement>('#hud-walls'),
   hudAmmo: $<HTMLSpanElement>('#hud-ammo'),
@@ -444,7 +447,7 @@ const TILE_COLORS: Record<string, [string, string]> = {
   '.': ['#2a2e36', '바닥'],
   S: ['#3f8f5a', '시작 지점'],
   Z: ['#2a2e36', ''],
-  E: ['#e0b04c', '탈출구 후보(판마다 한 곳만 열림)'],
+  E: ['#2a2e36', ''], // 탈출구 칸(생존 모드에서는 쓰지 않는다 — 바닥으로 보인다)
 };
 
 /** 층이 있는 맵의 바닥 색(levels의 '1' = 2층, 's' = 계단, 'b' = 낮은 상자). 1층은 TILE_COLORS의 바닥색 그대로 */
@@ -500,7 +503,7 @@ function renderMapCodex(c: Codex): HTMLElement {
     }
     const stats = document.createElement('div');
     stats.className = 'stats';
-    for (const text of [`크기 ${m.w}×${m.h}`, `탈출구 후보 ${m.exits.length}곳`, `2:30에 한 곳이 열리며 공개`, `좀비는 화면 밖 무작위 위치에서 출현`]) {
+    for (const text of [`크기 ${m.w}×${m.h}`, `준비 ${prepSeconds()}초 → ${formatTime(surviveSeconds())} 버티기`, `좀비는 화면 밖 무작위 위치에서 출현`, `쓰러진 좀비는 ${respawnSeconds()}초 뒤 다른 곳에서 다시 나온다`]) {
       const s = document.createElement('span');
       s.textContent = text;
       stats.append(s);
@@ -530,13 +533,12 @@ function renderZombieCodex(c: Codex): HTMLElement {
     stats.className = 'stats';
     const shots = pistol ? Math.ceil(z.hp / pistol.damage) : 0;
     const items = [
-      `체력 ${z.hp} (권총 ${shots}발)`,
-      `속도 ×${z.speed}`,
-      `피해 ${z.damage}칸`,
-      z.knockbackTaken < 1 ? `넉백 ${Math.round(z.knockbackTaken * 100)}%만 받음` : '',
-      `처치 시 팀원 모두 +${z.credits} 크레딧`,
-      z.dropFactor > 1 ? `아이템 드롭 ×${z.dropFactor}` : '',
-      z.firstWave > 0 ? `${z.firstWave}웨이브부터 등장` : '처음부터 등장',
+      `체력 ${z.hp} (보통 기준, 권총 ${shots}발)`,
+      z.speed ? `속도 ×${z.speed}` : '',
+      z.damage ? `한 번에 체력 ${z.damage}` : '',
+      z.knockbackTaken !== undefined && z.knockbackTaken < 1 ? `넉백 ${Math.round(z.knockbackTaken * 100)}%만 받음` : '',
+      z.credits ? `처치 시 팀원 모두 +${z.credits} 크레딧` : '',
+      z.dropFactor && z.dropFactor > 1 ? `아이템 드롭 ×${z.dropFactor}` : '',
     ];
     for (const text of items.filter(Boolean)) {
       const s = document.createElement('span');
@@ -549,7 +551,7 @@ function renderZombieCodex(c: Codex): HTMLElement {
   }
   const note = document.createElement('p');
   note.className = 'muted small';
-  note.textContent = '2웨이브부터 일반 좀비 6마리(보통)·5마리(어려움)·4마리(매우 어려움)마다 특수좀비 한 마리가 섞입니다.';
+  note.textContent = `준비 ${prepSeconds()}초가 지나면 사람 한 명당 ${zombiesPerPlayer()}마리까지 좀비가 나오고, 쓰러진 좀비는 ${respawnSeconds()}초 뒤 다른 곳에서 다시 나옵니다. 난이도가 오를수록 좀비 체력이 늘어납니다(어려움 1.3배, 매우 어려움 1.6배).`;
   wrap.append(note, renderLootCodex(c));
   return wrap;
 }
@@ -866,6 +868,9 @@ function setPhase(next: Phase): void {
   // 대기실·결과 화면에서는 스냅숏이 오지 않으므로 여기서 예측을 멈춘다(다음 판 스냅숏에서 새 위치로 다시 시작).
   if (phase === 'LOBBY' || phase === 'RESULT') predictor?.deactivate();
   if (phase === 'LOBBY' || phase === 'RESULT') {
+    // 비명 좀비 때문에 막힌 소리는 판이 끝나면 바로 푼다
+    clearDeaf();
+    els.deaf.hidden = true;
     setBuildMode(false);
     snapPaused = false;
     renderPause();
@@ -880,6 +885,8 @@ function setPhase(next: Phase): void {
     if (myId !== 0) show('lobby');
   } else {
     if (phase === 'COUNTDOWN' && prev !== 'COUNTDOWN') {
+      prepAnnounced = false;
+      clearDeaf();
       renderer.clearEffects();
       fp?.clearEffects();
       els.result.hidden = true;
@@ -988,7 +995,7 @@ function handleEvent(e: GameEventMsg): void {
       explosion(hearDist(e.x1, e.y1), 0.8);
       break;
     case 'scream':
-      renderer.addRing(e.x1!, e.y1!, now, '#b46cff', 7);
+      if (e.x1 !== undefined && e.y1 !== undefined) renderer.addRing(e.x1, e.y1, now, '#b46cff', 9);
       break;
     case 'hurt':
       if (e.player !== undefined) renderer.markHurt(e.player, now);
@@ -1010,8 +1017,17 @@ function handleEvent(e: GameEventMsg): void {
       pushFeed(e.player === myId ? `${nameOf(e.by)}님이 나를 살렸습니다` : `${nameOf(e.by)}님이 ${nameOf(e.player)}님을 살렸습니다`, 'wave');
       break;
     }
-    case 'escaped':
-      pushFeed(e.player === myId ? `탈출 성공! +${escapeReward()} 크레딧` : `${nameOf(e.player)}님이 탈출했습니다`, 'wave');
+    case 'escaped': // (예전 탈출 모드) 생존 모드에서는 오지 않는다
+      pushFeed(e.player === myId ? '탈출했습니다' : `${nameOf(e.player)}님이 탈출했습니다`, 'wave');
+      break;
+    case 'deaf': // 비명 좀비: 그 사람은 sec초 동안 소리를 제대로 못 듣는다
+      if (e.player === myId && e.sec) {
+        deafen(e.sec);
+        pushFeed('비명 때문에 귀가 먹먹합니다!', 'bad');
+      }
+      break;
+    case 'acid': // 부머가 쓰러진 자리에 산성액
+      acidSplash(hearDist(e.x1, e.y1));
       break;
     case 'pickup': {
       const item = rules?.items.find((i) => i.id === e.type);
@@ -1030,33 +1046,38 @@ function handleEvent(e: GameEventMsg): void {
       break;
     case 'built':
       break;
-    case 'wave':
-      pushFeed(`웨이브 ${e.wave} — 좀비 ${e.count}마리`, 'wave');
-      break;
+    case 'wave': // (예전 웨이브 모드) 생존 모드에서는 오지 않는다
     case 'exitOpened':
-      showCenter('셔터가 열렸습니다! 초록 EXIT 화살표를 따라 탈출하세요 — 좀비가 점점 늘어납니다', 5000);
       break;
   }
 }
 
-function showCenter(text: string, ms: number): void {
+let centerTimer = 0;
+function showCenter(text: string, ms: number, cls = ''): void {
   els.centerMsg.textContent = text;
+  els.centerMsg.className = `center-msg${cls ? ` ${cls}` : ''}`;
   els.centerMsg.hidden = false;
-  window.setTimeout(() => (els.centerMsg.hidden = true), ms);
+  window.clearTimeout(centerTimer);
+  centerTimer = window.setTimeout(() => (els.centerMsg.hidden = true), ms);
 }
 
-const OUTCOME_TEXT: Record<ResultPlayer['outcome'], string> = {
-  ESCAPED: '탈출',
-  DEAD: '탈락',
-  TRAPPED: '시간 초과',
+/** 판 결과의 한 사람 결과. 생존 모드에서는 끝까지 버틴 사람(서버에 따라 SURVIVED·ESCAPED·TRAPPED)을 모두 '버팀'으로 */
+const OUTCOME_TEXT: Record<string, string> = {
+  SURVIVED: '버팀',
+  ALIVE: '중단됨',
+  ESCAPED: '버팀',
+  TRAPPED: '버팀',
+  DEAD: '쓰러짐',
 };
 
 function showResult(winner: 'HUMANS' | 'ZOMBIES', rows: ResultPlayer[]): void {
-  els.resultTitle.textContent = winner === 'HUMANS' ? '탈출 성공 — 인간 팀 승리' : '전멸 — 좀비 승리';
+  clearDeaf();
+  els.deaf.hidden = true;
+  els.resultTitle.textContent = winner === 'HUMANS' ? '버티기 성공 — 인간 팀 승리' : '전멸 — 좀비 승리';
   els.resultRows.replaceChildren(
     ...rows.map((r) => {
       const tr = document.createElement('tr');
-      for (const text of [r.name, OUTCOME_TEXT[r.outcome], `${r.kills}`, `+${r.earned}`]) {
+      for (const text of [r.name, OUTCOME_TEXT[r.outcome] ?? r.outcome, `${r.kills}`, `+${r.earned}`]) {
         const td = document.createElement('td');
         td.textContent = text;
         tr.append(td);
@@ -1186,14 +1207,14 @@ function renderMaps(): void {
       name.textContent = m.name;
       const size = document.createElement('span');
       size.className = 'map-size';
-      size.textContent = `${m.w}×${m.h} · 탈출구 후보 ${m.exits.length}곳`;
+      size.textContent = `${m.w}×${m.h}`;
       btn.append(miniMap(m.rows, m.w, m.h, 4, m.levels), name, size);
       btn.addEventListener('click', () => connection?.selectMap(m.id));
       return btn;
     }),
   );
   const current = maps.find((m) => m.id === currentMapId);
-  els.mapDesc.textContent = current ? `셔터가 열릴 때(2:30) 탈출구 후보 ${current.exits.length}곳 중 한 곳이 공개됩니다.` : '';
+  els.mapDesc.textContent = current ? `준비 ${prepSeconds()}초 동안 자리를 잡고, 그다음 ${formatTime(surviveSeconds())}를 버티면 승리합니다.` : '';
 }
 
 function renderCredits(): void {
@@ -1378,14 +1399,22 @@ function formatTime(seconds: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-/** 탈출 보상(알림용 계산, 실제 지급은 서버): 50 + 들고 나간 총(권총 말고)의 가격 */
-function escapeReward(): number {
-  let reward = 50;
-  rules?.guns.forEach((g, i) => {
-    if (g.id !== 'PISTOL' && serverMe && (serverMe.o >> i) & 1) reward += g.price;
-  });
-  return reward;
+// 생존 모드 규칙 값(docs/survival-spec.md 1장). 서버가 아직 보내지 않으면 규칙서의 기본값
+function prepSeconds(): number {
+  return rules?.prepSeconds ?? 40;
 }
+function surviveSeconds(): number {
+  return rules?.surviveSeconds ?? Math.max(0, (rules?.roundSeconds ?? 190) - prepSeconds());
+}
+function respawnSeconds(): number {
+  return rules?.respawnSeconds ?? 10;
+}
+function zombiesPerPlayer(): number {
+  return rules?.zombiesPerPlayer ?? 7;
+}
+
+/** 준비가 끝나 좀비가 나오기 시작했다는 알림을 이번 판에 이미 띄웠는가 */
+let prepAnnounced = false;
 
 /** 재장전 중인 사람마다 진행(0~1). 총이 바뀌면 그 총의 재장전 시간으로 계산한다 */
 function reloadProgress(players: { id: number; g: GunId; rl: number }[], now: number): Map<number, number> {
@@ -1397,6 +1426,26 @@ function reloadProgress(players: { id: number; g: GunId; rl: number }[], now: nu
     out.set(p.id, (now - started) / (seconds * 1000));
   }
   return out;
+}
+
+/** 체력 막대(0~max). null이면 숨긴다 */
+function renderHp(hp: number | null, max: number): void {
+  const bar = els.hudHpFill.parentElement!;
+  bar.hidden = hp === null;
+  if (hp === null) return;
+  const v = Math.max(0, Math.min(max, hp));
+  const ratio = v / max;
+  els.hudHpFill.style.width = `${ratio * 100}%`;
+  els.hudHp.textContent = `${Math.ceil(v)}`;
+  bar.classList.toggle('low', ratio <= 1 / 3);
+  bar.classList.toggle('mid', ratio > 1 / 3 && ratio <= 0.5);
+}
+
+/** 소리 막힘 표시: 막힌 동안 화면 가장자리와 남은 시간 */
+function renderDeaf(now: number): void {
+  const left = deafRemaining(now);
+  els.deaf.hidden = left <= 0;
+  if (left > 0) els.deafText.textContent = `🔇 귀가 먹먹합니다 ${left.toFixed(1)}초`;
 }
 
 function frame(now: number): void {
@@ -1459,12 +1508,13 @@ function frame(now: number): void {
     reloads: reloadProgress(players, now),
     ghost,
     difficulty,
+    acid: view.acid,
   });
   if (fpActive()) {
     // 관전 중이면 따라가는 사람이 보는 방향으로
     const yaw = predicted ? fpYaw : (alive?.a ?? fpYaw);
     fp!.draw(
-      { players, zombies: view.zombies, items: view.items, barricades: view.barricades, spits: view.spits, exitIndex: view.ex, names, skins, colors, myId, now, difficulty },
+      { players, zombies: view.zombies, items: view.items, barricades: view.barricades, spits: view.spits, exitIndex: view.ex, names, skins, colors, myId, now, difficulty, acid: view.acid },
       focus,
       yaw,
       predicted ? fpPitch : 0,
@@ -1477,15 +1527,29 @@ function frame(now: number): void {
 
   els.countdown.hidden = view.time >= 0;
   els.countdown.textContent = view.time < 0 ? String(Math.ceil(-view.time)) : '';
-  // 셔터가 열리기 전에는 셔터까지 남은 시간, 열린 뒤에는 라운드 끝까지 남은 시간
+  // 준비 중에는 좀비가 나오기까지 남은 시간, 버티기 중에는 끝까지 남은 시간(docs/survival-spec.md 1장)
   const t = Math.max(0, view.time);
-  els.hudTime.textContent = view.exit
-    ? `탈출 ${formatTime(rules.roundSeconds - t)}`
-    : `셔터 ${formatTime(rules.exitOpenAt - t)}`;
-  els.hudWave.textContent = view.wave > 0 ? `웨이브 ${view.wave} · 좀비 ${view.zombies.length}` : '';
+  const prep = prepSeconds();
+  if (view.time < 0) {
+    els.hudTime.textContent = `준비 ${formatTime(prep)}`;
+  } else if (t < prep) {
+    els.hudTime.textContent = `준비 ${formatTime(prep - t)}`;
+  } else {
+    els.hudTime.textContent = `버티기 ${formatTime(prep + surviveSeconds() - t)}`;
+  }
+  els.hudWave.textContent = t >= prep ? `좀비 ${view.zombies.length}` : '좀비가 오기 전에 자리를 잡으세요';
+  // 준비가 끝나는 순간 한 번 알린다(판 도중에 들어와 이미 지났으면 알리지 않는다)
+  if (view.time >= 0 && t < prep - 0.5) prepAnnounced = false;
+  else if (!prepAnnounced && t >= prep && t < prep + 3 && phase === 'PLAYING') {
+    prepAnnounced = true;
+    showCenter(`좀비가 몰려옵니다! ${formatTime(surviveSeconds())} 동안 버티세요`, 3500, 'warn');
+  } else if (t >= prep + 3) {
+    prepAnnounced = true;
+  }
   // 체력·탄약은 보간을 기다리지 않고 가장 최근 스냅숏 값을 바로 보여 준다.
   const meNow = serverMe ?? mineAny;
-  els.hudHp.textContent = meNow ? '♥'.repeat(Math.max(0, meNow.hp)) + '♡'.repeat(rules.playerHp - Math.max(0, meNow.hp)) : '';
+  renderHp(meNow ? meNow.hp : null, rules.playerHp || 100);
+  renderDeaf(now);
   // 탄약: 탄창 / 예비 탄(무한이면 ∞). 재장전 중이면 표시
   if (controllable && serverMe) {
     const reserve = serverMe.r < 0 ? '∞' : `${serverMe.r}`;
@@ -1504,7 +1568,7 @@ function frame(now: number): void {
     const watching = alive ? ` — ${names.get(alive.id) ?? ''}님을 보는 중` : '';
     const state =
       mineAny?.s === 'E'
-        ? '탈출했습니다'
+        ? '끝까지 버텼습니다'
         : mineAny && alive && !solo
           ? `쓰러졌습니다 — 동료가 곁에 와서 ${rules.reviveSeconds}초 머물면 살아납니다`
           : mineAny

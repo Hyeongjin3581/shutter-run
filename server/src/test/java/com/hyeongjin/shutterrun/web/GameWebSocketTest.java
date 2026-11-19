@@ -131,14 +131,20 @@ class GameWebSocketTest {
 	}
 
 	@Test
-	void 도감은_좀비_7종과_맵_5개와_총_아이템을_돌려준다() throws Exception {
+	void 도감은_좀비_8종과_맵_5개와_총_아이템을_돌려준다() throws Exception {
 		HttpResponse<String> res = http.send(
 				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/codex")).build(),
 				HttpResponse.BodyHandlers.ofString());
 		JsonNode codex = MAPPER.readTree(res.body());
 
 		assertThat(res.statusCode()).isEqualTo(200);
-		assertThat(codex.get("zombies").size()).isEqualTo(7);
+		assertThat(codex.get("zombies").size()).isEqualTo(8);
+		JsonNode onepiece = codex.get("zombies").get(7);
+		assertThat(onepiece.get("id").asString()).isEqualTo("ONEPIECE"); // 여덟 번째 = 그림 번호 8
+		assertThat(onepiece.get("code").asInt()).isEqualTo(7);
+		assertThat(onepiece.get("hp").asInt()).isEqualTo(codex.get("zombies").get(0).get("hp").asInt());
+		assertThat(codex.get("zombies").get(2).get("hp").asInt()).isEqualTo(90); // 탱커
+		assertThat(codex.get("zombies").get(2).get("damage").asInt()).isEqualTo(33);
 		assertThat(codex.get("maps").size()).isEqualTo(5);
 		assertThat(codex.get("maps").get(4).get("id").asString()).isEqualTo("rooftops");
 		assertThat(codex.get("maps").get(3).get("id").asString()).isEqualTo("italy");

@@ -64,7 +64,7 @@ class ZombieTest {
 	// ---------------------------------------------------------------- 좀비 이동·감염
 
 	@Test
-	void 좀비는_벽을_돌아서_인간에게_가서_세_번_때리면_탈락시킨다() {
+	void 좀비는_벽을_돌아서_인간에게_가서_네_번_때리면_쓰러뜨린다() {
 		World world = new World(DETOUR, new Random(1));
 		Human h = world.spawn(1); // (1.5, 1.5)
 		Zombie z = world.placeZombie(7.5, 1.5, 3.0); // 벽 건너편
@@ -76,9 +76,9 @@ class ZombieTest {
 
 		assertThat(h.isDead()).isTrue();
 		List<GameEvent> events = world.drainEvents();
-		assertThat(events).filteredOn(e -> e.kind().equals("hurt")).hasSize(Rules.PLAYER_HP);
-		// 마지막 한 대는 뒤따라온 웨이브 좀비가 때릴 수도 있으므로 공격한 좀비 번호는 따지지 않는다.
-		assertThat(events).anyMatch(e -> e.kind().equals("died") && e.player() == 1);
+		// 체력 100, 한 번에 33 → 네 번째에 쓰러진다
+		assertThat(events).filteredOn(e -> e.kind().equals("hurt")).hasSize(4);
+		assertThat(events).contains(GameEvent.died(1, z.id()));
 	}
 
 	@Test
@@ -91,7 +91,7 @@ class ZombieTest {
 		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP);
 
 		world.step(Rules.SPAWN_PROTECTION_SECONDS);
-		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 1);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - Rules.ZOMBIE_DAMAGE);
 	}
 
 	@Test
@@ -103,10 +103,10 @@ class ZombieTest {
 		double t0 = Rules.SPAWN_PROTECTION_SECONDS;
 		world.step(t0);
 		world.step(t0 + Rules.HURT_INVULNERABLE_SECONDS - Rules.DT);
-		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 1);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - Rules.ZOMBIE_DAMAGE);
 
 		world.step(t0 + Rules.HURT_INVULNERABLE_SECONDS);
-		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 2);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 2 * Rules.ZOMBIE_DAMAGE);
 	}
 
 	@Test
@@ -114,7 +114,7 @@ class ZombieTest {
 		World world = new World(DETOUR, new Random(1));
 		Human h = world.spawn(1);
 		world.placeZombie(h.x() + 0.3, h.y(), 0);
-		for (int i = 0; i < Rules.PLAYER_HP; i++) {
+		for (int i = 0; i < 4; i++) { // 33 × 4 ≥ 100
 			world.step(time(0) + i * Rules.HURT_INVULNERABLE_SECONDS);
 		}
 		assertThat(h.isDead()).isTrue();
@@ -141,27 +141,30 @@ class ZombieTest {
 		assertThat(Math.hypot(a.x() - b.x(), a.y() - b.y())).isGreaterThan(0.6);
 	}
 
-	// ---------------------------------------------------------------- 웨이브
+	// ---------------------------------------------------------------- 출현(준비 40초 뒤)
 
 	@Test
-	void 첫_웨이브는_5초에_시작하고_2초에_걸쳐_나온다() {
+	void 준비_40초_동안은_좀비가_없고_그_뒤_2초에_걸쳐_사람_수_곱하기_7마리가_나온다() {
 		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
 		World world = new World(warehouse, new Random(1));
 		world.spawn(1);
 		world.spawn(2);
 
-		world.step(Rules.FIRST_WAVE_AT - Rules.DT);
-		assertThat(world.zombies()).isEmpty();
+		for (double t = 0; t < Rules.PREP_SECONDS - Rules.DT / 2; t += Rules.DT) {
+			world.step(t);
+			assertThat(world.zombies()).isEmpty();
+		}
 
-		world.step(Rules.FIRST_WAVE_AT);
-		int expected = Rules.waveSize(1, 3, 2); // 보통 3 × 1웨이브 × 2명 = 6
-		assertThat(world.drainEvents()).contains(GameEvent.wave(1, expected));
-		assertThat(world.zombies()).hasSizeLessThan(expected); // 한꺼번에 나오지 않는다
+		world.step(Rules.PREP_SECONDS);
+		int expected = Rules.ZOMBIES_PER_PLAYER * 2;
+		assertThat(world.zombies()).isNotEmpty().hasSizeLessThan(expected); // 한꺼번에 나오지 않는다
 
-		for (int t = 1; t <= Rules.WAVE_SPAWN_SECONDS * Rules.TICK_RATE; t++) {
-			world.step(Rules.FIRST_WAVE_AT + t * Rules.DT);
+		for (int t = 1; t <= Rules.FIRST_SPAWN_SECONDS * Rules.TICK_RATE; t++) {
+			world.step(Rules.PREP_SECONDS + t * Rules.DT);
 		}
 		assertThat(world.zombies()).hasSize(expected);
+		assertThat(world.drainEvents()).noneMatch(e -> e.kind().equals("wave") || e.kind().equals("exitOpened"));
+		assertThat(world.wave()).isZero();
 	}
 
 	@Test
@@ -173,8 +176,8 @@ class ZombieTest {
 		h.x = 7.5;
 		h.y = 2.5;
 
-		world.step(Rules.FIRST_WAVE_AT);
-		world.step(Rules.FIRST_WAVE_AT + Rules.DT);
+		world.step(Rules.PREP_SECONDS);
+		world.step(Rules.PREP_SECONDS + Rules.DT);
 
 		assertThat(world.zombies()).isEmpty();
 	}
@@ -188,9 +191,22 @@ class ZombieTest {
 			world.placeZombie(20.5, 2.5, 0);
 		}
 
-		world.step(Rules.FIRST_WAVE_AT);
-		world.step(Rules.FIRST_WAVE_AT + 1);
+		world.step(Rules.PREP_SECONDS);
+		world.step(Rules.PREP_SECONDS + 1);
 
 		assertThat(world.zombies()).hasSize(Rules.MAX_ZOMBIES);
+	}
+
+	@Test
+	void 좀비_속도는_버티기_30초마다_0_1씩_빨라지고_0_5까지만_오른다() {
+		assertThat(Rules.zombieSpeed(0, Difficulty.NORMAL)).isEqualTo(1.7);
+		assertThat(Rules.zombieSpeed(Rules.PREP_SECONDS, Difficulty.NORMAL)).isEqualTo(1.7);
+		assertThat(Rules.zombieSpeed(Rules.PREP_SECONDS + 29.9, Difficulty.NORMAL)).isEqualTo(1.7);
+		assertThat(Rules.zombieSpeed(Rules.PREP_SECONDS + 30, Difficulty.NORMAL)).isCloseTo(1.8, org.assertj.core.data.Offset.offset(1e-9));
+		assertThat(Rules.zombieSpeed(Rules.PREP_SECONDS + 149, Difficulty.NORMAL)).isCloseTo(2.1, org.assertj.core.data.Offset.offset(1e-9));
+		assertThat(Rules.zombieSpeed(Rules.ROUND_SECONDS, Difficulty.NORMAL)).isCloseTo(2.2, org.assertj.core.data.Offset.offset(1e-9));
+		assertThat(Rules.zombieSpeed(1000, Difficulty.NORMAL)).isCloseTo(2.2, org.assertj.core.data.Offset.offset(1e-9));
+		assertThat(Rules.zombieSpeed(Rules.PREP_SECONDS, Difficulty.HARD)).isCloseTo(1.8, org.assertj.core.data.Offset.offset(1e-9));
+		assertThat(Rules.zombieSpeed(Rules.PREP_SECONDS, Difficulty.VERY_HARD)).isCloseTo(1.9, org.assertj.core.data.Offset.offset(1e-9));
 	}
 }

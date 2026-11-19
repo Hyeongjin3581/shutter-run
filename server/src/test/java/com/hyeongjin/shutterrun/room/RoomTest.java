@@ -292,7 +292,15 @@ class RoomTest {
 		JsonNode map = a.last("welcome").get("maps").get(0);
 		assertThat(map.get("w").asInt()).isEqualTo(MAP.width());
 		assertThat(map.get("rows").size()).isEqualTo(MAP.height());
-		assertThat(a.last("welcome").get("rules").get("tickRate").asInt()).isEqualTo(20);
+		JsonNode rules = a.last("welcome").get("rules");
+		assertThat(rules.get("tickRate").asInt()).isEqualTo(20);
+		// 생존 모드(규칙서 docs/survival-spec.md): 준비 40초 + 버티기 150초
+		assertThat(rules.get("prepSeconds").asInt()).isEqualTo(40);
+		assertThat(rules.get("surviveSeconds").asInt()).isEqualTo(150);
+		assertThat(rules.get("roundSeconds").asInt()).isEqualTo(190);
+		assertThat(rules.get("playerHp").asInt()).isEqualTo(100);
+		assertThat(rules.get("respawnSeconds").asDouble()).isEqualTo(10.0);
+		assertThat(rules.get("zombiesPerPlayer").asInt()).isEqualTo(7);
 	}
 
 	@Test
@@ -366,23 +374,40 @@ class RoomTest {
 	void 라운드_시간이_끝나면_대기실로_돌아간다() {
 		FakeConnection a = join("a", "형진");
 		room.offer(new Command.Start(a));
-		ticks(1 + Room.COUNTDOWN_TICKS + Room.ROUND_TICKS);
+		// 중간에 쓰러지든 끝까지 버티든, 결과 화면까지 지나면 대기실이다
+		ticks(1 + Room.COUNTDOWN_TICKS + Room.ROUND_TICKS + Room.RESULT_TICKS);
 
 		assertThat(room.phase()).isEqualTo(RoomPhase.LOBBY);
 		assertThat(a.last("lobby").get("phase").asString()).isEqualTo("LOBBY");
 	}
 
 	@Test
-	void 가만히_있으면_좀비에게_탈락하고_결과를_보여_준_뒤_대기실로_돌아간다() {
+	void 가만히_있으면_좀비에게_쓰러지고_모두_쓰러지면_바로_좀비_승리로_끝난다() {
 		FakeConnection a = join("a", "형진");
 		room.offer(new Command.Start(a));
 		ticks(1 + Room.COUNTDOWN_TICKS);
 
-		// 첫 웨이브(5초) 뒤 좀비가 시작 지점까지 걸어와 세 번 때릴 시간을 넉넉히 준다.
-		for (int i = 0; i < 60 * Room.TICK_RATE && room.phase() != RoomPhase.RESULT; i++) {
+		// 준비 40초 동안은 좀비가 없다
+		ticks(Rules.PREP_SECONDS * Room.TICK_RATE - 2);
+		assertThat(room.phase()).isEqualTo(RoomPhase.PLAYING);
+		JsonNode prep = a.last("snap");
+		assertThat(prep.get("z").size()).isZero();
+		assertThat(prep.get("p").get(0).get("hp").asInt()).isEqualTo(Rules.PLAYER_HP);
+		assertThat(prep.get("wave").asInt()).isZero();
+		assertThat(prep.get("exit").asBoolean()).isFalse();
+		assertThat(prep.get("ex").asInt()).isEqualTo(-1);
+		assertThat(prep.get("ac").size()).isZero();
+
+		// 그 뒤 좀비가 시작 지점까지 걸어와 네 번 때릴 시간을 넉넉히 준다. 시간이 다 되기 전에 끝나야 한다.
+		int played = 0;
+		for (; played < 120 * Room.TICK_RATE && room.phase() != RoomPhase.RESULT; played++) {
 			room.tick();
 		}
 		assertThat(room.phase()).isEqualTo(RoomPhase.RESULT);
+		assertThat(a.last("snap").get("time").asDouble()).isLessThan(Rules.ROUND_SECONDS); // 190초를 기다리지 않는다
+		assertThat(a.last("snap").get("z").size()).isEqualTo(Rules.ZOMBIES_PER_PLAYER * 6); // 좀비 한 마리 = 숫자 6개
+		assertThat(a.received).noneMatch(m -> m.get("t").asString().equals("event")
+				&& List.of("wave", "exitOpened", "escaped").contains(m.get("kind").asString()));
 		JsonNode died = a.received.stream()
 				.filter(m -> m.get("t").asString().equals("event") && m.get("kind").asString().equals("died"))
 				.findFirst().orElseThrow();
@@ -463,7 +488,7 @@ class RoomTest {
 		World world = room.worldForTest();
 		Human h = world.humans().iterator().next();
 		world.giveGun(h.playerId(), Gun.RIFLE);
-		world.placeZombie(h.x() + 3, h.y(), 0);
+		world.placeZombie(h.x() + 3, h.y(), 0, ZombieType.NORMAL, 1); // 한 발에 쓰러지는 좀비
 		room.offer(new Command.Input(a, 1, 0, 0, 0, true)); // 오른쪽으로 발사
 
 		room.tick();
@@ -553,8 +578,8 @@ class RoomTest {
 		World world = room.worldForTest();
 		Human shooter = world.human(1);
 		world.giveGun(1, Gun.RIFLE);
-		world.placeZombie(shooter.x() + 3, shooter.y(), 0);
-		world.placeZombie(shooter.x() + 5, shooter.y(), 0); // 소총은 관통하므로 한 발에 둘
+		world.placeZombie(shooter.x() + 3, shooter.y(), 0, ZombieType.NORMAL, 1);
+		world.placeZombie(shooter.x() + 5, shooter.y(), 0, ZombieType.NORMAL, 1); // 소총은 관통하므로 한 발에 둘
 		room.offer(new Command.Input(a, 1, 0, 0, 0, true)); // 오른쪽으로 발사
 
 		room.tick();
@@ -568,7 +593,7 @@ class RoomTest {
 	}
 
 	@Test
-	void 총을_가지고_탈출하면_그_총의_가격만큼_그_사람만_크레딧을_받는다() {
+	void 끝까지_버티면_인간_승리이고_버틴_사람만_보너스와_들고_있는_총의_가격을_받는다() {
 		FakeConnection a = join("a", "형진");
 		FakeConnection b = join("b", "민수");
 		room.offer(new Command.Start(a));
@@ -576,21 +601,77 @@ class RoomTest {
 		World world = room.worldForTest();
 		world.giveGun(1, Gun.SMG);
 		world.giveGun(1, Gun.RIFLE);
-		// 셔터가 열릴 때까지 시간을 보낸다(좀비는 바로 지워 아무도 다치지 않게)
-		for (int i = 0; i < Rules.EXIT_OPEN_AT * Room.TICK_RATE + 1; i++) {
+		// 민수는 멀리 떨어진 곳에서 좀비에게 쓰러진다(형진이 살려 줄 수 없는 거리)
+		GameMap.ExitZone farAway = MAP.exitZones().get(0);
+		world.teleport(2, farAway.cx(), farAway.cy());
+		world.placeZombie(farAway.cx(), farAway.cy(), 0);
+		Human downed = world.human(2);
+		for (int i = 0; i < 10 * Room.TICK_RATE && !downed.isDead(); i++) {
 			room.tick();
-			world.zombies().clear();
 		}
+		assertThat(downed.isDead()).isTrue();
 		int beforeA = a.last("me").get("credits").asInt();
 		int beforeB = b.last("me").get("credits").asInt();
-		Human h = world.human(1);
-		world.teleport(1, world.exitZone().cx(), world.exitZone().cy()); // 탈출구 위로
-		room.tick();
 
-		assertThat(h.isEscaped()).isTrue();
-		assertThat(a.last("me").get("credits").asInt() - beforeA)
-				.isEqualTo(Rules.CREDITS_ESCAPE_BONUS + Gun.SMG.price() + Gun.RIFLE.price());
-		assertThat(b.last("me").get("credits").asInt()).isEqualTo(beforeB); // 팀원은 받지 않는다
+		// 끝까지 시간을 보낸다(좀비는 바로 지워 형진이 다치지 않게)
+		int guard = 0;
+		while (room.phase() == RoomPhase.PLAYING && guard++ < Room.ROUND_TICKS + 10) {
+			world.zombies().clear();
+			room.tick();
+		}
+		assertThat(room.phase()).isEqualTo(RoomPhase.RESULT);
+		// 190초가 되어서야 끝났다(그 전에는 끝나지 않는다)
+		assertThat(a.last("snap").get("time").asDouble())
+				.isCloseTo(Rules.ROUND_SECONDS, org.assertj.core.data.Offset.offset(0.11));
+		room.tick(); // 크레딧 알림(me)은 다음 틱에 나간다
+
+		int reward = Rules.CREDITS_SURVIVE_BONUS + Gun.SMG.price() + Gun.RIFLE.price();
+		JsonNode result = a.last("result");
+		assertThat(result.get("winner").asString()).isEqualTo("HUMANS");
+		assertThat(result.get("players").get(0).get("outcome").asString()).isEqualTo("SURVIVED");
+		assertThat(result.get("players").get(0).get("earned").asInt()).isEqualTo(reward);
+		assertThat(result.get("players").get(1).get("outcome").asString()).isEqualTo("DEAD");
+		assertThat(result.get("players").get(1).get("earned").asInt()).isZero();
+		assertThat(a.last("me").get("credits").asInt() - beforeA).isEqualTo(reward);
+		assertThat(b.last("me").get("credits").asInt()).isEqualTo(beforeB); // 쓰러진 사람은 받지 않는다
+	}
+
+	@Test
+	void 방장이_중간에_끝내면_살아_있어도_인간_승리가_아니고_보상도_없다() {
+		FakeConnection a = join("a", "형진");
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS + 20);
+		int before = a.last("me").get("credits").asInt();
+
+		room.offer(new Command.Abort(a));
+		ticks(2);
+
+		JsonNode result = a.last("result");
+		assertThat(result.get("winner").asString()).isEqualTo("ZOMBIES");
+		assertThat(result.get("players").get(0).get("outcome").asString()).isEqualTo("ALIVE");
+		assertThat(a.last("me").get("credits").asInt()).isEqualTo(before);
+	}
+
+	@Test
+	void 산성액과_좀비_상태는_스냅숏에_실린다() {
+		FakeConnection a = join("a", "형진");
+		room.offer(new Command.Start(a));
+		ticks(1 + Room.COUNTDOWN_TICKS + 5);
+		World world = room.worldForTest();
+		double now = a.last("snap").get("time").asDouble();
+		GameMap.ExitZone spot = MAP.exitZones().get(0); // 사람에게서 먼 곳
+		world.placeAcid(spot.cx(), spot.cy(), now + Rules.ACID_SECONDS);
+
+		ticks(2);
+
+		JsonNode ac = a.last("snap").get("ac");
+		assertThat(ac.size()).isEqualTo(3); // [x, y, 남은 초]
+		assertThat(ac.get(0).asDouble()).isEqualTo(spot.cx());
+		assertThat(ac.get(1).asDouble()).isEqualTo(spot.cy());
+		assertThat(ac.get(2).asDouble()).isBetween(Rules.ACID_SECONDS - 0.3, Rules.ACID_SECONDS);
+
+		ticks((long) (Rules.ACID_SECONDS * Room.TICK_RATE) + 2);
+		assertThat(a.last("snap").get("ac").size()).isZero(); // 8초 뒤 사라진다
 	}
 
 	@Test
@@ -731,7 +812,7 @@ class RoomTest {
 		ticks(1 + Room.COUNTDOWN_TICKS);
 		World world = room.worldForTest();
 		Human shooter = world.human(1);
-		world.placeZombie(shooter.x() + 3, shooter.y(), 0);
+		world.placeZombie(shooter.x() + 3, shooter.y(), 0, ZombieType.NORMAL, 1);
 		world.giveGun(1, Gun.RIFLE);
 		room.offer(new Command.Input(a, 1, 0, 0, 0, true));
 		room.tick();

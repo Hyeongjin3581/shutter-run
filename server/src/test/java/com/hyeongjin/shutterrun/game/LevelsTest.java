@@ -511,8 +511,8 @@ class LevelsTest {
 	void 위층에서_쏜_탄은_계단과_아래층_위를_지나간다() {
 		World w = world();
 		w.teleport(1, 8.5, 2.5); // 2층
-		Zombie west = w.placeZombie(3.5, 2.5, 0); // 계단 너머 서쪽 1층
-		Zombie onStairs = w.placeZombie(6.5, 2.5, 0);
+		Zombie west = w.placeZombie(3.5, 2.5, 0, ZombieType.NORMAL, 1); // 계단 너머 서쪽 1층(한 발에 쓰러진다)
+		Zombie onStairs = w.placeZombie(6.5, 2.5, 0, ZombieType.NORMAL, 1);
 		w.giveGun(1, Gun.RIFLE); // 관통: 계단 위 좀비와 1층 좀비를 함께
 
 		shoot(w, Math.PI);
@@ -622,7 +622,7 @@ class LevelsTest {
 
 		w.step(now);
 
-		assertThat(w.human(1).hp()).isEqualTo(Rules.PLAYER_HP - 1);
+		assertThat(w.human(1).hp()).isEqualTo(Rules.PLAYER_HP - Rules.ZOMBIE_DAMAGE);
 	}
 
 	@Test
@@ -671,11 +671,11 @@ class LevelsTest {
 		}
 		GameMap big = MapLoader.parse(new MapLoader.MapFile("b", "big", w, h, rows, levels));
 		World world = new World(big, new Random(7));
-		world.setDifficulty(Difficulty.VERY_HARD); // 웨이브가 크고 잦다
+		world.setDifficulty(Difficulty.VERY_HARD); // 사람 가까이에서도 나온다
 		world.spawn(1);
 
 		int maxId = 0;
-		for (double t = 3.0; t < 30.0; t += Rules.DT) {
+		for (double t = Rules.PREP_SECONDS; t < Rules.PREP_SECONDS + 15.0; t += Rules.DT) {
 			world.step(t);
 			for (Zombie z : world.zombies()) {
 				maxId = Math.max(maxId, z.id());
@@ -683,6 +683,6 @@ class LevelsTest {
 				assertThat(big.levelAt(z.x(), z.y())).isEqualTo(GameMap.LEVEL_GROUND);
 			}
 		}
-		assertThat(maxId).isGreaterThanOrEqualTo(Rules.ZOMBIES_PER_PLAYER); // 상한까지 나왔다
+		assertThat(maxId).isGreaterThanOrEqualTo(Rules.ZOMBIES_PER_PLAYER); // 목표 수까지 나왔다
 	}
 }

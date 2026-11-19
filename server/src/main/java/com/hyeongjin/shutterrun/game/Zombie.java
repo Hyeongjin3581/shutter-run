@@ -14,11 +14,17 @@ public final class Zombie extends Body {
 	double stunUntil;
 	boolean dead;
 
-	// 특수좀비 능력(스피터 침, 비명, 돌격)
-	/** 다음에 능력을 쓸 수 있는 시각 */
+	// 특수좀비 능력(규칙서 docs/survival-spec.md 3장)
+	/** 다음에 능력을 쓸 수 있는 시각. 0이면 아직 한 번도 정하지 않았다(첫 틱에 종류별로 정한다) */
 	double actionAt;
-	/** 비명을 듣고 빨라진 상태가 끝나는 시각 */
-	double boostUntil;
+	/** 러너: 빠르게 달리는 상태가 끝나는 시각 */
+	double sprintUntil;
+	/** 탱커: 받는 피해를 줄이는 상태가 끝나는 시각 */
+	double guardUntil;
+	/** 비명 좀비: 소리치는 중(멈춰 섬)이 끝나는 시각 */
+	double shoutUntil;
+	/** 방어 중에 줄어든 피해의 소수점 아래(정수 체력에 모아 두었다가 1이 넘으면 깎는다) */
+	double damageCarry;
 	/** 돌격 좀비 상태: MODE_NORMAL, MODE_WINDUP(움츠림), MODE_CHARGE(돌진) */
 	int mode;
 	double modeUntil;
@@ -36,13 +42,38 @@ public final class Zombie extends Body {
 	static final int MODE_CHARGE = 2;
 
 	Zombie(int id, ZombieType type, double x, double y, double speed) {
+		this(id, type, x, y, speed, type.hp());
+	}
+
+	Zombie(int id, ZombieType type, double x, double y, double speed, int hp) {
 		this.id = id;
 		this.type = type;
 		this.x = x;
 		this.y = y;
 		this.speed = speed;
-		this.hp = type.hp();
+		this.hp = hp;
 		java.util.Arrays.fill(histFrame, -1);
+	}
+
+	/** 탱커가 몸을 웅크려 받는 피해가 줄어드는 중인가 */
+	boolean isGuarding(double time) {
+		return time < guardUntil;
+	}
+
+	/**
+	 * 피해를 받는다. 방어 중인 탱커는 TANK_GUARD_FACTOR배만 받고, 소수점 아래는 모아 두었다가 깎는다(체력은 정수).
+	 * @return 실제로 깎인 체력
+	 */
+	int takeDamage(int amount, double time) {
+		if (!isGuarding(time)) {
+			hp -= amount;
+			return amount;
+		}
+		damageCarry += amount * World.TANK_GUARD_FACTOR;
+		int whole = (int) Math.floor(damageCarry + 1e-9);
+		damageCarry -= whole;
+		hp -= whole;
+		return whole;
 	}
 
 	public int id() {
@@ -65,16 +96,22 @@ public final class Zombie extends Body {
 		return hp;
 	}
 
-	/** 화면 표시용 상태 비트: 1 비명으로 빨라짐, 2 돌진 준비(움츠림), 4 돌진 중 */
+	/** 화면 표시용 상태 비트: 1 달리기(러너), 2 돌진 준비(움츠림), 4 돌진 중, 8 방어(탱커), 16 비명 중 */
 	public int flags(double time) {
 		int f = 0;
-		if (time < boostUntil) {
+		if (time < sprintUntil) {
 			f |= 1;
 		}
 		if (mode == MODE_WINDUP) {
 			f |= 2;
 		} else if (mode == MODE_CHARGE) {
 			f |= 4;
+		}
+		if (time < guardUntil) {
+			f |= 8;
+		}
+		if (time < shoutUntil) {
+			f |= 16;
 		}
 		return f;
 	}

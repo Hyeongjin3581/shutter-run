@@ -179,7 +179,14 @@ function audio(): AudioContext | null {
   comp.release.value = 0.15;
   master = ctx.createGain();
   master.gain.value = targetGain();
-  comp.connect(master).connect(ctx.destination);
+  // 소리 차단(비명 좀비): 압축기 → 먹먹하게(저역 통과) → 작게 → 전체 음량. 평소에는 그대로 통과한다
+  deafLp = ctx.createBiquadFilter();
+  deafLp.type = 'lowpass';
+  deafLp.frequency.value = DEAF_OPEN_HZ;
+  deafLp.Q.value = 0.7;
+  deafGain = ctx.createGain();
+  deafGain.gain.value = 1;
+  comp.connect(deafLp).connect(deafGain).connect(master).connect(ctx.destination);
   (master as GainNode & { input?: AudioNode }).input = comp;
   // 흰 소음 1초짜리를 한 번 만들어 두고 계속 다시 쓴다
   noiseBuffer = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
@@ -205,6 +212,93 @@ function loadSamples(c: AudioContext): void {
         console.warn(`효과음 ${url}을(를) 불러오지 못해 합성음을 씁니다`, err);
       });
   }
+}
+
+// ---------------------------------------------------------------- 소리 차단(비명 좀비, docs/survival-spec.md 5장)
+
+/** 평소(막히지 않았을 때) 저역 통과 주파수 */
+const DEAF_OPEN_HZ = 20000;
+/** 막혔을 때: 이 주파수 위는 거의 안 들리고, 전체 음량도 줄인다 */
+const DEAF_CLOSED_HZ = 380;
+const DEAF_CLOSED_GAIN = 0.3;
+/** 막힘이 풀릴 때 서서히 돌아오는 시간(초) */
+export const DEAF_RELEASE_SECONDS = 0.8;
+let deafLp: BiquadFilterNode | null = null;
+let deafGain: GainNode | null = null;
+/** 소리가 막힌 끝 시각(performance.now 기준 ms) */
+let deafUntilMs = 0;
+
+/**
+ * 소리 막힘 정도(0 = 평소, 1 = 완전히 막힘). 막힌 동안 1, 끝난 뒤 DEAF_RELEASE_SECONDS 동안 1 → 0으로 줄어든다.
+ * 화면 표시와 테스트에서 쓴다.
+ */
+export function deafAmount(nowMs: number, untilMs: number): number {
+  if (!(untilMs > 0) || nowMs >= untilMs + DEAF_RELEASE_SECONDS * 1000) return 0;
+  if (nowMs <= untilMs) return 1;
+  return 1 - (nowMs - untilMs) / (DEAF_RELEASE_SECONDS * 1000);
+}
+
+/** 막힘 정도 → 저역 통과 주파수(로그 눈금으로 옮긴다: 귀는 주파수를 비율로 듣는다) */
+export function deafCutoff(amount: number): number {
+  const a = Math.min(1, Math.max(0, amount));
+  return Math.exp(Math.log(DEAF_OPEN_HZ) + (Math.log(DEAF_CLOSED_HZ) - Math.log(DEAF_OPEN_HZ)) * a);
+}
+
+/** 막힘 정도 → 음량 배수 */
+export function deafVolume(amount: number): number {
+  const a = Math.min(1, Math.max(0, amount));
+  return 1 + (DEAF_CLOSED_GAIN - 1) * a;
+}
+
+/**
+ * 비명 좀비: seconds초 동안 모든 효과음이 먹먹하고 작게 들린다. 이미 막혀 있으면 더 늦게 끝나는 쪽으로 늘린다.
+ * 끝나면 DEAF_RELEASE_SECONDS 동안 서서히 돌아온다. 소리를 깨우기 전(첫 클릭 전)이면 시각만 기억한다.
+ */
+export function deafen(seconds: number, nowMs = performance.now()): void {
+  if (!(seconds > 0)) return;
+  deafUntilMs = Math.max(deafUntilMs, nowMs + seconds * 1000);
+  const c = ctx;
+  if (!c || !deafLp || !deafGain) return;
+  const t = c.currentTime;
+  const end = t + (deafUntilMs - nowMs) / 1000;
+  for (const p of [deafLp.frequency, deafGain.gain]) {
+    p.cancelScheduledValues(t);
+    p.setValueAtTime(p.value, t);
+  }
+  // 막힘: 0.08초 만에 먹먹해지고, 끝나면 천천히 돌아온다
+  deafLp.frequency.setTargetAtTime(DEAF_CLOSED_HZ, t, 0.03);
+  deafGain.gain.setTargetAtTime(DEAF_CLOSED_GAIN, t, 0.03);
+  deafLp.frequency.setTargetAtTime(DEAF_OPEN_HZ, end, DEAF_RELEASE_SECONDS / 4);
+  deafGain.gain.setTargetAtTime(1, end, DEAF_RELEASE_SECONDS / 4);
+  // 귀가 울리는 소리(막히기 직전에 한 번, 필터를 거치지 않고 바로 들린다)
+  if (!muted && master) {
+    const o = c.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = 3400;
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.05, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + Math.min(2.5, seconds));
+    o.connect(g).connect(master);
+    o.start(t);
+    o.stop(t + Math.min(2.5, seconds) + 0.05);
+  }
+}
+
+/** 지금 소리가 막혀 있으면 남은 초(아니면 0) */
+export function deafRemaining(nowMs = performance.now()): number {
+  return Math.max(0, (deafUntilMs - nowMs) / 1000);
+}
+
+/** 판이 끝나거나 대기실로 돌아가면 막힘을 바로 푼다 */
+export function clearDeaf(): void {
+  deafUntilMs = 0;
+  const c = ctx;
+  if (!c || !deafLp || !deafGain) return;
+  const t = c.currentTime;
+  for (const p of [deafLp.frequency, deafGain.gain]) p.cancelScheduledValues(t);
+  deafLp.frequency.setTargetAtTime(DEAF_OPEN_HZ, t, 0.05);
+  deafGain.gain.setTargetAtTime(1, t, 0.05);
 }
 
 /** 압축기 입력(모든 소리가 여기로 모인다) */
@@ -482,6 +576,19 @@ export function zombieDeath(distance: number, type?: string): void {
   lfo.stop(t + dur + 0.02);
   // 꾸르륵: 끝에 낮은 소음 한 번
   noise(c, out, t + dur * 0.5, { type: 'bandpass', freq: low ? 180 : 260, q: 3, gain: 0.35, decay: dur * 0.5 });
+}
+
+/** 산성액이 생기는 소리(부머가 쓰러진 자리): 쏟아지는 '촤악' + 지글지글 끓는 소리 + 거품 몇 개 */
+export function acidSplash(distance: number): void {
+  const v = voice(distance, 0.7, 1.1);
+  if (!v) return;
+  const { c, out, t } = v;
+  noise(c, out, t, { type: 'lowpass', freq: 1800, freqEnd: 400, gain: 0.8, attack: 0.01, decay: 0.35 });
+  noise(c, out, t + 0.05, { type: 'highpass', freq: 3500, gain: 0.22, attack: 0.08, decay: 0.9 });
+  for (let i = 0; i < 4; i++) {
+    const f = 300 + Math.random() * 500;
+    tone(c, out, t + 0.1 + i * 0.13 + Math.random() * 0.05, { type: 'sine', freq: f, freqEnd: f * 1.8, gain: 0.12, decay: 0.06 });
+  }
 }
 
 /** 폭발(바주카포 탄착·부머): 크고 낮은 '쿠웅' + 우르르 */

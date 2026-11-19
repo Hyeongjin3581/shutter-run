@@ -30,9 +30,31 @@ class MessageCodecTest {
 		ServerMessage.SnapPlayer p = new ServerMessage.SnapPlayer(1, 5.5, 2.5, 0, "A", 3, "PISTOL", 12, -1, 0, 7, 1, 0, 0,
 				0.8, -1.1, 0);
 		String json = codec.encode(new ServerMessage.Snapshot(10, "PLAYING", 1.5, 1, false, -1, false, List.of(p),
-				List.of(4, 20.5, 16.5, 0, 0, 1.6), List.of(), List.of(), List.of()));
+				List.of(4, 20.5, 16.5, 0, 0, 1.6), List.of(), List.of(), List.of(), List.of()));
 
 		assertThat(json).contains("\"z\":0.8").contains("\"vz\":-1.1").contains("\"gr\":0");
 		assertThat(json).contains("\"z\":[4,20.5,16.5,0,0,1.6]"); // 좀비: [id, x, y, 종류, 상태, 높이]
+	}
+
+	@Test
+	void 스냅숏에_산성액이_실리고_웨이브와_셔터_칸은_비어_있는_값이다() {
+		String json = codec.encode(new ServerMessage.Snapshot(10, "PLAYING", 61.5, 0, false, -1, false, List.of(),
+				List.of(), List.of(), List.of(), List.of(), List.of(12.5, 7.5, 6.4)));
+
+		assertThat(json).contains("\"ac\":[12.5,7.5,6.4]"); // 산성액: [x, y, 남은 초]
+		assertThat(json).contains("\"wave\":0").contains("\"exit\":false").contains("\"ex\":-1");
+	}
+
+	@Test
+	void 소리_막힘과_산성액_이벤트는_쓰는_칸만_실린다() {
+		String deaf = codec.encode(new ServerMessage.Event(120, "deaf", 2, null, null, null, null, null, null, null,
+				null, null, null, 6.2));
+		assertThat(deaf).contains("\"kind\":\"deaf\"").contains("\"player\":2").contains("\"sec\":6.2");
+		assertThat(deaf).doesNotContain("wave").doesNotContain("zombie").doesNotContain("x1");
+
+		String acid = codec.encode(new ServerMessage.Event(121, "acid", null, null, null, null, null, 12.5, 7.5, null,
+				null, null, null, null));
+		assertThat(acid).contains("\"kind\":\"acid\"").contains("\"x1\":12.5").contains("\"y1\":7.5");
+		assertThat(acid).doesNotContain("sec").doesNotContain("player");
 	}
 }

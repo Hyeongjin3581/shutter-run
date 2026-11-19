@@ -9,14 +9,18 @@
  * - 좀비·사람·아이템: 카메라를 향해 서는 판(빌보드). 손전등 빛을 받도록 Lambert 재질을 쓴다. 높이는 스냅숏의 z(뛰면 떠오른다)
  * - 손전등: 카메라에 붙은 스포트라이트 + 발밑을 밝히는 약한 점광원. 멀리는 안개로 어둡게
  *
- * 그림: 1인칭용 좀비 그림이 오기 전까지는 코드로 그린 임시 실루엣을 쓴다(public/assets/art/fp/z1.png … 이 있으면 그것을 쓴다).
- * 다른 생존자는 정면 전신 그림(survivors/sN_stand.png)을 그대로 세운다.
+ * 그림(docs/survival-spec.md 6장, public/assets/art/fp/): 좀비는 zN.png(정면)·zN_side.png(오른쪽을 봄)·zN_back.png,
+ * 생존자는 sN_front.png·sN_side.png·sN_back.png. 보는 방향과 그 대상이 향한 방향(좀비는 이동 방향, 사람은 조준)의 차이로
+ * 정면·옆(왼쪽을 보면 좌우 뒤집기)·뒤를 고른다. 없는 그림은 정면 그림으로, 정면도 없으면 좀비는 코드로 그린 임시 실루엣,
+ * 생존자는 서 있는 모습(survivors/sN_stand.png)으로 대신한다.
+ * 소품: 화물 상자·낮은 상자는 fp/crate_side.png·crate_top.png, 바리케이드(드럼통)는 fp/drum_side.png·drum_top.png가 있으면 그 무늬.
  */
 import * as THREE from 'three';
 import type { ViewItem, ViewPlayer, ViewZombie } from '../game/snapshotBuffer';
 import type { MapView } from '../net/protocol';
 import { BOX_H, Heights, KIND_BOX, KIND_STAIRS, KIND_UPPER } from '../game/heights';
 import { LEDGE_DROP } from '../game/predictor';
+import { pickFacingView, type FacingView } from './facing';
 import { ZOMBIE_STYLES } from './renderer';
 
 /** 눈높이, 벽 높이(타일). 바닥 높이(2층 1.6, 낮은 상자 0.8, 계단 경사)는 game/heights.ts — 서버와 같은 값 */
@@ -32,6 +36,36 @@ const FAR = 26;
 const FOV = 74;
 
 const ART = '/assets/art/';
+/** 산성액 웅덩이 반지름(탑뷰와 같은 값) */
+const ACID_RADIUS = 1.3;
+/** 한 대상(좀비 종류·생존자 스킨)의 방향별 재질. 그림이 아직 없거나 못 불러온 방향은 정면을 쓴다 */
+interface ViewSet {
+  front: { mat: THREE.MeshLambertMaterial; flash: THREE.MeshBasicMaterial; aspect: number };
+  side: { mat: THREE.MeshLambertMaterial; flash: THREE.MeshBasicMaterial; aspect: number } | null;
+  back: { mat: THREE.MeshLambertMaterial; flash: THREE.MeshBasicMaterial; aspect: number } | null;
+}
+
+/** 그림 한 장을 불러와 성공하면 onLoad(그림이 없으면 조용히 넘어간다) */
+function loadOptionalImage(url: string, onLoad: (img: HTMLImageElement) => void): void {
+  const img = new Image();
+  img.onload = () => onLoad(img);
+  img.src = url;
+}
+
+function imageTexture(img: HTMLImageElement | HTMLCanvasElement, repeat = false): THREE.Texture {
+  const t = img instanceof HTMLCanvasElement ? new THREE.CanvasTexture(img) : new THREE.Texture(img);
+  t.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.needsUpdate = true;
+  return t;
+}
+
+function spriteMats(tex: THREE.Texture): { mat: THREE.MeshLambertMaterial; flash: THREE.MeshBasicMaterial } {
+  return {
+    mat: new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide }),
+    flash: new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide, color: 0xffffff, fog: false }),
+  };
+}
 
 export interface FpFrame {
   players: ViewPlayer[];
@@ -46,6 +80,8 @@ export interface FpFrame {
   myId: number;
   now: number;
   difficulty?: string;
+  /** 산성액 [x, y, 남은 초, ...] */
+  acid?: number[];
 }
 
 /** 난이도별 손전등: 닿는 거리, 퍼지는 각도(라디안), 안개 짙기 */
@@ -55,8 +91,8 @@ const LIGHT: Record<string, { reach: number; angle: number; fog: number; ambient
   VERY_HARD: { reach: 13, angle: 0.4, fog: 0.1, ambient: 0.3 },
 };
 
-/** 임시 좀비 실루엣의 옷 색(서버 ZombieType 순서: 일반·러너·탱커·부머·스피터·비명·돌격) */
-const ZOMBIE_TINT = ['#5b6f8f', '#4a4f57', '#6b6f78', '#5f7a3c', '#6d4c8a', '#9aa0a6', '#8a4b3c'];
+/** 임시 좀비 실루엣의 옷 색(서버 ZombieType 순서: 일반·러너·탱커·부머·스피터·비명·돌격·원피스) */
+const ZOMBIE_TINT = ['#5b6f8f', '#4a4f57', '#6b6f78', '#5f7a3c', '#6d4c8a', '#9aa0a6', '#8a4b3c', '#d8cfb4'];
 
 interface ZombieNode {
   mesh: THREE.Mesh;
@@ -66,6 +102,12 @@ interface ZombieNode {
   phase: number;
   flashUntil: number;
   seen: number;
+  view?: FacingView;
+  /** 상태 표시: 발밑 고리(달리기·비명·돌진 준비)와 몸을 감싸는 막(방어·돌진) — 필요할 때 만든다 */
+  ring?: THREE.Mesh;
+  shell?: THREE.Mesh;
+  /** 돌진 준비(상태 비트 2)를 처음 본 시각 */
+  chargeAt?: number;
 }
 
 export class FpRenderer {
@@ -84,17 +126,30 @@ export class FpRenderer {
   private heights: Heights | null = null;
 
   private readonly plane = new THREE.PlaneGeometry(1, 1);
-  private readonly zombieMats: THREE.MeshLambertMaterial[] = [];
-  private readonly zombieFlashMats: THREE.MeshBasicMaterial[] = [];
-  private readonly zombieAspect: number[] = [];
+  /** 좀비 종류별 방향 그림(서버 ZombieType 순서, 8종) */
+  private readonly zombieViews: ViewSet[] = [];
   private readonly zombies = new Map<number, ZombieNode>();
-  private readonly players = new Map<number, { mesh: THREE.Mesh; skin: number; label: THREE.Sprite; name: string }>();
-  private readonly playerMats = new Map<number, { mat: THREE.MeshLambertMaterial; aspect: number }>();
+  private readonly players = new Map<number, { mesh: THREE.Mesh; skin: number; label: THREE.Sprite; name: string; view?: FacingView }>();
+  /** 생존자 스킨별 방향 그림 */
+  private readonly playerViews = new Map<number, ViewSet>();
+  private readonly ringGeo = new THREE.RingGeometry(0.62, 0.78, 32).rotateX(-Math.PI / 2);
+  private readonly shellGeo = new THREE.CylinderGeometry(0.62, 0.62, 1, 20, 1, true);
+  private readonly acidGeo = new THREE.CircleGeometry(1, 28).rotateX(-Math.PI / 2);
+  private readonly acidMat = new THREE.MeshBasicMaterial({ color: 0x8cf03c, transparent: true, opacity: 0.6, depthWrite: false });
+  private acidPool: THREE.Mesh[] = [];
   private readonly items = new Map<number, THREE.Sprite>();
   private readonly itemMats = new Map<number, THREE.SpriteMaterial>();
   private readonly barrels = new Map<string, THREE.Mesh>();
-  private readonly barrelGeo = new THREE.CylinderGeometry(0.42, 0.42, 1.05, 14);
-  private readonly barrelMat = new THREE.MeshLambertMaterial({ color: 0x6f7f96 });
+  private readonly barrelGeo = new THREE.CylinderGeometry(0.42, 0.42, 1.05, 18);
+  /** 드럼통 재질: [옆, 뚜껑, 바닥](CylinderGeometry의 면 묶음 순서). fp/drum_side.png·drum_top.png가 있으면 그 무늬 */
+  private readonly barrelMats = [
+    new THREE.MeshLambertMaterial({ color: 0x6f7f96 }),
+    new THREE.MeshLambertMaterial({ color: 0x7d8ca2 }),
+    new THREE.MeshLambertMaterial({ color: 0x5c6a7e }),
+  ];
+  /** 화물 상자·낮은 상자의 옆면·윗면 재질(fp/crate_side.png·crate_top.png가 있으면 그 무늬, 없으면 탑뷰 상자 그림) */
+  private crateSideMat: THREE.MeshLambertMaterial | null = null;
+  private crateTopMat: THREE.MeshLambertMaterial | null = null;
   private readonly spitGeo = new THREE.SphereGeometry(0.16, 8, 6);
   private readonly spitMat = new THREE.MeshBasicMaterial({ color: 0x9cff5a });
   private spitPool: THREE.Mesh[] = [];
@@ -123,6 +178,23 @@ export class FpRenderer {
     this.scene.add(this.camera);
     this.camera.rotation.order = 'YXZ';
     this.buildZombieMaterials();
+    this.loadPropTextures();
+  }
+
+  /** 소품 무늬(있으면): 드럼통 옆·뚜껑 */
+  private loadPropTextures(): void {
+    loadOptionalImage(`${ART}fp/drum_side.png`, (img) => {
+      this.barrelMats[0].map = imageTexture(img);
+      this.barrelMats[0].color.set(0xffffff);
+      this.barrelMats[0].needsUpdate = true;
+    });
+    loadOptionalImage(`${ART}fp/drum_top.png`, (img) => {
+      for (const m of [this.barrelMats[1], this.barrelMats[2]]) {
+        m.map = imageTexture(img);
+        m.color.set(0xffffff);
+        m.needsUpdate = true;
+      }
+    });
   }
 
   // ---------------------------------------------------------------- 그림
@@ -133,45 +205,61 @@ export class FpRenderer {
     return t;
   }
 
-  /** 좀비 재질: 먼저 임시 실루엣으로 만들고, public/assets/art/fp/zN.png(1인칭용 그림)이 있으면 그것으로 바꾼다 */
+  /**
+   * 방향 그림 한 벌: 정면은 fallback(코드로 그린 그림이나 대신할 그림 주소)으로 먼저 만들고, front 주소의 그림이 오면 바꾼다.
+   * 옆·뒤는 그림이 올 때만 생긴다(그 전에는 정면을 쓴다).
+   */
+  private viewSet(urls: { front: string; side: string; back: string }, fallback: HTMLCanvasElement | string): ViewSet {
+    const set: ViewSet = { front: { ...spriteMats(new THREE.Texture()), aspect: 0.5 }, side: null, back: null };
+    const useFront = (img: HTMLImageElement | HTMLCanvasElement) => {
+      const tex = imageTexture(img);
+      set.front.mat.map = tex;
+      set.front.flash.map = tex;
+      set.front.mat.needsUpdate = true;
+      set.front.flash.needsUpdate = true;
+      set.front.aspect = img.width / img.height;
+    };
+    let gotFront = false;
+    if (typeof fallback === 'string') loadOptionalImage(fallback, (img) => !gotFront && useFront(img));
+    else useFront(fallback);
+    loadOptionalImage(urls.front, (img) => {
+      gotFront = true;
+      useFront(img);
+    });
+    loadOptionalImage(urls.side, (img) => (set.side = { ...spriteMats(imageTexture(img)), aspect: img.width / img.height }));
+    loadOptionalImage(urls.back, (img) => (set.back = { ...spriteMats(imageTexture(img)), aspect: img.width / img.height }));
+    return set;
+  }
+
+  /** 좀비 방향 그림: fp/zN.png·zN_side.png·zN_back.png. 정면이 없으면 코드로 그린 임시 실루엣 */
   private buildZombieMaterials(): void {
     for (let type = 0; type < ZOMBIE_TINT.length; type++) {
-      const c = placeholderZombie(type);
-      const tex = new THREE.CanvasTexture(c);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      const mat = new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide });
-      const flash = new THREE.MeshBasicMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide, color: 0xffffff, fog: false });
-      this.zombieMats.push(mat);
-      this.zombieFlashMats.push(flash);
-      this.zombieAspect.push(c.width / c.height);
-      const img = new Image();
-      img.onload = () => {
-        const real = new THREE.Texture(img);
-        real.colorSpace = THREE.SRGBColorSpace;
-        real.needsUpdate = true;
-        mat.map = real;
-        flash.map = real;
-        mat.needsUpdate = true;
-        flash.needsUpdate = true;
-        this.zombieAspect[type] = img.width / img.height;
-      };
-      img.src = `${ART}fp/z${type + 1}.png`;
+      const n = type + 1;
+      this.zombieViews.push(
+        this.viewSet({ front: `${ART}fp/z${n}.png`, side: `${ART}fp/z${n}_side.png`, back: `${ART}fp/z${n}_back.png` }, placeholderZombie(type)),
+      );
     }
   }
 
-  private playerMat(skin: number): { mat: THREE.MeshLambertMaterial; aspect: number } {
-    let entry = this.playerMats.get(skin);
-    if (!entry) {
-      const created = { mat: new THREE.MeshLambertMaterial({ alphaTest: 0.5, side: THREE.DoubleSide }), aspect: 0.45 };
-      created.mat.map = this.texture(`${ART}survivors/s${skin + 1}_stand.png`, (t) => {
-        const im = t.image as HTMLImageElement;
-        created.aspect = im.width / im.height;
-        created.mat.needsUpdate = true;
-      });
-      this.playerMats.set(skin, created);
-      entry = created;
+  /** 생존자 방향 그림: fp/sN_front.png·sN_side.png·sN_back.png. 정면이 없으면 서 있는 모습(survivors/sN_stand.png) */
+  private playerView(skin: number): ViewSet {
+    let set = this.playerViews.get(skin);
+    if (!set) {
+      const n = skin + 1;
+      set = this.viewSet(
+        { front: `${ART}fp/s${n}_front.png`, side: `${ART}fp/s${n}_side.png`, back: `${ART}fp/s${n}_back.png` },
+        `${ART}survivors/s${n}_stand.png`,
+      );
+      this.playerViews.set(skin, set);
     }
-    return entry;
+    return set;
+  }
+
+  /** 고른 방향의 재질(그 방향 그림이 없으면 정면)과 좌우 뒤집기 여부 */
+  private static viewOf(set: ViewSet, view: FacingView): { mat: THREE.MeshLambertMaterial; flash: THREE.MeshBasicMaterial; aspect: number; flip: boolean } {
+    const v = view === 'back' ? set.back : view === 'front' ? null : set.side;
+    const pick = v ?? set.front;
+    return { ...pick, flip: view === 'sideFlip' && !!v };
   }
 
   // ---------------------------------------------------------------- 맵
@@ -205,11 +293,12 @@ export class FpRenderer {
 
     const crateTile = findCrates(map);
     const isCrate = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < map.h && crateTile[y * w + x] === 1;
-    const crate = new Quads();
+    const crate = new Quads(); // 옆면
+    const crateTop = new Quads(); // 윗면
     // 상자 윗면(2층에서 내려다보면 보인다)
     for (let y = 0; y < map.h; y++) {
       for (let x = 0; x < w; x++) {
-        if (isCrate(x, y)) crate.quad([x, CRATE_H, y], [x, CRATE_H, y + 1], [x + 1, CRATE_H, y + 1], [x + 1, CRATE_H, y], 0, 0, 1, 1);
+        if (isCrate(x, y)) crateTop.quad([x, CRATE_H, y], [x, CRATE_H, y + 1], [x + 1, CRATE_H, y + 1], [x + 1, CRATE_H, y], 0, 0, 1, 1);
       }
     }
     const floor = new Quads();
@@ -229,7 +318,7 @@ export class FpRenderer {
         const h3 = cornerOf(x, y, 3);
         // 바닥(위를 보게): 왼위 → 왼아래 → 오른아래 → 오른위. 낮은 상자는 윗면에 상자 무늬 한 장
         if (kind === KIND_BOX) {
-          crate.quad([x, h0, y], [x, h3, y + 1], [x + 1, h2, y + 1], [x + 1, h1, y], 0, 0, 1, 1);
+          crateTop.quad([x, h0, y], [x, h3, y + 1], [x + 1, h2, y + 1], [x + 1, h1, y], 0, 0, 1, 1);
         } else {
           const target = kind === KIND_STAIRS ? stair : kind === KIND_UPPER ? upper : floor;
           target.quad([x, h0, y], [x, h3, y + 1], [x + 1, h2, y + 1], [x + 1, h1, y], x, y, x + 1, y + 1);
@@ -290,9 +379,25 @@ export class FpRenderer {
     add(upper, new THREE.MeshLambertMaterial({ map: floorTex, color: 0xf2dcb4, side: both }));
     add(stair, new THREE.MeshLambertMaterial({ map: stairTex, side: both }));
     add(wall, new THREE.MeshLambertMaterial({ map: wallTex, side: both }));
-    const crateTex = this.texture(`${ART}props/crate.png`);
-    crateTex.wrapS = crateTex.wrapT = THREE.RepeatWrapping;
-    add(crate, new THREE.MeshLambertMaterial({ map: crateTex, side: both }));
+    // 상자: 처음에는 탑뷰 상자 그림을 옆·윗면에 쓰고, 1인칭용 무늬(fp/crate_side.png·crate_top.png)가 오면 바꾼다
+    if (!this.crateSideMat || !this.crateTopMat) {
+      const crateTex = this.texture(`${ART}props/crate.png`);
+      crateTex.wrapS = crateTex.wrapT = THREE.RepeatWrapping;
+      const sideMat = new THREE.MeshLambertMaterial({ map: crateTex, side: both });
+      const topMat = new THREE.MeshLambertMaterial({ map: crateTex, side: both });
+      this.crateSideMat = sideMat;
+      this.crateTopMat = topMat;
+      loadOptionalImage(`${ART}fp/crate_side.png`, (img) => {
+        sideMat.map = imageTexture(img, true);
+        sideMat.needsUpdate = true;
+      });
+      loadOptionalImage(`${ART}fp/crate_top.png`, (img) => {
+        topMat.map = imageTexture(img, true);
+        topMat.needsUpdate = true;
+      });
+    }
+    add(crate, this.crateSideMat);
+    add(crateTop, this.crateTopMat);
     add(face, new THREE.MeshLambertMaterial({ map: faceTex, side: THREE.DoubleSide }));
     add(rail, new THREE.MeshLambertMaterial({ map: railTex, transparent: true, alphaTest: 0.4, side: THREE.DoubleSide }));
     return group;
@@ -347,8 +452,13 @@ export class FpRenderer {
   }
 
   private clearEntities(): void {
-    for (const z of this.zombies.values()) this.scene.remove(z.mesh);
+    for (const z of this.zombies.values()) {
+      this.scene.remove(z.mesh);
+      if (z.ring) this.scene.remove(z.ring);
+      if (z.shell) this.scene.remove(z.shell);
+    }
     this.zombies.clear();
+    for (const m of this.acidPool) m.visible = false;
     for (const p of this.players.values()) this.scene.remove(p.mesh, p.label);
     this.players.clear();
     for (const s of this.items.values()) this.scene.remove(s);
@@ -403,6 +513,7 @@ export class FpRenderer {
     this.syncItems(f, now);
     this.syncBarrels(f.barricades);
     this.syncSpits(f.spits);
+    this.syncAcid(f.acid ?? [], now);
     this.syncExit(f.exitIndex, now);
 
     this.tracers = this.tracers.filter((t) => {
@@ -419,9 +530,10 @@ export class FpRenderer {
       const dx = z.x - eye.x;
       const dy = z.y - eye.y;
       if (dx * dx + dy * dy > FAR * FAR) continue;
+      const views = this.zombieViews[z.type] ?? this.zombieViews[0];
       let node = this.zombies.get(z.id);
       if (!node) {
-        const mesh = new THREE.Mesh(this.plane, this.zombieMats[z.type] ?? this.zombieMats[0]);
+        const mesh = new THREE.Mesh(this.plane, views.front.mat);
         this.scene.add(mesh);
         node = { mesh, type: z.type, x: z.x, y: z.y, phase: Math.random() * 6.28, flashUntil: 0, seen: now };
         this.zombies.set(z.id, node);
@@ -434,19 +546,116 @@ export class FpRenderer {
       node.seen = now;
       const scale = ZOMBIE_STYLES[z.type]?.scale ?? 1;
       const hgt = 1.75 * scale;
-      const wid = hgt * (this.zombieAspect[z.type] ?? 0.55);
+      // 정면·옆·뒤: 좀비가 향한 방향(이동 방향)과 내가 좀비를 보는 방향의 차이로
+      node.view = pickFacingView(z.a, Math.atan2(dy, dx), node.view);
+      const v = FpRenderer.viewOf(views, node.view);
+      const wid = hgt * v.aspect;
       const m = node.mesh;
-      m.material = now < node.flashUntil ? this.zombieFlashMats[z.type] : this.zombieMats[z.type];
-      m.scale.set(wid, hgt, 1);
-      m.position.set(z.x, (z.z ?? this.heightAt(z.x, z.y)) + hgt / 2 + Math.abs(Math.sin(node.phase)) * 0.05, z.y);
+      m.material = now < node.flashUntil ? v.flash : v.mat;
+      m.scale.set(v.flip ? -wid : wid, hgt, 1);
+      const foot = z.z ?? this.heightAt(z.x, z.y);
+      m.position.set(z.x, foot + hgt / 2 + Math.abs(Math.sin(node.phase)) * 0.05, z.y);
       m.rotation.set(0, face, Math.sin(node.phase) * 0.06);
+      this.syncZombieStatus(node, z.f, z.x, z.y, foot, scale, hgt, now);
     }
     for (const [id, node] of this.zombies) {
       if (node.seen !== now) {
         this.scene.remove(node.mesh);
+        if (node.ring) this.scene.remove(node.ring);
+        if (node.shell) this.scene.remove(node.shell);
         this.zombies.delete(id);
       }
     }
+  }
+
+  /**
+   * 좀비 상태 표시(docs/survival-spec.md 3장): 발밑 고리 — 달리기(노랑, 맥박), 비명(보라, 퍼짐), 돌진 준비(빨강, 3초 동안 점점 강하게),
+   * 몸을 감싸는 막 — 방어(회색), 돌진 준비·돌진(빨강). 빛을 받지 않는 재질이라 어둠 속에서도 보인다.
+   */
+  private syncZombieStatus(node: ZombieNode, flags: number, x: number, y: number, foot: number, scale: number, hgt: number, now: number): void {
+    if (flags & 2) node.chargeAt ??= now;
+    else node.chargeAt = undefined;
+    const charge = node.chargeAt === undefined ? 0 : Math.min(1, (now - node.chargeAt) / 3000);
+    // 발밑 고리
+    let ringColor = -1;
+    let ringOpacity = 0;
+    let ringScale = scale;
+    if (flags & 16) {
+      const p = (now / 600) % 1;
+      ringColor = 0xbe78ff;
+      ringOpacity = 0.75 * (1 - p);
+      ringScale = scale * (1 + p * 4);
+    } else if (flags & 2) {
+      ringColor = 0xff3c28;
+      ringOpacity = 0.3 + 0.6 * charge * (0.5 + 0.5 * Math.sin(now / (90 - 60 * charge)));
+      ringScale = scale * (1.3 - 0.35 * charge);
+    } else if (flags & 1) {
+      ringColor = 0xffd25a;
+      ringOpacity = 0.45 + 0.25 * Math.sin(now / 80);
+    }
+    if (ringColor >= 0) {
+      if (!node.ring) {
+        node.ring = new THREE.Mesh(this.ringGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+        this.scene.add(node.ring);
+      }
+      const mat = node.ring.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(ringColor);
+      mat.opacity = ringOpacity;
+      node.ring.visible = true;
+      node.ring.scale.set(ringScale, 1, ringScale);
+      node.ring.position.set(x, foot + 0.03, y);
+    } else if (node.ring) {
+      node.ring.visible = false;
+    }
+    // 몸을 감싸는 막
+    let shellColor = -1;
+    let shellOpacity = 0;
+    if (flags & 4) {
+      shellColor = 0xff5028;
+      shellOpacity = 0.35;
+    } else if (flags & 8) {
+      shellColor = 0xc8d2e6;
+      shellOpacity = 0.22 + 0.08 * Math.sin(now / 160);
+    } else if (flags & 2) {
+      shellColor = 0xff3c28;
+      shellOpacity = 0.08 + 0.22 * charge;
+    }
+    if (shellColor >= 0) {
+      if (!node.shell) {
+        node.shell = new THREE.Mesh(this.shellGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+        this.scene.add(node.shell);
+      }
+      const mat = node.shell.material as THREE.MeshBasicMaterial;
+      mat.color.setHex(shellColor);
+      mat.opacity = shellOpacity;
+      node.shell.visible = true;
+      node.shell.scale.set(scale, hgt * 1.05, scale);
+      node.shell.position.set(x, foot + hgt * 0.52, y);
+    } else if (node.shell) {
+      node.shell.visible = false;
+    }
+  }
+
+  /** 산성액: 바닥 높이에 맞춘 초록 원판(빛을 받지 않아 어둠 속에서도 보인다). 남은 시간이 1.5초 아래면 흐려진다 */
+  private syncAcid(acid: number[], now: number): void {
+    const n = Math.floor(acid.length / 3);
+    while (this.acidPool.length < n) {
+      const m = new THREE.Mesh(this.acidGeo, this.acidMat.clone());
+      m.renderOrder = 1;
+      this.scene.add(m);
+      this.acidPool.push(m);
+    }
+    this.acidPool.forEach((m, i) => {
+      m.visible = i < n;
+      if (i >= n) return;
+      const x = acid[i * 3];
+      const y = acid[i * 3 + 1];
+      const left = acid[i * 3 + 2];
+      const r = ACID_RADIUS * (1 + Math.sin(now / 350 + x * 3 + y * 5) * 0.05);
+      m.scale.set(r, 1, r);
+      m.position.set(x, this.heightAt(x, y) + 0.02, y);
+      (m.material as THREE.MeshBasicMaterial).opacity = 0.62 * Math.max(0, Math.min(1, left / 1.5));
+    });
   }
 
   private syncPlayers(f: FpFrame, eye: { x: number; y: number }, now: number): void {
@@ -458,9 +667,10 @@ export class FpRenderer {
       const skin = f.skins.get(p.id) ?? f.colors.get(p.id) ?? 0;
       const name = f.names.get(p.id) ?? `#${p.id}`;
       let node = this.players.get(p.id);
+      const views = this.playerView(skin);
       if (!node || node.skin !== skin || node.name !== name) {
         if (node) this.scene.remove(node.mesh, node.label);
-        const mesh = new THREE.Mesh(this.plane, this.playerMat(skin).mat);
+        const mesh = new THREE.Mesh(this.plane, views.front.mat);
         const label = nameSprite(name);
         this.scene.add(mesh, label);
         node = { mesh, skin, label, name };
@@ -469,8 +679,12 @@ export class FpRenderer {
       const base = p.z ?? this.heightAt(p.x, p.y);
       const down = p.s === 'I';
       const hgt = down ? 0.75 : 1.7;
-      const wid = 1.7 * this.playerMat(skin).aspect;
-      node.mesh.scale.set(wid, hgt, 1);
+      // 정면·옆·뒤: 그 사람이 조준하는 방향과 내가 그 사람을 보는 방향의 차이로(쓰러진 사람은 정면)
+      node.view = down ? 'front' : pickFacingView(p.a, Math.atan2(p.y - eye.y, p.x - eye.x), node.view);
+      const v = FpRenderer.viewOf(views, node.view);
+      node.mesh.material = v.mat;
+      const wid = 1.7 * v.aspect;
+      node.mesh.scale.set(v.flip ? -wid : wid, hgt, 1);
       node.mesh.position.set(p.x, base + hgt / 2, p.y);
       node.mesh.rotation.set(0, Math.atan2(eye.x - p.x, eye.y - p.y), 0);
       node.label.position.set(p.x, base + hgt + 0.28, p.y);
@@ -521,7 +735,7 @@ export class FpRenderer {
       const key = `${b[i]},${b[i + 1]}`;
       seen.add(key);
       if (this.barrels.has(key)) continue;
-      const mesh = new THREE.Mesh(this.barrelGeo, this.barrelMat);
+      const mesh = new THREE.Mesh(this.barrelGeo, this.barrelMats);
       const x = b[i] + 0.5;
       const y = b[i + 1] + 0.5;
       mesh.position.set(x, this.heightAt(x, y) + 0.525, y);
@@ -762,8 +976,9 @@ function placeholderZombie(type: number): HTMLCanvasElement {
   // 내민 두 팔
   outline(() => g.rect(cx - 62 * wide, 104, 22, 92), skin);
   outline(() => g.rect(cx + 62 * wide - 22, 104, 22, 92), skin);
-  // 몸통(찢어진 옷)
-  outline(() => g.roundRect(cx - 44 * wide, 92, 88 * wide, 112, 16), tint);
+  // 몸통(찢어진 옷). 원피스 좀비는 무릎까지 오는 치마
+  if (type === 7) outline(() => g.roundRect(cx - 44 * wide, 92, 88 * wide, 150, 16), tint);
+  else outline(() => g.roundRect(cx - 44 * wide, 92, 88 * wide, 112, 16), tint);
   g.fillStyle = 'rgba(120, 20, 20, 0.7)';
   g.beginPath();
   g.ellipse(cx - 12, 150, 16, 22, 0.4, 0, Math.PI * 2);

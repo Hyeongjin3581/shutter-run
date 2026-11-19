@@ -13,19 +13,20 @@ import java.util.Random;
  * 테스트와 2주 차 측정 실행기에서 그대로 돌릴 수 있다(설계 문서 4.6).
  * 방의 틱 스레드에서만 호출된다.
  *
+ * 한 판의 흐름과 좀비 능력은 규칙서 docs/survival-spec.md를 따른다(준비 40초 → 버티기 150초, 좀비 8종).
+ *
  * 한 틱(step)의 순서:
- * 인간 이동 → 탈출 판정 → 아이템 줍기 → 발사(명중·넉백·처치·드롭) → 셔터·웨이브 → 흐름장 갱신 → 좀비 이동·능력
- * → 침 이동 → 좀비 공격(피해) → 소생
+ * 인간 이동 → 아이템 줍기 → 발사(명중·넉백·처치·드롭·산성액) → 좀비 출현·부활 → 흐름장 갱신 → 좀비 이동·능력
+ * → 좀비 폭탄 이동 → 좀비 공격(피해·돌진) → 산성액 피해 → 소생
  * - 발사를 좀비 이동보다 먼저 두는 이유: 플레이어가 화면에서 본 위치(직전 스냅숏)에 더 가까운 상태로 판정하기 위해서.
  * - 피해 판정을 좀비 이동 뒤에 두는 이유: 이번 틱에 실제로 닿은 결과를 바로 반영하기 위해서.
- * - 탈출 판정을 피해 판정보다 먼저 두어서, 셔터에 들어간 같은 틱에 좀비에게 닿으면 탈출을 인정한다(플레이어에게 관대한 쪽).
  *
  * 높이가 있는 맵의 규칙(규칙서 docs/heights-spec.md, GameMap.floorAt):
  * - 이동: 사람·좀비는 발 높이 z와 위쪽 속도 vz를 가진다. 0.35까지의 턱은 걸어 오르고, 그보다 높은 바닥은 벽처럼 막히며,
  *   1.0보다 낮은 곳으로는 걸어서 못 나간다(난간). 뛰면(JUMP_V) 낮은 상자에 오르고, 상자에서 2층으로 오르고, 난간을 넘어 떨어진다.
  *   좀비는 흐름장이 가리키는 쪽에 그런 턱·난간이 있으면 스스로 뛴다.
  * - 사격·시야·침: "보이면 맞는다". 총구(눈)에서 대상 가슴까지의 선분이 바닥에 가리지 않으면 닿는다. 위아래 조준은 서버가 맞춘다.
- * - 접촉 피해·부머 폭발·아이템 줍기·소생은 높이 차가 1.2 이하일 때만 일어난다.
+ * - 접촉 피해·돌진·산성액·아이템 줍기·소생은 높이 차가 1.2 이하일 때만 일어난다.
  * 높이가 없는 맵에서는 모든 바닥이 0이라 예전과 똑같이 움직이고, 점프만 더해진다.
  */
 public final class World {
@@ -43,21 +44,33 @@ public final class World {
 	private static final double JUMP_LOOKAHEAD = 0.6;
 	private static final double JUMP_REACH = 0.95;
 
-	// 특수좀비 능력 수치(설명은 ZombieType의 description과 같다)
+	// 특수좀비 능력 수치(규칙서 docs/survival-spec.md 3장, 설명은 ZombieType의 description과 같다)
+	/** 러너: 이 주기마다 SPRINT_SECONDS 동안 SPRINT_FACTOR배 빠르게. 첫 달리기는 나온 뒤 SPRINT_FIRST초 */
+	static final double SPRINT_EVERY = 6.0;
+	static final double SPRINT_SECONDS = 2.5;
+	static final double SPRINT_FACTOR = 1.8;
+	static final double SPRINT_FIRST = 1.5;
+	/** 탱커: 이 주기마다 GUARD_SECONDS 동안 받는 피해가 TANK_GUARD_FACTOR배. 첫 방어는 나온 뒤 GUARD_EVERY초 */
+	static final double GUARD_EVERY = 10.0;
+	static final double GUARD_SECONDS = 4.0;
+	static final double TANK_GUARD_FACTOR = 0.4;
+	/** 스피터: 이 거리 안에 보이는 사람에게 이 간격으로 좀비 폭탄 */
 	static final double SPIT_SIGHT = 6.0;
 	static final double SPIT_COOLDOWN = 2.5;
+	/** 비명: 이 거리 안에 사람이 보이면 SHOUT_SECONDS 동안 소리친다. DEAF_RADIUS 안의 사람은 DEAF_MIN~DEAF_MAX초 동안 소리가 막힌다 */
 	static final double SCREAM_SIGHT = 8.0;
-	static final double SCREAM_RADIUS = 7.0;
-	static final double SCREAM_COOLDOWN = 8.0;
-	static final double SCREAM_BOOST_SECONDS = 3.0;
-	static final double SCREAM_BOOST = 1.5;
-	static final double CHARGE_SIGHT = 6.0;
-	static final double CHARGE_WINDUP = 0.7;
-	static final double CHARGE_SECONDS = 0.8;
+	static final double SCREAM_COOLDOWN = 12.0;
+	static final double SHOUT_SECONDS = 0.8;
+	static final double DEAF_RADIUS = 9.0;
+	static final double DEAF_MIN = 5.0;
+	static final double DEAF_MAX = 7.0;
+	/** 돌격: 이 거리 안에 사람이 보이면 CHARGE_WINDUP 동안 움츠렸다가 CHARGE_SPEED로 최대 CHARGE_SECONDS 돌진. 맞은 사람은 바로 쓰러진다 */
+	static final double CHARGE_SIGHT = 10.0;
+	static final double CHARGE_WINDUP = 3.0;
+	static final double CHARGE_SECONDS = 1.2;
 	static final double CHARGE_SPEED = 9.0;
-	static final double CHARGE_COOLDOWN = 4.0;
+	static final double CHARGE_COOLDOWN = 6.0;
 	static final double CHARGE_WALL_STUN = 1.5;
-	static final int CHARGE_DAMAGE = 2;
 
 	private final GameMap map;
 	private final Terrain terrain;
@@ -66,14 +79,12 @@ public final class World {
 	private final List<Zombie> zombies = new ArrayList<>();
 	private final List<Item> items = new ArrayList<>();
 	private final List<Spit> spits = new ArrayList<>();
+	private final List<Acid> acids = new ArrayList<>();
 	private final List<GameEvent> events = new ArrayList<>();
 	private final SpatialGrid grid;
 	private final FlowFieldSteering steering;
 	private Difficulty difficulty = Difficulty.NORMAL;
-	private WaveDirector waves;
-	private boolean exitOpen;
-	/** 이번 판에 열릴 탈출구 후보 번호(map.exitZones()). 셔터가 열리기 전에는 클라이언트에 알려 주지 않는다. */
-	private int exitIndex;
+	private ZombieDirector director;
 	private int nextZombieId = 1;
 	private int nextItemId = 1;
 	private final double[] dir = new double[2];
@@ -101,14 +112,18 @@ public final class World {
 		this.random = random;
 		this.grid = new SpatialGrid(map.width(), map.height());
 		this.steering = new FlowFieldSteering(terrain);
-		this.waves = new WaveDirector(difficulty, random);
-		this.exitIndex = random.nextInt(map.exitZones().size());
+		this.director = new ZombieDirector(difficulty, random);
 	}
 
-	/** 난이도를 정하고 웨이브를 처음부터 다시 센다. 판을 시작할 때(clear 뒤) 부른다. */
+	/** 난이도를 정하고 좀비 출현을 처음부터 다시 센다. 판을 시작할 때(clear 뒤) 부른다. */
 	public void setDifficulty(Difficulty difficulty) {
 		this.difficulty = difficulty;
-		this.waves = new WaveDirector(difficulty, random);
+		this.director = new ZombieDirector(difficulty, random);
+	}
+
+	/** 테스트용: 좀비 출현 담당 */
+	ZombieDirector director() {
+		return director;
 	}
 
 	public Difficulty difficulty() {
@@ -126,23 +141,6 @@ public final class World {
 
 	public Terrain terrain() {
 		return terrain;
-	}
-
-	public boolean isExitOpen() {
-		return exitOpen;
-	}
-
-	public int exitIndex() {
-		return exitIndex;
-	}
-
-	/** 테스트용: 열릴 탈출구 후보를 정한다. */
-	public void setExitIndex(int index) {
-		this.exitIndex = index;
-	}
-
-	public GameMap.ExitZone exitZone() {
-		return map.exitZones().get(exitIndex);
 	}
 
 	// ---------------------------------------------------------------- 인간
@@ -226,38 +224,31 @@ public final class World {
 		return best;
 	}
 
-	/** 이번 판에 남아 있는 사람 수(탈출한 사람은 뺀다. 쓰러진 사람은 살아날 수 있으므로 센다) */
+	/** 이번 판에 참가한 사람 수(쓰러진 사람은 살아날 수 있으므로 센다). 좀비 수 = 이 수 × 7 */
 	int activeHumans() {
-		int n = 0;
-		for (Human h : humans.values()) {
-			if (!h.escaped) {
-				n++;
-			}
-		}
-		return n;
+		return humans.size();
 	}
 
-	/** (x, y)가 탈출하지 않은 누군가의 화면 안에 들어오는가(카메라 범위 + 여유). 좀비 출현 위치를 고를 때 쓴다. */
+	/** (x, y)가 누군가의 화면 안에 들어오는가(카메라 범위 + 여유). 좀비 출현 위치를 고를 때 쓴다. */
 	boolean visibleToAnyHuman(double x, double y) {
 		for (Human h : humans.values()) {
-			if (!h.escaped && Math.abs(h.x - x) <= Rules.VIEW_HALF_WIDTH && Math.abs(h.y - y) <= Rules.VIEW_HALF_HEIGHT) {
+			if (Math.abs(h.x - x) <= Rules.VIEW_HALF_WIDTH && Math.abs(h.y - y) <= Rules.VIEW_HALF_HEIGHT) {
 				return true;
 			}
 		}
 		return false;
 	}
 
-	/** 한 판을 새로 시작할 때. 이번 판에 열릴 탈출구도 새로 고른다. */
+	/** 한 판을 새로 시작할 때 */
 	public void clear() {
 		humans.clear();
 		zombies.clear();
 		items.clear();
 		spits.clear();
+		acids.clear();
 		events.clear();
 		terrain.clear();
-		waves = new WaveDirector(difficulty, random);
-		exitOpen = false;
-		exitIndex = random.nextInt(map.exitZones().size());
+		director = new ZombieDirector(difficulty, random);
 		nextZombieId = 1;
 		nextItemId = 1;
 		frameCount = 0;
@@ -453,7 +444,7 @@ public final class World {
 	/** 타일 (tx, ty)에 사람·좀비·아이템이 걸쳐 있지 않은가 */
 	private boolean tileClear(int tx, int ty) {
 		for (Human o : humans.values()) {
-			if (!o.escaped && overlapsTile(o.x, o.y, Rules.PLAYER_RADIUS, tx, ty)) {
+			if (overlapsTile(o.x, o.y, Rules.PLAYER_RADIUS, tx, ty)) {
 				return false;
 			}
 		}
@@ -488,30 +479,51 @@ public final class World {
 		return spits;
 	}
 
-	public int wave() {
-		return waves.wave();
+	/** 산성액 웅덩이들 */
+	public List<Acid> acids() {
+		return acids;
 	}
 
-	/** 출현 위치(타일 중심)에서 조금 흩어서 만든다. 완전히 같은 위치면 서로 밀어낼 방향을 정할 수 없기 때문이다. */
+	/** 웨이브는 없어졌다(스냅숏 호환용으로 늘 0) */
+	public int wave() {
+		return 0;
+	}
+
+	/**
+	 * 출현 위치(타일 중심)에서 조금 흩어서 만든다. 완전히 같은 위치면 서로 밀어낼 방향을 정할 수 없기 때문이다.
+	 * 체력은 난이도 배수를 곱한 값이다.
+	 */
 	Zombie spawnZombie(double x, double y, double speed, ZombieType type) {
 		double jx = (random.nextDouble() - 0.5) * 0.3;
 		double jy = (random.nextDouble() - 0.5) * 0.3;
-		Zombie z = new Zombie(nextZombieId++, type, x + jx, y + jy, speed);
+		Zombie z = new Zombie(nextZombieId++, type, x + jx, y + jy, speed, difficulty.zombieHp(type));
 		z.z = map.floorAt(z.x, z.y);
 		zombies.add(z);
 		return z;
 	}
 
-	/** 테스트·측정용: 원하는 위치에 좀비를 직접 놓는다. */
+	/** 테스트·측정용: 원하는 위치에 좀비를 직접 놓는다(체력은 난이도 배수를 곱한 값). */
 	public Zombie placeZombie(double x, double y, double speed) {
 		return placeZombie(x, y, speed, ZombieType.NORMAL);
 	}
 
+	/** 테스트용: 체력을 정해서 좀비를 둔다(한 발에 쓰러지는 좀비가 필요할 때) */
+	public Zombie placeZombie(double x, double y, double speed, ZombieType type, int hp) {
+		Zombie z = placeZombie(x, y, speed, type);
+		z.hp = hp;
+		return z;
+	}
+
 	public Zombie placeZombie(double x, double y, double speed, ZombieType type) {
-		Zombie z = new Zombie(nextZombieId++, type, x, y, speed);
+		Zombie z = new Zombie(nextZombieId++, type, x, y, speed, difficulty.zombieHp(type));
 		z.z = map.floorAt(x, y);
 		zombies.add(z);
 		return z;
+	}
+
+	/** 테스트용: 산성액을 놓는다 */
+	public void placeAcid(double x, double y, double expiresAt) {
+		acids.add(new Acid(x, y, map.floorAt(x, y), expiresAt));
 	}
 
 	/** 테스트용: 아이템을 바닥에 놓는다. */
@@ -542,16 +554,10 @@ public final class World {
 	/** @param time 라운드 시작 후 초 */
 	public void step(double time) {
 		moveHumans();
-		checkEscape();
 		pickupItems();
 		grid.rebuild(zombies);
 		fire(time);
-		if (!exitOpen && time >= Rules.EXIT_OPEN_AT) {
-			exitOpen = true;
-			emit(GameEvent.exitOpened(exitIndex));
-			waves.startRush(time);
-		}
-		waves.update(time, this);
+		director.update(time, this);
 		grid.rebuild(zombies);
 		steering.prepare(this);
 		moveZombies(time);
@@ -559,10 +565,12 @@ public final class World {
 		moveSpits(time);
 		if (time >= Rules.SPAWN_PROTECTION_SECONDS) {
 			attackHumans(time);
+			burnInAcid(time);
 		}
 		updateRevives(time);
-		zombies.removeIf(z -> z.dead); // 부머 자폭 등으로 이번 틱에 죽은 좀비
+		zombies.removeIf(z -> z.dead);
 		items.removeIf(it -> time >= it.expiresAt);
+		acids.removeIf(a -> time >= a.expiresAt);
 		recordHistory(time);
 	}
 
@@ -628,14 +636,12 @@ public final class World {
 	/**
 	 * 총과 상관없이 같은 속도로 움직인다. 바리케이드에도 막힌다. 한 틱의 순서는 규칙서 3장 그대로다(화면의 예측과 같아야 한다):
 	 * 점프 → 수평 이동(이동 전 상태로 막힌 칸을 정한다) → 수직(바닥에 붙거나 떨어진다).
+	 * 좀비 폭탄에 맞아 밀리는 중이면(kvx, kvy) 걷기 다음에 밀림을 더한다. 밀림은 서버만 계산하므로 화면은 서버 보정으로 따라간다.
 	 * 쓰러진 사람은 움직이지 않지만 공중에서 쓰러졌으면 바닥까지는 떨어진다.
 	 */
 	private void moveHumans() {
 		double step = Rules.PLAYER_SPEED * Rules.DT;
 		for (Human h : humans.values()) {
-			if (h.escaped) {
-				continue;
-			}
 			if (h.isTargetable()) {
 				if (h.jump) {
 					startJump(h);
@@ -645,6 +651,21 @@ public final class World {
 					h.x = p[0];
 					h.y = p[1];
 				}
+				if (h.kvx != 0 || h.kvy != 0) {
+					double[] p = TileCollider.move(mover.of(h), h.x, h.y, Rules.PLAYER_RADIUS, h.kvx * Rules.DT,
+							h.kvy * Rules.DT);
+					h.x = p[0];
+					h.y = p[1];
+					h.kvx *= Rules.KNOCKBACK_DECAY;
+					h.kvy *= Rules.KNOCKBACK_DECAY;
+					if (Math.hypot(h.kvx, h.kvy) < 0.05) {
+						h.kvx = 0;
+						h.kvy = 0;
+					}
+				}
+			} else {
+				h.kvx = 0;
+				h.kvy = 0;
 			}
 			settle(h, Rules.PLAYER_RADIUS);
 		}
@@ -743,23 +764,6 @@ public final class World {
 		return best == Double.NEGATIVE_INFINITY ? map.floorAt(x, y) : best;
 	}
 
-	/** 셔터가 열린 뒤 이번 판의 탈출구 타일에 발이 닿으면 탈출. 맵에서 빠지고 더는 공격받지 않는다. */
-	private void checkEscape() {
-		if (!exitOpen) {
-			return;
-		}
-		GameMap.ExitZone zone = exitZone();
-		for (Human h : humans.values()) {
-			if (h.isTargetable() && zone.contains((int) Math.floor(h.x), (int) Math.floor(h.y))) {
-				h.escaped = true;
-				h.mx = 0;
-				h.my = 0;
-				h.fire = false;
-				emit(GameEvent.escaped(h.playerId));
-			}
-		}
-	}
-
 	// ---------------------------------------------------------------- 아이템
 
 	/** 아이템 가까이 가면 줍는다. 쓸모없는 아이템(체력이 가득할 때 구급상자 등)은 남겨 둔다(동료가 주울 수 있게). */
@@ -805,7 +809,7 @@ public final class World {
 				if (h.hp >= Rules.PLAYER_HP) {
 					return false;
 				}
-				h.hp++;
+				h.hp = Math.min(Rules.PLAYER_HP, h.hp + Rules.MEDKIT_HEAL);
 				return true;
 			}
 			case AMMO -> {
@@ -968,7 +972,7 @@ public final class World {
 				if (k > 0 || gun.blastHalf() > 0) {
 					emit(GameEvent.hit(hit.id));
 				}
-				hit.hp -= gun.damage();
+				hit.takeDamage(gun.damage(), time); // 방어 중인 탱커는 덜 깎인다
 				double kv = Rules.knockbackSpeed(gun.knockback()) * hit.type.knockbackTaken();
 				double kx = dx;
 				double ky = dy;
@@ -990,7 +994,7 @@ public final class World {
 					emit(GameEvent.killed(h.playerId, hit.id, hit.type));
 					maybeDrop(hit, h, time);
 					if (hit.type == ZombieType.BOOMER) {
-						explode(hit, time); // 쏴서 쓰러뜨려도 터진다. 가까이서 쏘면 휘말린다.
+						leaveAcid(hit, time); // 쓰러진 자리에 산성액
 					}
 				}
 			}
@@ -1187,7 +1191,7 @@ public final class World {
 			mx /= len;
 			my /= len;
 		}
-		double speed = z.speed * (time < z.boostUntil ? SCREAM_BOOST : 1);
+		double speed = z.speed * (time < z.sprintUntil ? SPRINT_FACTOR : 1);
 		double step = speed * Rules.DT;
 		double[] p = TileCollider.move(mover.of(z), z.x, z.y, Rules.ZOMBIE_RADIUS, mx * step, my * step);
 		z.x = p[0];
@@ -1229,14 +1233,37 @@ public final class World {
 	}
 
 	/**
-	 * 특수좀비 능력. 이번 틱에 걷지 않아야 하면 true.
-	 * - 스피터: 6타일 안에 사람이 보이면 멈춰 서서 2.5초마다 침을 뱉는다.
-	 * - 비명 좀비: 8타일 안에 사람이 보이면 8초마다 비명. 주변 7타일 좀비가 3초 동안 1.5배 빨라진다(걷기는 계속).
-	 * - 돌격 좀비: 6타일 안에 사람이 보이면 0.7초 움츠렸다가 0.8초 동안 직선으로 돌진. 벽에 부딪히면 1.5초 기절.
+	 * 특수좀비 능력(규칙서 docs/survival-spec.md 3장). 이번 틱에 걷지 않아야 하면 true.
+	 * - 러너: 6초마다 2.5초 동안 1.8배 빠르게 달린다(걷기는 계속, moveZombie가 속도를 곱한다).
+	 * - 탱커: 10초마다 4초 동안 받는 피해가 0.4배(Zombie.takeDamage).
+	 * - 스피터: 6타일 안에 사람이 보이면 멈춰 서서 2.5초마다 좀비 폭탄을 쏜다.
+	 * - 비명 좀비: 8타일 안에 사람이 보이면 0.8초 동안 멈춰 소리친다(12초마다). 9타일 안의 사람은 5~7초 동안 소리가 막힌다(deaf).
+	 * - 돌격 좀비: 10타일 안에 사람이 보이면 3초 동안 움츠렸다가 바라보던 방향으로 돌진한다(charge).
 	 * "보인다" = 두 점 사이에 고정 벽이 없고(바리케이드 너머는 보인다), 좀비 눈에서 사람 가슴까지가 바닥(2층 턱)에 가리지 않는다.
+	 * actionAt이 0이면 이 좀비의 첫 틱이다(러너·탱커는 이때 첫 능력 시각을 정한다).
 	 */
 	private boolean useAbility(Zombie z, double time) {
 		switch (z.type) {
+			case RUNNER -> {
+				if (z.actionAt == 0) {
+					z.actionAt = time + SPRINT_FIRST;
+				}
+				if (time >= z.actionAt) {
+					z.sprintUntil = time + SPRINT_SECONDS;
+					z.actionAt = time + SPRINT_EVERY;
+				}
+				return false;
+			}
+			case TANK -> {
+				if (z.actionAt == 0) {
+					z.actionAt = time + GUARD_EVERY;
+				}
+				if (time >= z.actionAt) {
+					z.guardUntil = time + GUARD_SECONDS;
+					z.actionAt = time + GUARD_EVERY;
+				}
+				return false;
+			}
 			case SPITTER -> {
 				Human t = nearestTargetableHuman(z.x, z.y);
 				if (t == null || Math.hypot(t.x - z.x, t.y - z.y) > SPIT_SIGHT || !sees(z, t)) {
@@ -1252,20 +1279,26 @@ public final class World {
 				return true;
 			}
 			case SCREAMER -> {
+				if (time < z.shoutUntil) {
+					return true; // 소리치는 동안은 멈춰 선다
+				}
 				if (time < z.actionAt) {
 					return false;
 				}
 				Human t = nearestTargetableHuman(z.x, z.y);
-				if (t != null && Math.hypot(t.x - z.x, t.y - z.y) <= SCREAM_SIGHT && sees(z, t)) {
-					for (Zombie o : zombies) {
-						if (o != z && !o.dead && Math.hypot(o.x - z.x, o.y - z.y) <= SCREAM_RADIUS) {
-							o.boostUntil = time + SCREAM_BOOST_SECONDS;
-						}
-					}
-					z.actionAt = time + SCREAM_COOLDOWN;
-					emit(GameEvent.scream(z.id, round2(z.x), round2(z.y)));
+				if (t == null || Math.hypot(t.x - z.x, t.y - z.y) > SCREAM_SIGHT || !sees(z, t)) {
+					return false;
 				}
-				return false;
+				z.shoutUntil = time + SHOUT_SECONDS;
+				z.actionAt = time + SCREAM_COOLDOWN;
+				emit(GameEvent.scream(z.id, round2(z.x), round2(z.y)));
+				for (Human h : humans.values()) {
+					if (h.isTargetable() && Math.hypot(h.x - z.x, h.y - z.y) <= DEAF_RADIUS) {
+						double sec = DEAF_MIN + random.nextDouble() * (DEAF_MAX - DEAF_MIN);
+						emit(GameEvent.deaf(h.playerId, Math.round(sec * 10) / 10.0));
+					}
+				}
+				return true;
 			}
 			case CHARGER -> {
 				return charge(z, time);
@@ -1276,9 +1309,22 @@ public final class World {
 		}
 	}
 
+	/**
+	 * 돌격 좀비: 보이는 사람이 있으면 움츠리기 시작한다(CHARGE_WINDUP). 움츠리는 동안은 그 사람 쪽을 계속 바라보고,
+	 * 움츠림이 끝나는 순간 바라보던 방향으로 고정해 CHARGE_SPEED로 최대 CHARGE_SECONDS 동안 돌진한다.
+	 * 돌진 중에 사람에게 닿으면 그 사람은 바로 쓰러진다(attackHumans). 벽에 부딪히면 잠깐 기절한다.
+	 */
 	private boolean charge(Zombie z, double time) {
 		if (z.mode == Zombie.MODE_WINDUP) {
-			if (time >= z.modeUntil) {
+			Human t = nearestTargetableHuman(z.x, z.y);
+			if (t != null && sees(z, t)) {
+				double d = Math.hypot(t.x - z.x, t.y - z.y);
+				if (d > 1e-6) {
+					z.cdx = (t.x - z.x) / d;
+					z.cdy = (t.y - z.y) / d;
+				}
+			}
+			if (time >= z.modeUntil - 1e-9) {
 				z.mode = Zombie.MODE_CHARGE;
 				z.modeUntil = time + CHARGE_SECONDS;
 			}
@@ -1300,7 +1346,7 @@ public final class World {
 				z.mode = Zombie.MODE_NORMAL;
 				z.stunUntil = time + CHARGE_WALL_STUN;
 				z.actionAt = time + CHARGE_COOLDOWN;
-			} else if (time >= z.modeUntil) {
+			} else if (time >= z.modeUntil - 1e-9) {
 				z.mode = Zombie.MODE_NORMAL;
 				z.actionAt = time + CHARGE_COOLDOWN;
 			}
@@ -1317,7 +1363,6 @@ public final class World {
 		if (d > CHARGE_SIGHT || d < 1e-6 || !sees(z, t)) {
 			return false;
 		}
-		// 움츠리기 시작할 때 방향을 정한다. 그동안 옆으로 비키면 피할 수 있다.
 		z.mode = Zombie.MODE_WINDUP;
 		z.modeUntil = time + CHARGE_WINDUP;
 		z.cdx = (t.x - z.x) / d;
@@ -1355,8 +1400,9 @@ public final class World {
 	}
 
 	/**
-	 * 침 이동: 한 틱을 두 번에 나눠 움직여(0.175타일씩) 사람을 건너뛰지 않게 한다.
-	 * 침은 뱉은 높이에서 목표의 가슴 높이로 직선으로 날아가고(Spit.height), 바닥보다 낮아지면 사라진다. 사람의 몸 높이를 지날 때만 맞는다.
+	 * 좀비 폭탄 이동: 한 틱을 두 번에 나눠 움직여 사람을 건너뛰지 않게 한다.
+	 * 폭탄은 쏜 높이에서 목표의 가슴 높이로 직선으로 날아가고(Spit.height), 바닥보다 낮아지면 사라진다. 사람의 몸 높이를 지날 때만 맞는다.
+	 * 맞으면 체력 BOMB_DAMAGE가 닳고 날아온 방향으로 BOMB_PUSH타일 밀린다. 좀비에게 맞은 뒤의 무적과는 따로, 0.3초 안에 연달아 맞지 않는다.
 	 */
 	private void moveSpits(double time) {
 		Iterator<Spit> it = spits.iterator();
@@ -1377,8 +1423,16 @@ public final class World {
 				for (Human h : humans.values()) {
 					if (h.isTargetable() && Math.hypot(h.x - s.x, h.y - s.y) <= Spit.HIT_RADIUS
 							&& sh >= h.z - 0.2 && sh <= h.z + 1.9) {
-						if (time >= h.hurtUntil && time >= Rules.SPAWN_PROTECTION_SECONDS) {
-							damage(h, 1, s.zombieId, time);
+						if (time >= h.bombUntil && time >= Rules.SPAWN_PROTECTION_SECONDS) {
+							h.bombUntil = time + Rules.BOMB_HIT_COOLDOWN;
+							emit(GameEvent.bomb(h.playerId, s.zombieId, round2(s.x), round2(s.y)));
+							double kv = Rules.knockbackSpeed(Rules.BOMB_PUSH);
+							double vl = Math.hypot(s.vx, s.vy);
+							if (vl > 1e-9) {
+								h.kvx += s.vx / vl * kv;
+								h.kvy += s.vy / vl * kv;
+							}
+							damage(h, Rules.BOMB_DAMAGE, s.zombieId, time, false);
 						}
 						gone = true;
 						break;
@@ -1394,46 +1448,68 @@ public final class World {
 	// ---------------------------------------------------------------- 피해·소생
 
 	/**
-	 * 좀비 공격: 인간(최대 8명)마다 주변 3×3 칸의 좀비만 본다. 원 두 개가 겹치면 그 좀비의 피해만큼 체력 감소
-	 * (일반 1, 탱커 2, 돌진 중인 돌격 좀비 2). 맞은 뒤 1초는 다시 맞지 않는다(겹친 채로 순식간에 여러 번 맞지 않게).
-	 * 부머는 닿는 순간 자폭해서 반경 안의 모두에게 피해를 준다.
+	 * 좀비 공격: 인간(최대 8명)마다 주변 3×3 칸의 좀비만 본다. 원 두 개가 겹치면 체력 Rules.ZOMBIE_DAMAGE(33) 감소.
+	 * 맞은 뒤 1초는 다시 맞지 않는다(겹친 채로 순식간에 여러 번 맞지 않게).
+	 * 돌진 중인 돌격 좀비에 닿으면 무적 시간과 상관없이 바로 쓰러진다(소생 직후 2초만 버틴다).
 	 */
 	private void attackHumans(double time) {
 		double contact = Rules.PLAYER_RADIUS + Rules.ZOMBIE_RADIUS;
 		for (Human h : humans.values()) {
-			if (!h.isTargetable() || time < h.hurtUntil) {
+			if (!h.isTargetable()) {
 				continue;
 			}
-			Zombie attacker = touchingZombie(h, contact);
-			if (attacker == null) {
+			Zombie charger = touchingZombie(h, contact, true);
+			if (charger != null && time >= h.safeUntil) {
+				damage(h, h.hp, charger.id, time, true);
 				continue;
 			}
-			if (attacker.type == ZombieType.BOOMER) {
-				attacker.dead = true;
-				explode(attacker, time);
-			} else {
-				int amount = attacker.mode == Zombie.MODE_CHARGE ? CHARGE_DAMAGE : attacker.type.damage();
-				damage(h, amount, attacker.id, time);
+			if (time < h.hurtUntil) {
+				continue;
+			}
+			Zombie attacker = touchingZombie(h, contact, false);
+			if (attacker != null) {
+				damage(h, Rules.ZOMBIE_DAMAGE, attacker.id, time, true);
 			}
 		}
 	}
 
-	/** 부머 폭발: 반경 안의 살아 있는 인간에게 1 피해(맞은 뒤 무적 시간 중이면 무시). 높이가 다른 사람(난간 위·아래)은 맞지 않는다. */
-	private void explode(Zombie boomer, double time) {
-		emit(GameEvent.exploded(boomer.id, round2(boomer.x), round2(boomer.y)));
+	/** 부머가 쓰러진 자리에 산성액을 남긴다 */
+	private void leaveAcid(Zombie boomer, double time) {
+		acids.add(new Acid(boomer.x, boomer.y, boomer.z, time + Rules.ACID_SECONDS));
+		emit(GameEvent.acid(round2(boomer.x), round2(boomer.y)));
+	}
+
+	/**
+	 * 산성액 피해: 웅덩이 안에 서 있으면 들어선 순간 ACID_DAMAGE, 그 뒤 ACID_INTERVAL마다 다시.
+	 * 나갔다 바로 들어와도 간격은 그대로 지킨다(acidNextAt을 되돌리지 않는다). 좀비에게 맞은 뒤의 무적과는 따로다.
+	 */
+	private void burnInAcid(double time) {
+		if (acids.isEmpty()) {
+			return;
+		}
 		for (Human h : humans.values()) {
-			if (h.isTargetable() && time >= h.hurtUntil && time >= Rules.SPAWN_PROTECTION_SECONDS
-					&& Math.hypot(h.x - boomer.x, h.y - boomer.y) <= ZombieType.BOOMER_RADIUS
-					&& Math.abs(h.z - boomer.z) <= Rules.REACH_HEIGHT) {
-				damage(h, 1, boomer.id, time);
+			if (!h.isTargetable() || time < h.acidNextAt - 1e-9) {
+				continue;
+			}
+			for (Acid a : acids) {
+				if (time < a.expiresAt && a.covers(h)) {
+					h.acidNextAt = time + Rules.ACID_INTERVAL;
+					damage(h, Rules.ACID_DAMAGE, null, time, false);
+					break;
+				}
 			}
 		}
 	}
 
-	/** 체력이 0이 되면 쓰러진다. 주운 총·바리케이드를 잃고, 동료가 곁에 와서 살려 줄 때까지 그 자리에 남는다. */
-	private void damage(Human h, int amount, int zombieId, double time) {
+	/**
+	 * 체력이 0이 되면 쓰러진다. 주운 총·바리케이드를 잃고, 동료가 곁에 와서 살려 줄 때까지 그 자리에 남는다.
+	 * byZombie: 좀비에게 직접 맞았으면 true(그 뒤 1초 동안 좀비에게 다시 맞지 않는다). 폭탄·산성액은 false.
+	 */
+	private void damage(Human h, int amount, Integer zombieId, double time, boolean byZombie) {
 		h.hp = Math.max(0, h.hp - amount);
-		h.hurtUntil = time + Rules.HURT_INVULNERABLE_SECONDS;
+		if (byZombie) {
+			h.hurtUntil = time + Rules.HURT_INVULNERABLE_SECONDS;
+		}
 		emit(GameEvent.hurt(h.playerId, h.hp));
 		if (h.hp <= 0) {
 			h.dead = true;
@@ -1453,7 +1529,7 @@ public final class World {
 	 */
 	private void updateRevives(double time) {
 		for (Human h : humans.values()) {
-			if (!h.dead || h.escaped) {
+			if (!h.dead) {
 				continue;
 			}
 			Human helper = null;
@@ -1473,6 +1549,7 @@ public final class World {
 				h.dead = false;
 				h.hp = Rules.REVIVE_HP;
 				h.hurtUntil = time + Rules.REVIVE_INVULNERABLE_SECONDS;
+				h.safeUntil = h.hurtUntil;
 				h.reviveProgress = 0;
 				h.mx = 0;
 				h.my = 0;
@@ -1482,13 +1559,17 @@ public final class World {
 		}
 	}
 
-	private Zombie touchingZombie(Human h, double contact) {
+	/** 사람 h에게 닿은 좀비. chargingOnly면 돌진 중인 돌격 좀비만 본다 */
+	private Zombie touchingZombie(Human h, double contact, boolean chargingOnly) {
 		int cx = (int) Math.floor(h.x);
 		int cy = (int) Math.floor(h.y);
 		for (int gy = cy - 1; gy <= cy + 1; gy++) {
 			for (int gx = cx - 1; gx <= cx + 1; gx++) {
 				for (int j = grid.first(gx, gy); j != SpatialGrid.NONE; j = grid.next(j)) {
 					Zombie z = zombies.get(j);
+					if (chargingOnly && z.mode != Zombie.MODE_CHARGE) {
+						continue;
+					}
 					if (!z.dead && Math.hypot(h.x - z.x, h.y - z.y) < contact
 							&& Math.abs(h.z - z.z) <= Rules.REACH_HEIGHT) {
 						return z; // 높이가 다르면(난간 위·아래) 겹쳐 보여도 공격하지 못한다

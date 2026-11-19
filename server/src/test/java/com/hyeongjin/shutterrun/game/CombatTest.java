@@ -10,7 +10,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.Test;
 
-/** 총·넉백·처치·탈출 셔터 */
+/** 총·넉백·처치·특수좀비(규칙서 docs/survival-spec.md) */
 class CombatTest {
 
 	/** 긴 복도: 인간(2,2)이 오른쪽을 보고 쏜다. (6,1)~(6,3)에는 벽이 없고, E는 오른쪽 끝 */
@@ -21,7 +21,7 @@ class CombatTest {
 			"#..................#",
 			"####################")));
 
-	/** 보호 시간·웨이브와 겹치지 않는 시각(첫 웨이브 5초 전) */
+	/** 시작 보호 시간이 지났고, 좀비가 나오기 시작하기(40초) 전인 시각 */
 	private static final double T = 3.5;
 
 	private World worldWithShooter(Gun gun) {
@@ -34,7 +34,7 @@ class CombatTest {
 	}
 
 	@ParameterizedTest(name = "{0}은 {1}발에 좀비를 죽인다")
-	@CsvSource({ "PISTOL, 3", "SMG, 2", "RIFLE, 1", "MINIGUN, 2", "BAZOOKA, 1" })
+	@CsvSource({ "PISTOL, 7", "SMG, 5", "RIFLE, 3", "MINIGUN, 5", "BAZOOKA, 2" })
 	void 총마다_좀비를_죽이는_데_필요한_발수가_다르다(Gun gun, int shots) {
 		World w = worldWithShooter(gun);
 		// 가까이 둔다: 탄이 퍼지는 총이 있어도 빗나가지 않는 거리(발수만 확인)
@@ -57,9 +57,9 @@ class CombatTest {
 	@Test
 	void 소총은_줄지어_선_좀비를_세_마리까지_관통한다() {
 		World w = worldWithShooter(Gun.RIFLE);
-		Zombie a = w.placeZombie(4.5, 2.5, 0);
-		Zombie b = w.placeZombie(7.5, 2.5, 0);
-		Zombie c = w.placeZombie(10.5, 2.5, 0);
+		Zombie a = w.placeZombie(4.5, 2.5, 0, ZombieType.NORMAL, 1); // 한 발에 쓰러지는 좀비
+		Zombie b = w.placeZombie(7.5, 2.5, 0, ZombieType.NORMAL, 1);
+		Zombie c = w.placeZombie(10.5, 2.5, 0, ZombieType.NORMAL, 1);
 
 		w.step(T);
 
@@ -73,9 +73,9 @@ class CombatTest {
 	@Test
 	void 소총_탄은_두_번_뚫고_세_번째_좀비에서_멈춘다() {
 		World w = worldWithShooter(Gun.RIFLE);
-		Zombie a = w.placeZombie(4.5, 2.5, 0);
-		Zombie b = w.placeZombie(7.5, 2.5, 0);
-		Zombie c = w.placeZombie(10.5, 2.5, 0);
+		Zombie a = w.placeZombie(4.5, 2.5, 0, ZombieType.NORMAL, 1); // 한 발에 쓰러지는 좀비
+		Zombie b = w.placeZombie(7.5, 2.5, 0, ZombieType.NORMAL, 1);
+		Zombie c = w.placeZombie(10.5, 2.5, 0, ZombieType.NORMAL, 1);
 		Zombie d = w.placeZombie(13.5, 2.5, 0); // 네 번째: 맞지 않는다
 
 		w.step(T);
@@ -176,13 +176,14 @@ class CombatTest {
 		GameEvent shot = w.drainEvents().stream().filter(e -> e.kind().equals("shot")).findFirst().orElseThrow();
 		assertThat(shot.zombie()).isNull();
 		assertThat(shot.x2()).isLessThan(6.0); // 탄은 벽 앞에서 멈춘다
-		assertThat(z.hp()).isEqualTo(Rules.ZOMBIE_HP);
+		assertThat(z.hp()).isEqualTo(ZombieType.NORMAL.hp());
 	}
 
 	@Test
 	void 처치하면_killed_이벤트에_쏜_사람이_들어간다() {
 		World w = worldWithShooter(Gun.RIFLE);
 		Zombie z = w.placeZombie(6.5, 2.5, 0);
+		z.hp = Gun.RIFLE.damage(); // 한 발 남음
 
 		w.step(T);
 
@@ -299,62 +300,32 @@ class CombatTest {
 
 	// ---------------------------------------------------------------- 난이도
 
-	@ParameterizedTest(name = "{0}: 첫 웨이브 시각과 크기")
-	@CsvSource({ "NORMAL", "HARD", "VERY_HARD" })
-	void 난이도마다_첫_웨이브_시각과_크기가_다르다(Difficulty d) {
+	@ParameterizedTest(name = "{0}: 좀비 체력 × {1}")
+	@CsvSource({ "NORMAL, 1.0", "HARD, 1.3", "VERY_HARD, 1.6" })
+	void 어려울수록_좀비_체력이_많다(Difficulty d, double factor) {
 		World w = new World(HALL, new Random(1));
-		w.spawn(1);
 		w.setDifficulty(d);
-
-		w.step(d.firstWaveAt() - Rules.DT);
-		assertThat(w.drainEvents()).noneMatch(e -> e.kind().equals("wave"));
-
-		w.step(d.firstWaveAt());
-		GameEvent wave = w.drainEvents().stream().filter(e -> e.kind().equals("wave")).findFirst().orElseThrow();
-		assertThat(wave.count()).isEqualTo(d.perWave()); // 혼자: 1웨이브 = 증가량 × 1
-	}
-
-	@ParameterizedTest(name = "{0}: 웨이브 k의 크기 = 증가량 × k × 인원")
-	@CsvSource({ "NORMAL, 3", "HARD, 4", "VERY_HARD, 5" })
-	void 웨이브_크기는_난이도_증가량_곱하기_웨이브_곱하기_인원이다(Difficulty d, int perWave) {
-		assertThat(d.perWave()).isEqualTo(perWave);
-		assertThat(Rules.waveSize(1, d.perWave(), 1)).isEqualTo(perWave);
-		assertThat(Rules.waveSize(3, d.perWave(), 1)).isEqualTo(perWave * 3);
-		assertThat(Rules.waveSize(3, d.perWave(), 4)).isEqualTo(perWave * 3 * 4); // 멀티 = 싱글 × 인원
-	}
-
-	@ParameterizedTest(name = "{0}: 일반 {1}마리마다 특수좀비 1마리")
-	@CsvSource({ "NORMAL, 6", "HARD, 5", "VERY_HARD, 4" })
-	void 특수좀비는_난이도별_비율로_섞인다(Difficulty d, int every) {
-		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
-		World w = new World(warehouse, new Random(3));
-		w.spawn(1);
-		w.setDifficulty(d);
-		int normal = 0;
-		int special = 0;
-		int seen = 0;
-		for (double t = 0; t < 200; t += Rules.DT) {
-			w.step(t);
-			for (Zombie z : w.zombies()) {
-				if (z.id() > seen && w.wave() >= 2) {
-					if (z.type() == ZombieType.NORMAL) {
-						normal++;
-					} else {
-						special++;
-					}
-				}
-			}
-			seen = w.zombies().stream().mapToInt(Zombie::id).max().orElse(seen);
-			w.zombies().clear(); // 나온 것만 센다
+		assertThat(d.hpFactor()).isEqualTo(factor);
+		for (ZombieType type : ZombieType.values()) {
+			Zombie z = w.placeZombie(10.5, 2.5, 0, type);
+			assertThat(z.hp()).isEqualTo((int) Math.round(type.hp() * factor));
 		}
-		assertThat(special).isPositive();
-		assertThat((double) normal / special).isCloseTo(every, org.assertj.core.data.Offset.offset(0.5));
+		assertThat(Difficulty.HARD.zombieHp(ZombieType.TANK)).isEqualTo(117);
+		assertThat(Difficulty.VERY_HARD.zombieHp(ZombieType.TANK)).isEqualTo(144);
+		assertThat(Difficulty.VERY_HARD.zombieHp(ZombieType.NORMAL)).isEqualTo(22);
 	}
 
 	@Test
-	void 어려울수록_웨이브가_자주_나온다() {
-		assertThat(Difficulty.HARD.waveInterval()).isLessThan(Difficulty.NORMAL.waveInterval());
-		assertThat(Difficulty.VERY_HARD.waveInterval()).isLessThan(Difficulty.HARD.waveInterval());
+	void 좀비_체력은_러너_스피터_비명_일반_부머_돌격_탱커_순이고_원피스는_일반과_같다() {
+		assertThat(ZombieType.RUNNER.hp()).isLessThan(ZombieType.SPITTER.hp());
+		assertThat(ZombieType.SPITTER.hp()).isLessThan(ZombieType.SCREAMER.hp());
+		assertThat(ZombieType.SCREAMER.hp()).isLessThan(ZombieType.NORMAL.hp());
+		assertThat(ZombieType.NORMAL.hp()).isLessThan(ZombieType.BOOMER.hp());
+		assertThat(ZombieType.BOOMER.hp()).isLessThan(ZombieType.CHARGER.hp());
+		assertThat(ZombieType.CHARGER.hp()).isLessThan(ZombieType.TANK.hp());
+		assertThat(ZombieType.ONEPIECE.hp()).isEqualTo(ZombieType.NORMAL.hp());
+		assertThat(ZombieType.values()).hasSize(8);
+		assertThat(ZombieType.ONEPIECE.ordinal()).isEqualTo(7); // 스냅숏 type 7 = 그림 번호 8
 	}
 
 	@ParameterizedTest(name = "{0}: 좀비는 화면 밖 무작위 위치에서 나온다")
@@ -365,10 +336,10 @@ class CombatTest {
 		Human h = w.spawn(1);
 		w.setDifficulty(d);
 
-		// 새로 생긴 좀비를 생긴 틱에 바로 본다. 사람은 제자리에 있다.
+		// 새로 생긴 좀비를 생긴 틱에 바로 본다. 사람은 제자리에 있다. 나온 좀비는 바로 지워 다시 나오게 한다(부활 10초).
 		int seen = 0;
 		java.util.Set<String> tiles = new java.util.HashSet<>();
-		for (double t = 0; t <= d.firstWaveAt() + d.waveInterval() + Rules.WAVE_SPAWN_SECONDS; t += Rules.DT) {
+		for (double t = Rules.PREP_SECONDS; t <= Rules.PREP_SECONDS + 60; t += Rules.DT) {
 			w.step(t);
 			for (Zombie z : w.zombies()) {
 				if (z.id() <= seen) {
@@ -392,7 +363,7 @@ class CombatTest {
 	// ---------------------------------------------------------------- 특수좀비
 
 	@Test
-	void 탱커는_소총_4발을_버티고_넉백을_4분의_1만_받는다() {
+	void 탱커는_소총_15발에_쓰러지고_넉백을_4분의_1만_받는다() {
 		World w = worldWithShooter(Gun.RIFLE);
 		Zombie tank = w.placeZombie(6.5, 2.5, 0, ZombieType.TANK);
 
@@ -405,137 +376,142 @@ class CombatTest {
 		pushed = tank.x() - 6.5;
 		assertThat(tank.hp()).isEqualTo(ZombieType.TANK.hp() - Gun.RIFLE.damage());
 		assertThat(pushed).isLessThan(Gun.RIFLE.knockback() * 0.3);
-		assertThat(ZombieType.TANK.hp() / Gun.RIFLE.damage()).isEqualTo(4);
+
+		// 방어하지 않을 때: 소총(피해 6) 15발
+		Zombie plain = new Zombie(900, ZombieType.TANK, 0, 0, 0);
+		int shots = 0;
+		while (plain.hp() > 0) {
+			plain.takeDamage(Gun.RIFLE.damage(), T);
+			shots++;
+		}
+		assertThat(shots).isEqualTo(15);
 	}
 
 	@Test
-	void 탱커에게_닿으면_체력_2칸을_잃는다() {
+	void 방어_중인_탱커는_피해를_0_4배만_받아_소총이_더_많이_든다() {
+		World w = worldWithShooter(Gun.RIFLE);
+		Zombie tank = w.placeZombie(6.5, 2.5, 0, ZombieType.TANK);
+		tank.guardUntil = 1000; // 계속 방어
+
+		w.step(T);
+		assertThat(tank.flags(T) & 8).isEqualTo(8);
+		assertThat(tank.hp()).isEqualTo(ZombieType.TANK.hp() - 2); // 6 × 0.4 = 2.4 → 2 (0.4는 모아 둔다)
+
+		Zombie guarded = new Zombie(901, ZombieType.TANK, 0, 0, 0);
+		guarded.guardUntil = 1000;
+		int shots = 0;
+		while (guarded.hp() > 0) {
+			guarded.takeDamage(Gun.RIFLE.damage(), T);
+			shots++;
+		}
+		assertThat(shots).isEqualTo(38); // 90 / 2.4 = 37.5 → 38발
+		assertThat(shots).isGreaterThan(15);
+	}
+
+	@Test
+	void 탱커는_10초마다_4초_동안_방어한다() {
+		World w = new World(HALL, new Random(1));
+		w.spawn(1);
+		Zombie tank = w.placeZombie(15.5, 2.5, 0, ZombieType.TANK);
+		boolean guardedEarly = false;
+		boolean guardedLater = false;
+		boolean guardedAfter = false;
+		for (double t = T; t < T + 16; t += Rules.DT) {
+			w.step(t);
+			boolean g = (tank.flags(t) & 8) != 0;
+			if (t < T + 9.9) {
+				guardedEarly |= g;
+			} else if (t > T + 10.1 && t < T + 13.9) {
+				guardedLater |= g;
+			} else if (t > T + 14.2) {
+				guardedAfter |= g;
+			}
+		}
+		assertThat(guardedEarly).isFalse();
+		assertThat(guardedLater).isTrue();
+		assertThat(guardedAfter).isFalse();
+	}
+
+	@Test
+	void 좀비에게_닿으면_체력_33을_잃고_1초는_다시_맞지_않는다() {
 		World w = new World(HALL, new Random(1));
 		Human h = w.spawn(1);
 		w.placeZombie(h.x(), h.y(), 0, ZombieType.TANK);
 
 		w.step(T);
-
-		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 2);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 33);
+		w.step(T + 0.5);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 33);
+		w.step(T + 1.0);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 66);
 	}
 
 	@Test
-	void 부머는_닿으면_자폭해서_반경_안의_모두에게_피해를_주고_사라진다() {
+	void 부머는_닿아도_자폭하지_않고_쓰러진_자리에_산성액을_남긴다() {
 		World w = new World(HALL, new Random(1));
-		Human a = w.spawn(1);
-		Human b = w.spawn(2);
-		b.x = a.x + 1.5; // 반경 2타일 안
-		b.y = a.y;
-		Zombie boomer = w.placeZombie(a.x(), a.y(), 0, ZombieType.BOOMER);
-
+		Human h = w.spawn(1);
+		Zombie touching = w.placeZombie(h.x(), h.y(), 0, ZombieType.BOOMER);
 		w.step(T);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - Rules.ZOMBIE_DAMAGE); // 닿으면 다른 좀비와 똑같이 33
+		assertThat(w.zombies()).contains(touching);
+		assertThat(w.acids()).isEmpty();
 
-		assertThat(a.hp()).isEqualTo(Rules.PLAYER_HP - 1);
-		assertThat(b.hp()).isEqualTo(Rules.PLAYER_HP - 1);
-		assertThat(w.zombies()).doesNotContain(boomer);
-		assertThat(w.drainEvents()).anyMatch(e -> e.kind().equals("exploded"));
+		World w2 = worldWithShooter(Gun.RIFLE);
+		Human shooter = w2.human(1);
+		Zombie boomer = w2.placeZombie(7.5, 2.5, 0, ZombieType.BOOMER);
+		boomer.hp = Gun.RIFLE.damage();
+
+		w2.step(T);
+
+		List<GameEvent> events = w2.drainEvents();
+		assertThat(events).contains(GameEvent.killed(1, boomer.id(), ZombieType.BOOMER));
+		assertThat(events).contains(GameEvent.acid(7.5, 2.5));
+		assertThat(w2.acids()).hasSize(1);
+		assertThat(w2.acids().get(0).remaining(T)).isEqualTo(Rules.ACID_SECONDS);
+		assertThat(shooter.hp()).isEqualTo(Rules.PLAYER_HP);
 	}
 
 	@Test
-	void 부머를_멀리서_쏴서_쓰러뜨리면_터지지만_쏜_사람은_다치지_않고_보상을_받는다() {
-		World w = worldWithShooter(Gun.RIFLE);
-		Human h = w.human(1);
-		Zombie boomer = w.placeZombie(7.5, 2.5, 0, ZombieType.BOOMER);
+	void 산성액을_밟으면_들어선_순간과_1초마다_체력_10이_닳고_8초_뒤_사라진다() {
+		World w = new World(HALL, new Random(1));
+		Human h = w.spawn(1);
+		w.placeAcid(h.x(), h.y(), T + Rules.ACID_SECONDS);
 
 		w.step(T);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 10);
+		for (int i = 1; i <= 19; i++) {
+			w.step(T + i * Rules.DT);
+		}
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 10); // 아직 1초가 안 됐다
+		w.step(T + 1.0);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 20);
 
-		List<GameEvent> events = w.drainEvents();
-		assertThat(events).contains(GameEvent.killed(1, boomer.id(), ZombieType.BOOMER));
-		assertThat(events).anyMatch(e -> e.kind().equals("exploded"));
+		w.step(T + Rules.ACID_SECONDS);
+		assertThat(w.acids()).isEmpty();
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 20);
+	}
+
+	@Test
+	void 산성액_밖에서는_피해가_없다() {
+		World w = new World(HALL, new Random(1));
+		Human h = w.spawn(1);
+		w.placeAcid(h.x() + Rules.ACID_RADIUS + 0.5, h.y(), 100);
+		w.step(T);
 		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP);
 	}
 
 	@Test
-	void 특수좀비_종류는_등장_웨이브가_된_것_중에서_고른다() {
-		assertThat(ZombieType.pickSpecial(1, 0.0)).isEqualTo(ZombieType.NORMAL); // 1웨이브엔 특수좀비 없음
-		// 2웨이브: 러너(0.12)와 스피터(0.06)만 → 러너 2/3, 스피터 1/3
-		assertThat(ZombieType.pickSpecial(2, 0.0)).isEqualTo(ZombieType.RUNNER);
-		assertThat(ZombieType.pickSpecial(2, 0.7)).isEqualTo(ZombieType.SPITTER);
-		assertThat(ZombieType.pickSpecial(2, 0.999)).isEqualTo(ZombieType.SPITTER);
-		// 4웨이브부터 여섯 종 모두
-		java.util.Set<ZombieType> seen = java.util.EnumSet.noneOf(ZombieType.class);
-		for (int i = 0; i < 100; i++) {
-			seen.add(ZombieType.pickSpecial(4, i / 100.0));
+	void 새_좀비는_비중대로_뽑히고_원피스도_나온다() {
+		java.util.Map<ZombieType, Integer> count = new java.util.EnumMap<>(ZombieType.class);
+		for (int i = 0; i < 1000; i++) {
+			count.merge(ZombieType.pick(i / 1000.0), 1, Integer::sum);
 		}
-		assertThat(seen).hasSize(6).doesNotContain(ZombieType.NORMAL);
-	}
-
-	@Test
-	void 셔터는_2분_30초에_열리고_그_뒤로는_좀비가_점점_많이_나온다() {
-		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
-		World w = new World(warehouse, new Random(3));
-		w.spawn(1);
-
-		w.step(Rules.EXIT_OPEN_AT - Rules.DT);
-		assertThat(w.isExitOpen()).isFalse();
-		w.drainEvents();
-
-		w.step(Rules.EXIT_OPEN_AT);
-		assertThat(w.isExitOpen()).isTrue();
-		assertThat(w.drainEvents()).contains(GameEvent.exitOpened(w.exitIndex()));
-
-		// 열린 직후 20초와 마지막 20초에 새로 나온 좀비 수를 센다(나온 좀비는 바로 지워서 상한에 걸리지 않게)
-		int early = countSpawned(w, Rules.EXIT_OPEN_AT + Rules.DT, Rules.EXIT_OPEN_AT + 20);
-		int late = countSpawned(w, Rules.ROUND_SECONDS - 20, Rules.ROUND_SECONDS);
-		assertThat(early).isPositive();
-		assertThat(late).isGreaterThan(early * 2);
-		assertThat(w.drainEvents()).noneMatch(e -> e.kind().equals("wave")); // 웨이브 알림 대신 연속 출현
-	}
-
-	private static int countSpawned(World w, double from, double to) {
-		int count = 0;
-		for (double t = from; t < to; t += Rules.DT) {
-			w.step(t);
-			count += w.zombies().size();
-			w.zombies().clear();
+		int total = java.util.Arrays.stream(ZombieType.values()).mapToInt(ZombieType::weight).sum();
+		assertThat(total).isEqualTo(100);
+		for (ZombieType t : ZombieType.values()) {
+			assertThat(count.getOrDefault(t, 0)).as(t.name())
+					.isCloseTo(t.weight() * 10, org.assertj.core.data.Offset.offset(2));
 		}
-		return count;
-	}
-
-	@Test
-	void 탈출구는_후보_중_이번_판에_정해진_한_곳만_열린다() {
-		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
-		assertThat(warehouse.exitZones()).hasSize(4);
-		World w = new World(warehouse, new Random(1));
-		Human h = w.spawn(1);
-		w.setExitIndex(0);
-		GameMap.ExitZone other = warehouse.exitZones().get(1);
-		h.x = other.cx();
-		h.y = other.cy();
-
-		w.step(Rules.EXIT_OPEN_AT);
-		assertThat(h.isEscaped()).isFalse(); // 다른 후보 위에 있으면 탈출이 아니다
-
-		GameMap.ExitZone open = warehouse.exitZones().get(0);
-		h.x = open.cx();
-		h.y = open.cy();
-		w.step(Rules.EXIT_OPEN_AT + Rules.DT);
-		assertThat(h.isEscaped()).isTrue();
-	}
-
-	@Test
-	void 셔터가_열린_뒤_탈출_타일에_닿으면_탈출하고_더는_공격받지_않는다() {
-		World w = new World(HALL, new Random(1));
-		Human h = w.spawn(1);
-		h.x = 17.5; // 탈출 타일 (18,2) 바로 왼쪽
-		w.setInput(1, 1, 1, 0, 0, false);
-
-		w.step(Rules.EXIT_OPEN_AT - 1); // 닫혀 있으면 들어가도 탈출 아님
-		for (int i = 0; i < 10; i++) {
-			w.step(Rules.EXIT_OPEN_AT - 1 + i * Rules.DT);
-		}
-		assertThat(h.isEscaped()).isFalse();
-
-		w.step(Rules.EXIT_OPEN_AT);
-		w.step(Rules.EXIT_OPEN_AT + Rules.DT);
-
-		assertThat(h.isEscaped()).isTrue();
-		assertThat(h.isTargetable()).isFalse();
-		assertThat(w.drainEvents()).contains(GameEvent.escaped(1));
+		assertThat(count.get(ZombieType.ONEPIECE)).isPositive();
 	}
 }

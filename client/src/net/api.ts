@@ -14,14 +14,17 @@ export interface CodexZombie {
   code: number;
   label: string;
   description: string;
+  /** 체력(보통 난이도 기준. 어려울수록 배수를 곱한다) */
   hp: number;
-  speed: number;
-  damage: number;
-  knockbackTaken: number;
-  credits: number;
-  firstWave: number;
+  speed?: number;
+  /** 한 번 맞으면 줄어드는 사람 체력(생존 모드 33) */
+  damage?: number;
+  knockbackTaken?: number;
+  credits?: number;
+  /** (예전 웨이브 모드) 처음 나오는 웨이브 */
+  firstWave?: number;
   /** 아이템 드롭 확률 배율 */
-  dropFactor: number;
+  dropFactor?: number;
 }
 
 export interface CodexMap {

@@ -64,9 +64,9 @@ export interface ViewZombie {
   y: number;
   /** 이동 방향(라디안). 스프라이트 회전용. 직전 스냅숏과의 위치 차이로 구한다. */
   a: number;
-  /** 서버 ZombieType 순서(0 일반, 1 러너, 2 탱커, 3 부머, 4 스피터, 5 비명, 6 돌격) */
+  /** 서버 ZombieType 순서(0 일반, 1 러너, 2 탱커, 3 부머, 4 스피터, 5 비명, 6 돌격, 7 원피스) */
   type: number;
-  /** 상태 비트: 1 비명으로 빨라짐, 2 돌진 준비, 4 돌진 중 */
+  /** 상태 비트: 1 달리기(러너), 2 돌진 준비, 4 돌진 중, 8 방어(탱커), 16 비명 중 */
   f: number;
   /** 발 높이(타일) */
   z?: number;
@@ -95,6 +95,8 @@ export interface ViewState {
   barricades: number[];
   /** [x, y, ...] */
   spits: number[];
+  /** 산성액 [x, y, 남은 초, ...] (보간하지 않고 나중 스냅숏 값) */
+  acid: number[];
 }
 
 interface Entry {
@@ -320,6 +322,7 @@ export class SnapshotBuffer {
       items,
       barricades: b.snap.b ?? [],
       spits: b.snap.sp ?? [],
+      acid: b.snap.ac ?? [],
     };
   }
 }

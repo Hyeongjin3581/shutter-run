@@ -28,13 +28,17 @@ public class CodexController {
 	public record Codex(List<ZombieEntry> zombies, List<MapEntry> maps, List<GunEntry> guns, List<ItemEntry> items) {
 	}
 
-	/** credits: 처치하면 팀원 모두가 받는 크레딧(모든 좀비 같음) */
+	/**
+	 * credits: 처치하면 팀원 모두가 받는 크레딧(모든 좀비 같음), hp: 보통 난이도 체력, damage: 접촉 피해(모든 종류 33),
+	 * speed: 기본 속도에 곱하는 배수(일반 1.0),
+	 * weight: 새 좀비를 뽑을 때의 비중(합 100). firstWave는 웨이브가 없어져 늘 0이다(화면 호환용).
+	 */
 	public record ZombieEntry(String id, int code, String label, String description, int hp, double speed,
-			int damage, double knockbackTaken, int credits, int firstWave, double dropFactor) {
+			int damage, double knockbackTaken, int credits, int firstWave, double dropFactor, int weight) {
 	}
 
 	/**
-	 * exits: 탈출구 후보 [x, y, w, h]. 판마다 이 중 한 곳이 셔터가 열릴 때 공개된다.
+	 * exits: 맵의 E 칸 묶음 [x, y, w, h]. 예전 탈출구 후보로, 지금은 열리지 않는다.
 	 * levels: 칸마다의 층('0' 1층, '1' 2층, 's' 계단). 층이 없는 맵은 null이고 JSON에서 빠진다.
 	 */
 	@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
@@ -54,7 +58,7 @@ public class CodexController {
 	public Codex codex() {
 		List<ZombieEntry> zombies = Arrays.stream(ZombieType.values())
 				.map(t -> new ZombieEntry(t.name(), t.ordinal(), t.label(), t.description(), t.hp(), t.speedFactor(),
-						t.damage(), t.knockbackTaken(), Rules.CREDITS_PER_KILL, t.firstWave(), t.dropFactor()))
+						t.damage(), t.knockbackTaken(), Rules.CREDITS_PER_KILL, 0, t.dropFactor(), t.weight()))
 				.toList();
 		List<MapEntry> maps = roomManager.maps().stream()
 				.map(m -> new MapEntry(m.id(), m.name(), m.description(), m.width(), m.height(), m.rows(),

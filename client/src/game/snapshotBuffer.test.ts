@@ -133,3 +133,19 @@ describe('높이(z) 보간', () => {
     expect(old.sample(1125)?.players[0].z).toBeUndefined();
   });
 });
+
+describe('산성액(생존 모드)', () => {
+  it('스냅숏의 ac를 그대로 넘기고, 없으면 빈 배열', () => {
+    const buffer = new SnapshotBuffer(TICK_MS);
+    for (let tick = 1; tick <= 6; tick++) {
+      const s = snap(tick);
+      if (tick >= 4) s.ac = [10.5, 4.25, 7.5];
+      buffer.push(s, 1000 + tick * TICK_MS);
+    }
+    const view = buffer.sample(1000 + 6 * TICK_MS + 400);
+    expect(view?.acid).toEqual([10.5, 4.25, 7.5]);
+    const empty = new SnapshotBuffer(TICK_MS);
+    feed(empty, 4, (t) => 1000 + t * TICK_MS);
+    expect(empty.sample(1000 + 4 * TICK_MS)?.acid).toEqual([]);
+  });
+});

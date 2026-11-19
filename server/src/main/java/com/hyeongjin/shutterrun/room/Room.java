@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import com.hyeongjin.shutterrun.game.Acid;
 import com.hyeongjin.shutterrun.game.Difficulty;
 import com.hyeongjin.shutterrun.game.GameEvent;
 import com.hyeongjin.shutterrun.game.GameMap;
@@ -120,7 +121,7 @@ public final class Room {
 		this.world = new World(this.maps.get(0));
 		this.mapViews = this.maps.stream().map(Room::mapView).toList();
 		this.rulesView = new ServerMessage.RulesView(TICK_RATE, Rules.PLAYER_RADIUS, Rules.PLAYER_SPEED,
-				Rules.ROUND_SECONDS, Rules.PLAYER_HP, Rules.ZOMBIE_HP, Rules.EXIT_OPEN_AT, Rules.REVIVE_RADIUS,
+				Rules.ROUND_SECONDS, Rules.PLAYER_HP, ZombieType.NORMAL.hp(), Rules.ROUND_SECONDS, Rules.REVIVE_RADIUS,
 				Rules.REVIVE_SECONDS, Rules.MAX_BARRICADES_HELD,
 				Arrays.stream(Gun.values())
 						.map(g -> new ServerMessage.GunView(g.name(), g.label(), g.price(), g.damage(), g.interval(),
@@ -131,7 +132,8 @@ public final class Room {
 						.toList(),
 				Arrays.stream(Difficulty.values())
 						.map(d -> new ServerMessage.DifficultyView(d.name(), d.label()))
-						.toList());
+						.toList(),
+				Rules.PREP_SECONDS, Rules.SURVIVE_SECONDS, Rules.RESPAWN_SECONDS, Rules.ZOMBIES_PER_PLAYER);
 	}
 
 	// ---------------------------------------------------------------- 다른 스레드에서 부르는 메서드
@@ -216,7 +218,7 @@ public final class Room {
 			if (phase == RoomPhase.COUNTDOWN || phase == RoomPhase.PLAYING) {
 				for (GameEvent e : events) {
 					broadcast(new ServerMessage.Event(currentTick, e.kind(), e.player(), e.zombie(), e.hp(), e.wave(),
-							e.count(), e.x1(), e.y1(), e.x2(), e.y2(), e.type(), e.by()));
+							e.count(), e.x1(), e.y1(), e.x2(), e.y2(), e.type(), e.by(), e.sec()));
 				}
 				broadcast(snapshot());
 			}
@@ -551,7 +553,7 @@ public final class Room {
 			return;
 		}
 		systemChat(p.name + "님이 이번 판을 끝냈습니다");
-		endRound();
+		endRound(false);
 	}
 
 	/** 맵은 방장만, 대기실에서만 바꿀 수 있다. 바꾸면 그 맵으로 게임 상태를 새로 만든다. */
@@ -594,7 +596,7 @@ public final class Room {
 
 	/**
 	 * 이번 틱 게임 이벤트의 후처리: 크레딧 지급. 바뀐 프로필은 틱 끝에 한 번에 저장 큐로 보낸다.
-	 * 좀비를 쓰러뜨리면 이번 판에 참가한 팀원 모두(쓰러졌거나 탈출한 사람 포함)가 같은 크레딧을 받는다. 처치 수는 쏜 사람만 센다.
+	 * 좀비를 쓰러뜨리면 이번 판에 참가한 팀원 모두(쓰러진 사람 포함)가 같은 크레딧을 받는다. 처치 수는 쏜 사람만 센다.
 	 */
 	private void applyEvents(List<GameEvent> events) {
 		for (GameEvent e : events) {
@@ -614,12 +616,6 @@ public final class Room {
 						}
 					}
 				}
-				case "escaped" -> {
-					int reward = escapeReward(world.human(p.id));
-					p.credits += reward;
-					p.earned += reward;
-					profileDirty.add(p);
-				}
 				default -> {
 				}
 			}
@@ -627,11 +623,11 @@ public final class Room {
 	}
 
 	/**
-	 * 탈출 보상(그 사람만): 기본 보너스 + 들고 나간 총(권총 말고)의 상점 가격을 모두 더한 값.
-	 * 사거나 주운 총을 끝까지 지키고 탈출하면 그 값어치를 크레딧으로 돌려받는다.
+	 * 끝까지 버틴 보상(그 사람만): 기본 보너스 + 들고 있는 총(권총 말고)의 상점 가격을 모두 더한 값.
+	 * 사거나 주운 총을 끝까지 지키면 그 값어치를 크레딧으로 돌려받는다.
 	 */
-	static int escapeReward(Human h) {
-		int reward = Rules.CREDITS_ESCAPE_BONUS;
+	static int surviveReward(Human h) {
+		int reward = Rules.CREDITS_SURVIVE_BONUS;
 		if (h != null) {
 			for (Gun g : Gun.values()) {
 				if (g != Gun.PISTOL && h.owns(g)) {
@@ -665,15 +661,17 @@ public final class Room {
 			lobbyDirty = true;
 		}
 		if (phase == RoomPhase.COUNTDOWN && world.targetableHumanCount() == 0) {
-			endRound(); // 카운트다운 중에 모두 나간 경우
+			endRound(false); // 카운트다운 중에 모두 나간 경우
 		}
 	}
 
-	/** 시간이 끝났거나, 남은 사람이 모두 탈락·탈출했으면 라운드 종료 */
+	/** 버티기 시간이 끝났으면(쓰러지지 않은 사람이 있으면 인간 승리), 그 전에 모두 쓰러졌으면 바로 라운드 종료 */
 	private void checkRoundEnd() {
 		boolean timeUp = currentTick - playStartTick >= ROUND_TICKS;
-		if (timeUp || world.targetableHumanCount() == 0) {
-			endRound();
+		if (timeUp) {
+			endRound(true);
+		} else if (world.targetableHumanCount() == 0) {
+			endRound(false);
 		}
 	}
 
@@ -682,21 +680,32 @@ public final class Room {
 		return (currentTick - playStartTick) / (double) TICK_RATE;
 	}
 
-	/** 결과를 보내고 RESULT 단계로. RESULT_SECONDS 뒤 대기실로 돌아간다. 한 명이라도 탈출했으면 인간 팀 승리. */
-	private void endRound() {
+	/**
+	 * 결과를 보내고 RESULT 단계로. RESULT_SECONDS 뒤 대기실로 돌아간다.
+	 * survivedToEnd: 버티기 시간이 끝까지 지났는가. 그때 쓰러지지 않은 사람이 한 명이라도 있으면 인간 팀 승리이고,
+	 * 버틴 사람마다 보상(surviveReward)을 준다. 모두 쓰러졌거나 방장이 중간에 끝냈으면 좀비 승리.
+	 */
+	private void endRound(boolean survivedToEnd) {
 		List<ServerMessage.ResultPlayer> rows = new ArrayList<>();
-		boolean anyEscaped = false;
+		boolean anySurvived = false;
 		for (Human h : world.humans()) {
 			Player p = players.get(h.playerId());
 			if (p == null) {
 				continue;
 			}
-			String outcome = h.isEscaped() ? "ESCAPED" : h.isDead() ? "DEAD" : "TRAPPED";
-			anyEscaped |= h.isEscaped();
+			boolean survived = survivedToEnd && !h.isDead();
+			if (survived) {
+				int reward = surviveReward(h);
+				p.credits += reward;
+				p.earned += reward;
+				profileDirty.add(p);
+			}
+			String outcome = survived ? "SURVIVED" : h.isDead() ? "DEAD" : "ALIVE";
+			anySurvived |= survived;
 			rows.add(new ServerMessage.ResultPlayer(p.id, p.name, outcome, p.kills, p.earned));
 		}
 		paused = false;
-		broadcast(new ServerMessage.Result(anyEscaped ? "HUMANS" : "ZOMBIES", rows));
+		broadcast(new ServerMessage.Result(anySurvived ? "HUMANS" : "ZOMBIES", rows));
 		world.clear();
 		phase = RoomPhase.RESULT;
 		resultEndTick = currentTick + RESULT_TICKS;
@@ -826,7 +835,7 @@ public final class Room {
 		List<ServerMessage.SnapPlayer> list = new ArrayList<>(world.humans().size());
 		for (Human h : world.humans()) {
 			Player p = players.get(h.playerId());
-			String state = h.isEscaped() ? "E" : h.isDead() ? "I" : p != null && p.isConnected() ? "A" : "D";
+			String state = h.isDead() ? "I" : p != null && p.isConnected() ? "A" : "D";
 			int revive = h.isDead() ? (int) Math.round(h.reviveProgress() / Rules.REVIVE_SECONDS * 100) : 0;
 			list.add(new ServerMessage.SnapPlayer(h.playerId(), round2(h.x()), round2(h.y()), round2(h.aim()), state,
 					h.hp(), h.gun().name(), h.magazine(), h.reserveAmmo(), h.isReloading() ? 1 : 0, h.lastSeq(),
@@ -862,8 +871,14 @@ public final class Room {
 			sp.add(round2(s.x()));
 			sp.add(round2(s.y()));
 		}
-		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(time), world.wave(), world.isExitOpen(),
-				world.isExitOpen() ? world.exitIndex() : -1, paused, list, z, it, b, sp);
+		List<Double> ac = new ArrayList<>(world.acids().size() * 3);
+		for (Acid a : world.acids()) {
+			ac.add(round2(a.x()));
+			ac.add(round2(a.y()));
+			ac.add(Math.round(a.remaining(time) * 10) / 10.0);
+		}
+		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(time), 0, false, -1, paused, list, z, it, b,
+				sp, ac);
 	}
 
 	/** 전송량을 줄이기 위해 소수 둘째 자리까지만 보낸다(설계 문서 5.2). */

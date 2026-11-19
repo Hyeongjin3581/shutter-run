@@ -85,10 +85,21 @@ export interface Rules {
   tickRate: number;
   playerRadius: number;
   playerSpeed: number;
+  /** 라운드 전체(준비 + 버티기, 초). docs/survival-spec.md 1장 */
   roundSeconds: number;
+  /** 준비 구간(좀비 없음, 초). 0 ≤ t < prepSeconds */
+  prepSeconds?: number;
+  /** 버티기 구간(초). prepSeconds ≤ t < prepSeconds + surviveSeconds */
+  surviveSeconds?: number;
+  /** 사람 최대 체력(100) */
   playerHp: number;
-  zombieHp: number;
-  exitOpenAt: number;
+  /** 좀비가 쓰러진 뒤 다시 나오기까지(초) */
+  respawnSeconds?: number;
+  /** 동시에 맵에 있는 좀비 수 = 사람 수 × 이 값 */
+  zombiesPerPlayer?: number;
+  zombieHp?: number;
+  /** (예전 탈출 모드) 셔터가 열리는 시각. 생존 모드에서는 쓰지 않는다 */
+  exitOpenAt?: number;
   reviveRadius: number;
   reviveSeconds: number;
   maxBarricades: number;
@@ -143,14 +154,19 @@ export interface Snap {
   /** 방장이 일시정지했으면 true */
   pa: boolean;
   p: SnapPlayer[];
-  /** 좀비: 한 마리에 6개 [id, x, y, 종류, 상태, z, ...] (상태 비트: 1 비명으로 빨라짐, 2 돌진 준비, 4 돌진 중. z = 발 높이) */
+  /**
+   * 좀비: 한 마리에 6개 [id, x, y, 종류, 상태, z, ...]. 종류 0 일반 · 1 러너 · 2 탱커 · 3 부머 · 4 스피터 · 5 비명 · 6 돌격 · 7 원피스.
+   * 상태 비트(docs/survival-spec.md 3장): 1 달리기(러너), 2 돌진 준비, 4 돌진 중, 8 방어(탱커), 16 비명 중. z = 발 높이
+   */
   z: number[];
   /** 아이템: [id, x, y, 종류, ...] (종류 = rules.items 순서) */
   it: number[];
   /** 바리케이드: [tx, ty, 체력%, ...] */
   b: number[];
-  /** 스피터 침: [x, y, ...] */
+  /** 스피터 좀비 폭탄: [x, y, ...] */
   sp: number[];
+  /** 산성액(부머가 쓰러진 자리): [x, y, 남은 초, ...] */
+  ac?: number[];
 }
 
 export interface GameEventMsg {
@@ -172,7 +188,11 @@ export interface GameEventMsg {
     | 'exitOpened'
     | 'pickup'
     | 'built'
-    | 'broken';
+    | 'broken'
+    /** 비명 좀비의 소리에 그 사람(player)이 sec초 동안 소리를 제대로 못 듣는다 */
+    | 'deaf'
+    /** 산성액이 생겼다(x1, y1) */
+    | 'acid';
   type?: string;
   player?: number;
   zombie?: number;
@@ -185,12 +205,15 @@ export interface GameEventMsg {
   y2?: number;
   /** revived: 살려 준 사람 */
   by?: number;
+  /** deaf: 소리가 막히는 시간(초) */
+  sec?: number;
 }
 
 export interface ResultPlayer {
   id: number;
   name: string;
-  outcome: 'ESCAPED' | 'DEAD' | 'TRAPPED';
+  /** 생존 모드에서는 끝까지 버틴 사람이 SURVIVED(서버에 따라 ESCAPED·TRAPPED로 올 수도 있어 모두 '버팀'으로 보여 준다) */
+  outcome: 'ESCAPED' | 'DEAD' | 'TRAPPED' | 'SURVIVED' | string;
   kills: number;
   earned: number;
 }
