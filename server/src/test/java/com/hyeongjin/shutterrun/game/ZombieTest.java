@@ -145,7 +145,7 @@ class ZombieTest {
 
 	@Test
 	void 첫_웨이브는_5초에_시작하고_2초에_걸쳐_나온다() {
-		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
+		GameMap warehouse = MapLoader.loadResource("maps/flat-warehouse.json");
 		World world = new World(warehouse, new Random(1));
 		world.spawn(1);
 		world.spawn(2);
@@ -185,7 +185,7 @@ class ZombieTest {
 
 	@Test
 	void 좀비_수는_상한을_넘지_않는다() {
-		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
+		GameMap warehouse = MapLoader.loadResource("maps/flat-warehouse.json");
 		World world = new World(warehouse, new Random(1));
 		world.spawn(1);
 		for (int i = 0; i < Rules.MAX_ZOMBIES; i++) {

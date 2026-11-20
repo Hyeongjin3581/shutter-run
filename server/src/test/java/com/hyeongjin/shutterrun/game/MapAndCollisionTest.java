@@ -24,7 +24,7 @@ class MapAndCollisionTest {
 
 	@Test
 	void 배포용_맵은_검증을_통과한다() {
-		GameMap map = MapLoader.loadResource("maps/warehouse.json");
+		GameMap map = MapLoader.loadResource("maps/flat-warehouse.json");
 
 		assertThat(map.width()).isEqualTo(48);
 		assertThat(map.height()).isEqualTo(32);
@@ -89,7 +89,7 @@ class MapAndCollisionTest {
 
 	@Test
 	void 층이_없는_배포용_맵은_예전과_같다() {
-		for (String path : List.of("maps/warehouse.json", "maps/subway.json")) {
+		for (String path : List.of("maps/flat-warehouse.json", "maps/flat-subway.json")) {
 			GameMap map = MapLoader.loadResource(path);
 			assertThat(map.hasLevels()).isFalse();
 			assertThat(map.levels()).isNull();

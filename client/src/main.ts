@@ -903,8 +903,7 @@ function handleEvent(e: GameEventMsg): void {
   const now = performance.now();
   switch (e.kind) {
     case 'shot': {
-      const shotGun = e.player !== undefined ? buffer?.latestPlayer(e.player)?.g : undefined;
-      renderer.addShot(e.x1!, e.y1!, e.x2!, e.y2!, now, shotGun === 'E_FLAMER');
+      renderer.addShot(e.x1!, e.y1!, e.x2!, e.y2!, now);
       if (e.player !== undefined) renderer.addRecoil(e.player, now);
       if (e.zombie !== undefined) renderer.markHit(e.zombie, now);
       // 사격음: 쏜 사람이 지금 든 총(최신 스냅숏)으로. 내 총은 그대로, 남의 총은 작게. 맞았으면 맞는 소리도
@@ -983,12 +982,25 @@ function handleEvent(e: GameEventMsg): void {
     case 'wave':
       pushFeed(`웨이브 ${e.wave} — 좀비 ${e.count}마리`, 'wave');
       break;
+    case 'zone':
+      if (e.type === 'trap') {
+        renderer.addRing(e.x1!, e.y1!, now, '#ffe13c', 6);
+        showCenter('전기 덫 작동 — 주변 좀비가 잠깐 멈춥니다', 2500);
+      }
+      else if (e.type === 'ammo' && e.player === myId) pushFeed('탄약을 가득 채웠습니다', 'wave');
+      else if (e.type === 'heal' && e.player === myId) pushFeed('체력을 회복했습니다', 'wave');
+      else if (e.type === 'tele') renderer.addRing(e.x1!, e.y1!, now, '#c882ff', 1.5);
+      break;
     case 'released':
       showCenter(`좀비 ${e.count}마리가 풀려났습니다 — 달리세요!`, 3000);
       break;
     case 'gate': {
       const sec = Math.round(e.sec ?? 0);
       if (e.type === 'ladder') break; // 상자 알림과 같이 온다
+      if (e.type === 'start') {
+        showCenter(`철창이 ${sec}초 뒤에 열립니다 — 총을 고르고 준비하세요`, sec * 1000);
+        break;
+      }
       if (e.type === 'break') showCenter(`상자가 ${sec}초 뒤에 부서집니다 — 사다리는 한참 뒤에 내려옵니다`, 3500);
       else if (e.type === 'shut') showCenter(`셔터가 내려왔습니다 — ${sec}초 동안 좀비가 못 넘어옵니다. 지금 벌리세요!`, 3500);
       else if (e.type === 'collapse') showCenter(`다리가 ${sec}초 뒤에 무너집니다 — 건너가세요!`, 3500);
@@ -996,7 +1008,8 @@ function handleEvent(e: GameEventMsg): void {
       break;
     }
     case 'gateOpen':
-      if (e.type === 'shut') pushFeed('셔터가 다시 열렸습니다', 'wave');
+      if (e.type === 'start') showCenter('철창이 열렸습니다 — 달리세요!', 2500);
+      else if (e.type === 'shut') pushFeed('셔터가 다시 열렸습니다', 'wave');
       else if (e.type === 'break') pushFeed('상자 계단이 부서졌습니다', 'wave');
       else if (e.type === 'ladder') pushFeed('사다리가 내려왔습니다 — 좀비가 올라옵니다', 'wave');
       else if (e.type === 'collapse') showCenter('다리가 무너졌습니다 — 좀비는 먼 길로 돌아와야 합니다', 3000);
@@ -1183,7 +1196,7 @@ function renderMaps(): void {
   );
   const current = maps.find((m) => m.id === currentMapId);
   els.mapDesc.textContent = current?.mode === 'escape'
-    ? '좀비탈출 모드: 끝의 탈출구까지 달립니다. 좀비는 러너뿐이고 죽지 않습니다(쏘면 밀려나고 멈칫합니다). 철문 앞 발판을 밟으면 문이 열릴 때까지 버텨야 합니다(문 앞 2층 단은 한 줄 계단으로만 오를 수 있어 버티기 좋습니다). 막힌 구간의 가운데 틈은 지름길입니다. 세 번 맞으면 쓰러집니다.'
+    ? '좀비탈출 모드: 끝의 탈출구까지 달립니다. 좀비는 러너뿐이고 죽지 않습니다(쏘면 밀려나고 멈칫합니다). 철문 앞 발판을 밟으면 문이 열릴 때까지 버텨야 합니다(문 앞 2층 단은 한 줄 계단으로만 오를 수 있어 버티기 좋습니다). 2층·3층에 오르면 진흙·가스·증기를 피하고 좀비를 내려다보며 쏠 수 있습니다. 세 번 맞으면 쓰러집니다. 좀비 속도는 사람의 1.2배(보통) · 1.5배(어려움) · 2배(매우 어려움)이고, 탈출하면 1,500 · 2,500 · 4,000 크레딧을 받습니다.'
     : current ? `셔터가 열릴 때(${formatTime(rules?.exitOpenAt ?? 150)}) 탈출구 후보 ${current.exits.length}곳 중 한 곳이 공개됩니다.` : '';
 }
 
@@ -1201,6 +1214,18 @@ input.onGunKey = (index) => {
   if (gun) connection?.selectGun(gun);
 };
 
+
+/** 구역 효과에 따른 내 이동 속도 배수(서버 World.zoneSpeed와 같은 값: 진흙 0.55, 철조망 0.85, 가속 1.6. 높이 0.5 미만일 때만) */
+function zoneSpeed(x: number, y: number, z: number): number {
+  const zones = maps.find((m) => m.id === currentMapId)?.zones;
+  if (!zones || z >= 0.5) return 1;
+  for (const zn of zones) {
+    if (x >= zn.x && x < zn.x + zn.w && y >= zn.y && y < zn.y + zn.h) {
+      return zn.kind === 'mud' ? 0.55 : zn.kind === 'wire' ? 0.85 : zn.kind === 'boost' ? 1.6 : 1;
+    }
+  }
+  return 1;
+}
 
 /** 유도 화살표에 붙는 장치 이름 */
 const GATE_LABELS: Record<string, string> = { hold: '철문', shut: '셔터', collapse: '다리', break: '상자 계단' };
@@ -1227,11 +1252,10 @@ const KIT_NOTES: Record<string, string> = {
   E_SMG: '이동도 연사도 보통',
   E_PISTOL: '빠른 발과 좋은 연사, 탄이 적다',
   E_MINIGUN: '느린 발, 엄청난 연사와 탄 — 뒤를 막는 역할',
-  E_FLAMER: '짧은 불줄기가 세 마리까지 멈춰 세운다, 거의 밀어내지 못한다',
 };
 const SHOP_HELP = els.shopHelp.textContent ?? '';
 
-/** 좀비탈출 대기실: 총 다섯 가운데 하나를 고른다(카운트다운이 끝나기 전까지 1~5 키로도 바꾼다) */
+/** 좀비탈출 대기실: 총 넷 가운데 하나를 고른다(카운트다운이 끝나기 전까지 1~4 키로도 바꾼다) */
 function renderKits(): void {
   if (!rules) return;
   els.lobbyGuns.replaceChildren(
@@ -1268,7 +1292,7 @@ function renderShop(): void {
   const escape = escapeMode();
   els.shopTitle.textContent = escape ? '들고 갈 총 고르기' : '총 상점';
   els.shopHelp.textContent = escape
-    ? '좀비탈출 모드에서는 총을 사지 않고 하나를 골라 들고 갑니다(무료). 탄은 줍지 못하니 아껴 쓰세요. 시작 카운트다운이 끝나기 전까지 1~5 키로도 바꿀 수 있습니다.'
+    ? '좀비탈출 모드에서는 총을 사지 않고 하나를 골라 들고 갑니다(무료). 탄은 줍지 못하니 아껴 쓰세요. 시작 카운트다운이 끝나기 전까지 1~4 키로도 바꿀 수 있습니다.'
     : SHOP_HELP;
   if (escape) {
     renderKits();
@@ -1386,7 +1410,7 @@ function onSnapForPrediction(snap: Snap): void {
   wallGrid?.setBarricades(snap.b ?? []);
   // 좀비탈출: 유도 화살표는 아직 안 밟은 다음 장치(여닫이 문은 발판이 없어 건너뛴다)를 가리키고, 다 밟았으면 탈출구로 돌아간다
   const gateDefs = maps.find((m) => m.id === currentMapId)?.gates;
-  const nextGate = gateDefs && snap.gs ? gateDefs.find((g, i) => snap.gs![i] === 0 && g.kind !== 'cycle' && g.kind !== 'ladder') : undefined;
+  const nextGate = gateDefs && snap.gs ? gateDefs.find((g, i) => snap.gs![i] === 0 && g.kind !== 'cycle' && g.kind !== 'ladder' && g.kind !== 'start') : undefined;
   renderer.setGuide(nextGate ? { x: nextGate.tx + nextGate.tw / 2, y: nextGate.ty + nextGate.th / 2, label: GATE_LABELS[nextGate.kind ?? 'hold'] ?? '장치' } : null);
   if (!predictor) return;
   const controllable =
@@ -1413,7 +1437,8 @@ function inputTick(): void {
   // 카운트다운 중에는 서버가 움직이지 않으므로 예측도 제자리. 총과 상관없이 속도는 같다.
   // 좀비탈출의 총은 이동 속도가 다르다(서버 World.moveHumans와 같은 배수)
   const gunSpeed = rules.guns.find((g) => g.id === serverMe!.g)?.speed ?? 1;
-  const step = snapPhase === 'PLAYING' ? (rules.playerSpeed * gunSpeed) / rules.tickRate : 0;
+  const here = predictor.renderPos(1);
+  const step = snapPhase === 'PLAYING' ? (rules.playerSpeed * gunSpeed * zoneSpeed(here.x, here.y, here.z ?? 0)) / rules.tickRate : 0;
   predictor.apply(seq, mx, my, step, jump);
 }
 
@@ -1520,6 +1545,7 @@ function frame(now: number): void {
   // 셔터가 열리기 전에는 셔터까지 남은 시간, 열린 뒤에는 라운드 끝까지 남은 시간(docs/stage-spec.md 1장)
   const t = Math.max(0, view.time);
   const escapeNow = escapeMode();
+  renderer.setRoundTime(view.time);
   const roundSeconds = maps.find((m) => m.id === currentMapId)?.round ?? rules.roundSeconds;
   els.hudTime.textContent = escapeNow
     ? `남은 시간 ${formatTime(roundSeconds - t)}`

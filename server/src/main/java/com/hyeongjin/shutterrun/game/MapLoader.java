@@ -21,15 +21,20 @@ public final class MapLoader {
 	 * 벽 칸의 값은 무시한다.
 	 */
 	record MapFile(String id, String name, String description, int w, int h, List<String> rows, List<String> levels,
-			String mode, List<GameMap.Gate> gates, Integer roundSeconds) {
+			String mode, List<GameMap.Gate> gates, Integer roundSeconds, List<GameMap.Zone> zones) {
+
+		MapFile(String id, String name, String description, int w, int h, List<String> rows, List<String> levels,
+				String mode, List<GameMap.Gate> gates, Integer roundSeconds) {
+			this(id, name, description, w, h, rows, levels, mode, gates, roundSeconds, null);
+		}
 
 		MapFile(String id, String name, String description, int w, int h, List<String> rows, List<String> levels,
 				String mode, List<GameMap.Gate> gates) {
-			this(id, name, description, w, h, rows, levels, mode, gates, null);
+			this(id, name, description, w, h, rows, levels, mode, gates, null, null);
 		}
 
 		MapFile(String id, String name, String description, int w, int h, List<String> rows, List<String> levels) {
-			this(id, name, description, w, h, rows, levels, null, null, null);
+			this(id, name, description, w, h, rows, levels, null, null, null, null);
 		}
 
 		/** 설명·층 없이 만드는 테스트용 */
@@ -121,9 +126,20 @@ public final class MapLoader {
 				}
 			}
 		}
+		List<GameMap.Zone> effects = f.zones() == null ? List.of() : f.zones();
+		for (GameMap.Zone z : effects) {
+			if (!GameMap.Zone.KINDS.contains(z.kind()) || z.w() < 1 || z.h() < 1 || z.x() < 0 || z.y() < 0 || z.x() + z.w() > w
+					|| z.y() + z.h() > h) {
+				throw new InvalidMapException("bad zone " + z);
+			}
+			if ("tele".equals(z.kind()) && (z.a() < 0 || z.b() < 0 || z.a() >= w || z.b() >= h
+					|| walls[(int) z.b() * w + (int) z.a()])) {
+				throw new InvalidMapException("zone target must be floor: " + z);
+			}
+		}
 		GameMap map = new GameMap(f.id(), f.name(), f.description() == null ? "" : f.description(), w, h, f.rows(),
 				walls, humans, zombies, exits, zones, levels, mode, gates,
-				f.roundSeconds() == null ? Rules.ROUND_SECONDS : Math.max(30, Math.min(900, f.roundSeconds())));
+				f.roundSeconds() == null ? Rules.ROUND_SECONDS : Math.max(30, Math.min(900, f.roundSeconds())), effects);
 		// 판마다 어느 후보가 열릴지 모르므로, 모든 시작 지점에서 모든 후보에 갈 수 있어야 한다(높이는 GameMap.canMove 규칙: 0.9까지 오르고, 내려가는 것은 자유).
 		for (GameMap.Tile s : humans) {
 			for (GameMap.ExitZone zone : zones) {
@@ -223,21 +239,34 @@ public final class MapLoader {
 
 	/** 시작 지점에서 상하좌우로만 움직여 탈출구 후보에 갈 수 있는지(BFS). 높이는 GameMap.canMove 규칙을 따른다. */
 	private static boolean canReach(GameMap map, GameMap.Tile start, GameMap.ExitZone zone) {
-		boolean[] seen = new boolean[map.width() * map.height()];
-		ArrayDeque<GameMap.Tile> queue = new ArrayDeque<>();
-		queue.add(start);
-		seen[start.y() * map.width() + start.x()] = true;
+		// 칸마다 두 겹(아래 = 바닥·건물 안, 위 = 지붕 위)을 본다. 지붕이 없는 맵에서는 위 겹으로 갈 수 없어 예전과 같다
+		int w = map.width();
+		int tiles = w * map.height();
+		boolean[] seen = new boolean[tiles * 2];
+		ArrayDeque<Integer> queue = new ArrayDeque<>();
+		queue.add(start.y() * w + start.x());
+		seen[start.y() * w + start.x()] = true;
 		while (!queue.isEmpty()) {
-			GameMap.Tile t = queue.poll();
-			if (zone.contains(t.x(), t.y())) {
+			int node = queue.poll();
+			boolean up = node >= tiles;
+			int tile = up ? node - tiles : node;
+			int x = tile % w;
+			int y = tile / w;
+			if (!up && zone.contains(x, y)) {
 				return true;
 			}
 			for (int[] d : DIRS) {
-				int nx = t.x() + d[0];
-				int ny = t.y() + d[1];
-				if (!map.isWall(nx, ny) && map.canMove(t.x(), t.y(), nx, ny) && !seen[ny * map.width() + nx]) {
-					seen[ny * map.width() + nx] = true;
-					queue.add(new GameMap.Tile(nx, ny));
+				int nx = x + d[0];
+				int ny = y + d[1];
+				if (map.isWall(nx, ny)) {
+					continue;
+				}
+				for (int layer = 0; layer < 2; layer++) {
+					int next = ny * w + nx + layer * tiles;
+					if (!seen[next] && map.canMove(x, y, up, nx, ny, layer == 1)) {
+						seen[next] = true;
+						queue.add(next);
+					}
 				}
 			}
 		}

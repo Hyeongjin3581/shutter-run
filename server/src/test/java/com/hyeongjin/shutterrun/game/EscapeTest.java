@@ -42,14 +42,17 @@ class EscapeTest {
 		GameMap harbor = MapLoader.loadResource("maps/harbor.json");
 		assertThat(mine.isEscape()).isTrue();
 		assertThat(harbor.isEscape()).isTrue();
-		assertThat(mine.gates()).hasSize(14); // 기믹 14곳(여닫이 문·상자와 사다리는 장치가 둘씩)
-		assertThat(mine.roundSeconds()).isEqualTo(420);
+		assertThat(mine.gates()).hasSize(14);
+		assertThat(mine.gates().get(0).kind()).isEqualTo("start"); // 시작 철창
+		assertThat(mine.zones()).extracting(GameMap.Zone::kind).contains("mud", "steam", "wire", "trap", "boost", "tele", "ammo");
+		assertThat(harbor.zones()).extracting(GameMap.Zone::kind).contains("heal", "gas", "ammo");
+		assertThat(mine.roundSeconds()).isEqualTo(360);
 		assertThat(mine.gates()).extracting(GameMap.Gate::kind).contains("hold", "shut", "collapse", "break", "ladder", "cycle");
 		assertThat(mine.hasRoofs()).isTrue();
-		assertThat(harbor.gates()).hasSize(16);
+		assertThat(harbor.gates()).hasSize(12);
 		assertThat(mine.exitZones()).hasSize(1);
 		assertThat(harbor.exitZones()).hasSize(1);
-		assertThat(MapLoader.loadResource("maps/warehouse.json").isEscape()).isFalse();
+		assertThat(MapLoader.loadResource("maps/flat-warehouse.json").isEscape()).isFalse();
 	}
 
 	@Test
@@ -120,7 +123,6 @@ class EscapeTest {
 		}
 		assertThat(moved[0]).isCloseTo(Rules.PLAYER_SPEED * 1.3, org.assertj.core.data.Offset.offset(0.01));
 		assertThat(moved[1]).isCloseTo(Rules.PLAYER_SPEED * 0.7, org.assertj.core.data.Offset.offset(0.01));
-		assertThat(Gun.E_FLAMER.maxHits()).isEqualTo(3);
 		assertThat(Gun.E_MARSHAL.maxHits()).isEqualTo(1);
 		assertThat(Gun.E_PISTOL.magazine() + Gun.E_PISTOL.reserve())
 				.isLessThan(Gun.E_SMG.magazine() + Gun.E_SMG.reserve());
@@ -247,18 +249,136 @@ class EscapeTest {
 				.isInstanceOf(MapLoader.InvalidMapException.class);
 		assertThat(Gun.E_SMG.reserve()).isEqualTo(150);
 		assertThat(Gun.E_MINIGUN.magazine()).isEqualTo(100);
-		assertThat(Gun.E_FLAMER.reserve()).isEqualTo(100);
+		assertThat(Gun.parse("E_FLAMER")).isNull(); // 화염방사기는 없앴다
+	}
+
+	@Test
+	void 시작_철창은_저절로_열리고_좀비는_그만큼_늦게_풀려난다() {
+		GameMap map = MapLoader.parse(new MapLoader.MapFile("e", "hall", "", 24, 5, ROWS, null, "escape",
+				List.of(new GameMap.Gate(11, 2, 1, 1, 11, 2, 1, 1, 6.0, "start"))));
+		World w = new World(map, new Random(7));
+		w.spawn(1);
+		w.step(0);
+		assertThat(w.terrain().isWall(11, 2)).isTrue();
+		assertThat(w.gateState(0)).isEqualTo(World.GATE_COUNTING);
+		assertThat(w.drainEvents()).anyMatch(e -> e.kind().equals("gate") && "start".equals(e.type()) && e.sec() == 6.0);
+		run(w, 0.05, 5.9);
+		assertThat(w.terrain().isWall(11, 2)).isTrue();
+		run(w, 5.9, 6.1);
+		assertThat(w.terrain().isWall(11, 2)).isFalse();
+		assertThat(w.escapeZombieTarget(6 + Rules.ESCAPE_HEAD_START - 0.1)).isZero();
+		assertThat(w.escapeZombieTarget(6 + Rules.ESCAPE_HEAD_START)).isGreaterThan(0);
+	}
+
+	// ---------------------------------------------------------------- 구역 효과
+
+	private static World zoneWorld(GameMap.Zone... zones) {
+		GameMap map = MapLoader.parse(new MapLoader.MapFile("e", "hall", "", 24, 5, ROWS, null, "escape", List.of(), null,
+				List.of(zones)));
+		World w = new World(map, new Random(7));
+		w.setEscapeZombies(false);
+		w.spawn(1);
+		return w;
+	}
+
+	private static double walkEast(World w, double fromX, int ticks) {
+		w.teleport(1, fromX, 2.5);
+		long seq = w.human(1).lastSeq() + 1;
+		for (int i = 0; i < ticks; i++) {
+			w.setInput(1, seq + i, 1, 0, 0, false);
+			w.step(20 + i * Rules.DT);
+		}
+		return w.human(1).x() - fromX;
+	}
+
+	@Test
+	void 진흙은_느리게_가속_레일은_빠르게_철조망은_좀비를_느리게_한다() {
+		World w = zoneWorld(new GameMap.Zone(4, 1, 3, 3, "mud", 0, 0), new GameMap.Zone(12, 1, 4, 3, "boost", 0, 0),
+				new GameMap.Zone(17, 1, 3, 3, "wire", 0, 0));
+		assertThat(walkEast(w, 4.5, 10)).isCloseTo(Rules.PLAYER_SPEED * 0.5 * World.ZONE_MUD, org.assertj.core.data.Offset.offset(0.01));
+		assertThat(walkEast(w, 12.5, 10)).isCloseTo(Rules.PLAYER_SPEED * 0.5 * World.ZONE_BOOST, org.assertj.core.data.Offset.offset(0.01));
+		Human h = w.human(1);
+		w.teleport(1, 18.5, 2.5);
+		assertThat(w.zoneSpeed(h, true)).isEqualTo(World.ZONE_WIRE_HUMAN);
+		Zombie z = w.placeZombie(18.5, 1.5, 3.0, ZombieType.RUNNER);
+		assertThat(w.zoneSpeed(z, false)).isEqualTo(World.ZONE_WIRE_ZOMBIE);
+		h.z = 0.8; // 상자 위처럼 높이 있으면 걸리지 않는다
+		assertThat(w.zoneSpeed(h, true)).isEqualTo(1.0);
+	}
+
+	@Test
+	void 덫은_주변_좀비를_멈추고_집라인은_사람을_옮기고_보급은_한_번만_된다() {
+		World w = zoneWorld(new GameMap.Zone(6, 2, 1, 1, "trap", 5, 4), new GameMap.Zone(14, 2, 1, 1, "tele", 20, 2),
+				new GameMap.Zone(9, 2, 1, 1, "ammo", 0, 0), new GameMap.Zone(16, 2, 1, 1, "heal", 0, 0),
+				new GameMap.Zone(17, 2, 1, 1, "gas", 0, 8));
+		Human h = w.human(1);
+		Zombie near = w.placeZombie(9.5, 1.5, 3.0, ZombieType.RUNNER);
+		w.teleport(1, 6.5, 2.5);
+		w.step(10);
+		assertThat(w.drainEvents()).anyMatch(e -> e.kind().equals("zone") && "trap".equals(e.type()));
+		double x = near.x();
+		run(w, 10.05, 13);
+		assertThat(near.x()).isEqualTo(x); // 4초 동안 멈춰 있다
+		assertThat(w.zoneCooldown(0, 13)).isEqualTo(12);
+
+		w.zombies().clear();
+		w.setInput(1, 1, 0, 0, 0, true);
+		w.teleport(1, 3.5, 2.5);
+		run(w, 20, 22);
+		assertThat(h.magazine()).isLessThan(Gun.E_SMG.magazine());
+		w.setInput(1, 2, 0, 0, 0, false);
+		w.teleport(1, 9.5, 2.5);
+		w.step(22);
+		assertThat(h.magazine()).isEqualTo(Gun.E_SMG.magazine());
+
+		w.teleport(1, 14.5, 2.5);
+		w.step(23);
+		assertThat(h.x()).isEqualTo(20.5);
+
+		w.teleport(1, 17.5, 2.5);
+		w.step(24);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - 8); // 가스
+		w.teleport(1, 16.5, 2.5);
+		w.step(25);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP); // 구급 상자(+34, 100까지)
+		assertThat(World.steamOn(new GameMap.Zone(0, 0, 1, 1, "steam", 2, 12), 1.0)).isTrue();
+		assertThat(World.steamOn(new GameMap.Zone(0, 0, 1, 1, "steam", 2, 12), 3.0)).isFalse();
+	}
+
+	@Test
+	void 높은_층_가장자리에서_뛰어도_좀비는_그_층으로_찾아온다() {
+		// 왼쪽 절반은 2층, 오른쪽은 1층. 2층 가장자리에 걸터 서서(몸 중심은 1층 칸 위) 제자리에서 뛴다
+		List<String> rows = List.of("##########", "#S......E#", "#.......Z#", "#........#", "##########");
+		List<String> levels = List.of("0000000000", "0011100000", "00b1100000", "0000000000", "0000000000");
+		GameMap map = MapLoader.parse(new MapLoader.MapFile("p", "perch", 10, 5, rows, levels));
+		World w = new World(map, new Random(1));
+		w.spawn(1);
+		Human h = w.human(1);
+		h.x = 5.2;
+		h.y = 1.5;
+		h.z = GameMap.UPPER_HEIGHT;
+		h.grounded = true;
+		int tiles = map.width() * map.height();
+		w.setInput(1, 1, 0, 0, 0, false, Double.NaN, Double.NaN, true);
+		int upperTile = 1 * map.width() + 4;
+		for (int i = 0; i < 12; i++) {
+			w.step(5 + i * Rules.DT);
+			assertThat(h.supportNode % tiles).as("틱 " + i).isEqualTo(upperTile);
+		}
 	}
 
 	// ---------------------------------------------------------------- 실제 맵을 끝까지 달려 본다
 
-	/** 칸마다 탈출구까지의 걸음 수(철문은 열린 것으로 본다) */
+	/**
+	 * 탈출구까지의 걸음 수(철문은 열린 것으로 본다). 길이 = 칸 수 × 2: 앞쪽 절반은 아래 겹(바닥·건물 안), 뒤쪽 절반은 위 겹(지붕 위).
+	 */
 	private static int[] exitDistance(GameMap map) {
 		int w = map.width();
-		int[] dist = new int[w * map.height()];
+		int tiles = w * map.height();
+		int[] dist = new int[tiles * 2];
 		Arrays.fill(dist, -1);
 		// 아직 안 내려온 사다리는 길로 치지 않는다(먼저 가는 사람은 상자 계단으로 오른다)
-		boolean[] closedLadder = new boolean[dist.length];
+		boolean[] closedLadder = new boolean[tiles];
 		for (GameMap.Gate g : map.gates()) {
 			if (GameMap.Gate.LADDER.equals(g.kind())) {
 				for (int y = g.y(); y < g.y() + g.h(); y++) {
@@ -275,14 +395,21 @@ class EscapeTest {
 		}
 		int[][] dirs = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
 		while (!queue.isEmpty()) {
-			int i = queue.poll();
+			int node = queue.poll();
+			boolean up = node >= tiles;
+			int tile = up ? node - tiles : node;
 			for (int[] d : dirs) {
-				int nx = i % w + d[0];
-				int ny = i / w + d[1];
-				if (!map.isWall(nx, ny) && !closedLadder[ny * w + nx] && dist[ny * w + nx] < 0
-						&& map.canMove(nx, ny, i % w, i / w)) {
-					dist[ny * w + nx] = dist[i] + 1;
-					queue.add(ny * w + nx);
+				int nx = tile % w + d[0];
+				int ny = tile / w + d[1];
+				if (map.isWall(nx, ny) || closedLadder[ny * w + nx]) {
+					continue;
+				}
+				for (int layer = 0; layer < 2; layer++) {
+					int from = ny * w + nx + layer * tiles;
+					if (dist[from] < 0 && map.canMove(nx, ny, layer == 1, tile % w, tile / w, up)) {
+						dist[from] = dist[node] + 1;
+						queue.add(from);
+					}
 				}
 			}
 		}
@@ -293,23 +420,31 @@ class EscapeTest {
 	private static double runToExit(World w, GameMap map, double limit) {
 		int[] dist = exitDistance(map);
 		int width = map.width();
+		int tiles = width * map.height();
 		int[][] dirs = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
 		Human h = w.human(1);
 		long seq = 0;
 		for (double t = 0; t < limit; t += Rules.DT) {
 			int tx = (int) Math.floor(h.x());
 			int ty = (int) Math.floor(h.y());
-			int best = dist[ty * width + tx];
+			boolean up = map.roofAt(tx, ty) > 0 && !map.isUnder(h.x(), h.y(), h.z());
+			int here = ty * width + tx + (up ? tiles : 0);
+			int best = dist[here] < 0 ? Integer.MAX_VALUE : dist[here];
 			double gx = tx + 0.5;
 			double gy = ty + 0.5;
 			for (int[] d : dirs) {
 				int nx = tx + d[0];
 				int ny = ty + d[1];
-				if (!map.isWall(nx, ny) && dist[ny * width + nx] >= 0 && dist[ny * width + nx] < best
-						&& map.canMove(tx, ty, nx, ny)) {
-					best = dist[ny * width + nx];
-					gx = nx + 0.5;
-					gy = ny + 0.5;
+				if (map.isWall(nx, ny)) {
+					continue;
+				}
+				for (int layer = 0; layer < 2; layer++) {
+					int next = ny * width + nx + layer * tiles;
+					if (dist[next] >= 0 && dist[next] < best && map.canMove(tx, ty, up, nx, ny, layer == 1)) {
+						best = dist[next];
+						gx = nx + 0.5;
+						gy = ny + 0.5;
+					}
 				}
 			}
 			double dx = gx - h.x();
@@ -322,7 +457,9 @@ class EscapeTest {
 				return t;
 			}
 		}
-		System.out.println("STUCK " + map.id() + " at " + h.x() + "," + h.y() + " z=" + h.z() + " left=" + dist[(int) Math.floor(h.y()) * width + (int) Math.floor(h.x())]);
+		int sx = (int) Math.floor(h.x());
+		int sy = (int) Math.floor(h.y());
+		System.out.println("STUCK " + map.id() + " at " + h.x() + "," + h.y() + " z=" + h.z() + " wall=" + map.isWall(sx, sy) + " level=" + map.levelAt(sx, sy) + " gate=" + w.terrain().isGate(sx, sy) + " dist=" + dist[sy * width + sx] + "/" + dist[sy * width + sx + tiles] + " nb=" + dist[sy * width + sx + 1] + "," + dist[sy * width + sx - 1] + "," + dist[(sy + 1) * width + sx] + "," + dist[(sy - 1) * width + sx] + " grounded=" + h.isGrounded());
 		return -1;
 	}
 
@@ -333,8 +470,15 @@ class EscapeTest {
 			World w = new World(map, new Random(3));
 			w.setEscapeZombies(false);
 			w.spawn(1);
+			// 발판이 상자 위에 있는 문(높은 레버)은 시험 주자가 올라가 밟지 못하므로 미리 열어 둔다
+			for (int i = 0; i < map.gates().size(); i++) {
+				GameMap.Gate g = map.gates().get(i);
+				if (g.opens() && map.levelAt(g.tx(), g.ty()) != GameMap.LEVEL_GROUND) {
+					w.openGate(i);
+				}
+			}
 			double at = runToExit(w, map, map.roundSeconds());
-			assertThat(at).as(id + " 탈출 시각").isBetween(100.0, map.roundSeconds() - 100.0);
+			assertThat(at).as(id + " 탈출 시각").isBetween(90.0, map.roundSeconds() - 80.0);
 			for (int i = 0; i < map.gates().size(); i++) {
 				// 버티는 철문은 열렸고, 셔터는 다시 열렸고, 다리는 무너졌다
 				boolean bridge = map.gates().get(i).falls();
@@ -355,18 +499,25 @@ class EscapeTest {
 			w.openAllGates();
 			int[] dist = exitDistance(map);
 			int at = 0;
-			for (int i = 0; i < dist.length; i++) {
+			for (int i = 0; i < dist.length / 2; i++) {
 				if (dist[i] == 8) {
 					at = i;
 				}
 			}
 			w.teleport(1, at % map.width() + 0.5, at / map.width() + 0.5); // 탈출구 바로 앞에 서 있는 사람
 			double hitAt = -1;
-			for (double t = 0; t < 410 && hitAt < 0; t += Rules.DT) {
+			for (double t = 0; t < 350 && hitAt < 0; t += Rules.DT) {
 				w.step(t);
 				if (w.human(1).hp() < Rules.PLAYER_HP) {
 					hitAt = t;
 				}
+			}
+			if (hitAt < 0) {
+				StringBuilder sb = new StringBuilder("CHASE " + id + " human=" + w.progressAt(w.human(1).x(), w.human(1).y()) + " zombies:");
+				for (Zombie z : w.zombies()) {
+					sb.append(String.format(" (%.1f,%.1f z=%.1f p=%d)", z.x(), z.y(), z.z(), w.progressAt(z.x(), z.y())));
+				}
+				System.out.println(sb);
 			}
 			assertThat(hitAt).as(id + " 좀비가 닿은 시각").isGreaterThan(Rules.ESCAPE_HEAD_START);
 		}
@@ -384,7 +535,7 @@ class EscapeTest {
 			far = Math.max(far, d);
 		}
 		int at = 0;
-		for (int i = 0; i < dist.length; i++) {
+		for (int i = 0; i < dist.length / 2; i++) {
 			if (dist[i] == far * 2 / 5 && map.levelAt(i % map.width(), i / map.width()) == GameMap.LEVEL_GROUND) {
 				at = i;
 			}

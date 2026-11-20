@@ -375,8 +375,6 @@ interface Tracer {
   x2: number;
   y2: number;
   at: number;
-  /** 화염방사기의 불줄기인가 */
-  fl?: boolean;
 }
 
 /** 탄 궤적이 보이는 시간(ms) */
@@ -399,6 +397,7 @@ export class Renderer {
   // 효과(서버 판정과 무관한 그림). event 메시지로 받아 잠깐 그린다.
   private tracers: Tracer[] = [];
   private guide: { x: number; y: number; label: string } | null = null;
+  private roundTime = 0;
   /** 좀비탈출의 장치 칸 → 종류(닫힌 칸을 종류에 맞게 그린다) */
   private gateKinds = new Map<number, string>();
   private readonly hitAt = new Map<number, number>();
@@ -461,6 +460,11 @@ export class Renderer {
   }
 
   /** 맵은 바뀌지 않으므로 한 번만 별도 캔버스에 그려 두고 매 프레임 통째로 복사한다. */
+  /** 라운드 시각(증기가 켜졌는지 그릴 때 쓴다) */
+  setRoundTime(time: number): void {
+    this.roundTime = time;
+  }
+
   /** 좀비탈출: 화면 밖 유도 화살표가 가리킬 다음 장치(없으면 탈출구를 가리킨다) */
   setGuide(guide: { x: number; y: number; label: string } | null): void {
     this.guide = guide;
@@ -532,8 +536,8 @@ export class Renderer {
 
   // ---------------------------------------------------------------- 효과
 
-  addShot(x1: number, y1: number, x2: number, y2: number, now: number, flame = false): void {
-    this.tracers.push({ x1, y1, x2, y2, at: now, fl: flame });
+  addShot(x1: number, y1: number, x2: number, y2: number, now: number): void {
+    this.tracers.push({ x1, y1, x2, y2, at: now });
     const d = Math.hypot(x2 - x1, y2 - y1) || 1;
     const dx = (x2 - x1) / d;
     const dy = (y2 - y1) / d;
@@ -747,6 +751,7 @@ export class Renderer {
     }
     const exit = this.map && f.exitIndex >= 0 ? this.map.exits[f.exitIndex] : undefined;
     if (exit) this.drawOpenExit(exit, now);
+    this.drawZones();
     this.drawPads();
 
     // 핏자국·그을음(바닥에 남는 그림)
@@ -903,6 +908,106 @@ export class Renderer {
         ctx.fillRect(tx + 0.1, ty + 0.82, 0.8, 0.1);
         ctx.fillStyle = hp > 50 ? '#d9b36c' : hp > 25 ? '#e08a3c' : '#e5484d';
         ctx.fillRect(tx + 0.1, ty + 0.82, 0.8 * (hp / 100), 0.1);
+      }
+    }
+  }
+
+  /** 좀비탈출의 구역 효과를 바닥에 그린다(종류마다 색과 무늬가 다르다) */
+  private drawZones(): void {
+    const zones = this.map?.zones;
+    if (!zones) return;
+    const ctx = this.ctx;
+    const t = performance.now() / 1000;
+    for (const z of zones) {
+      const cx = z.x + z.w / 2;
+      const cy = z.y + z.h / 2;
+      switch (z.kind) {
+        case 'mud': {
+          ctx.fillStyle = 'rgba(74, 50, 26, 0.6)';
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+          ctx.fillStyle = 'rgba(40, 26, 12, 0.5)';
+          for (let y = z.y; y < z.y + z.h; y++) for (let x = z.x; x < z.x + z.w; x++) {
+            if ((x * 7 + y * 13) % 3 === 0) ctx.fillRect(x + 0.2, y + 0.3, 0.5, 0.25);
+          }
+          break;
+        }
+        case 'wire': {
+          ctx.strokeStyle = 'rgba(190, 195, 205, 0.75)';
+          ctx.lineWidth = 0.05;
+          ctx.beginPath();
+          for (let y = z.y; y < z.y + z.h; y++) for (let x = z.x; x < z.x + z.w; x++) {
+            ctx.moveTo(x + 0.1, y + 0.1);
+            ctx.lineTo(x + 0.9, y + 0.9);
+            ctx.moveTo(x + 0.9, y + 0.1);
+            ctx.lineTo(x + 0.1, y + 0.9);
+          }
+          ctx.stroke();
+          break;
+        }
+        case 'boost': {
+          ctx.fillStyle = 'rgba(60, 210, 255, 0.16)';
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+          ctx.fillStyle = `rgba(120, 235, 255, ${0.45 + 0.3 * Math.sin(t * 6)})`;
+          for (let y = z.y; y < z.y + z.h; y++) for (let x = z.x; x < z.x + z.w; x++) ctx.fillRect(x + 0.35, y + 0.35, 0.3, 0.3);
+          break;
+        }
+        case 'steam': {
+          const on = Math.floor(this.roundTime / Math.max(0.5, z.a)) % 2 === 0;
+          ctx.strokeStyle = 'rgba(200, 205, 215, 0.6)';
+          ctx.lineWidth = 0.05;
+          ctx.strokeRect(z.x + 0.08, z.y + 0.08, z.w - 0.16, z.h - 0.16);
+          if (on) {
+            ctx.fillStyle = `rgba(235, 240, 245, ${0.4 + 0.2 * Math.sin(t * 14)})`;
+            ctx.fillRect(z.x, z.y, z.w, z.h);
+          }
+          break;
+        }
+        case 'gas': {
+          ctx.fillStyle = `rgba(110, 220, 70, ${0.22 + 0.08 * Math.sin(t * 2 + z.x)})`;
+          ctx.fillRect(z.x, z.y, z.w, z.h);
+          break;
+        }
+        case 'trap': {
+          ctx.strokeStyle = `rgba(255, 225, 60, ${0.6 + 0.3 * Math.sin(t * 5)})`;
+          ctx.lineWidth = 0.09;
+          ctx.strokeRect(z.x + 0.1, z.y + 0.1, z.w - 0.2, z.h - 0.2);
+          ctx.beginPath();
+          ctx.moveTo(cx + 0.15, cy - 0.5);
+          ctx.lineTo(cx - 0.2, cy + 0.05);
+          ctx.lineTo(cx + 0.1, cy + 0.05);
+          ctx.lineTo(cx - 0.15, cy + 0.5);
+          ctx.stroke();
+          break;
+        }
+        case 'ammo':
+        case 'heal': {
+          const heal = z.kind === 'heal';
+          ctx.fillStyle = heal ? 'rgba(240, 240, 240, 0.9)' : 'rgba(90, 100, 60, 0.95)';
+          ctx.fillRect(z.x + 0.15, z.y + 0.15, z.w - 0.3, z.h - 0.3);
+          ctx.fillStyle = heal ? '#e5484d' : '#e0b84a';
+          if (heal) {
+            ctx.fillRect(cx - 0.12, cy - 0.45, 0.24, 0.9);
+            ctx.fillRect(cx - 0.45, cy - 0.12, 0.9, 0.24);
+          } else {
+            for (let k = -1; k <= 1; k++) ctx.fillRect(cx - 0.08 + k * 0.3, cy - 0.35, 0.16, 0.7);
+          }
+          break;
+        }
+        case 'tele': {
+          ctx.strokeStyle = `rgba(200, 130, 255, ${0.6 + 0.3 * Math.sin(t * 4)})`;
+          ctx.lineWidth = 0.08;
+          ctx.strokeRect(z.x + 0.08, z.y + 0.08, z.w - 0.16, z.h - 0.16);
+          ctx.setLineDash([0.4, 0.3]);
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(Math.floor(z.a) + 0.5, Math.floor(z.b) + 0.5);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.arc(Math.floor(z.a) + 0.5, Math.floor(z.b) + 0.5, 0.4, 0, Math.PI * 2);
+          ctx.stroke();
+          break;
+        }
       }
     }
   }
@@ -1370,28 +1475,6 @@ export class Renderer {
       const len = Math.hypot(t.x2 - t.x1, t.y2 - t.y1) || 1;
       const dx = (t.x2 - t.x1) / len;
       const dy = (t.y2 - t.y1) / len;
-      if (t.fl) {
-        // 화염방사기: 총구에서 끝으로 갈수록 넓어지는 불줄기(겹쳐서 밝아진다)
-        const nx = -dy;
-        const ny = dx;
-        const sx = t.x1 + dx * 0.55;
-        const sy = t.y1 + dy * 0.55;
-        const wEnd = 0.55 + 0.25 * k;
-        ctx.fillStyle = `rgba(255, 110, 20, ${0.38 * k})`;
-        ctx.beginPath();
-        ctx.moveTo(sx + nx * 0.08, sy + ny * 0.08);
-        ctx.lineTo(t.x2 + nx * wEnd, t.y2 + ny * wEnd);
-        ctx.lineTo(t.x2 - nx * wEnd, t.y2 - ny * wEnd);
-        ctx.lineTo(sx - nx * 0.08, sy - ny * 0.08);
-        ctx.fill();
-        ctx.strokeStyle = `rgba(255, 225, 120, ${0.7 * k})`;
-        ctx.lineWidth = 0.14;
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(t.x1 + dx * (0.55 + (len - 0.55) * 0.7), t.y1 + dy * (0.55 + (len - 0.55) * 0.7));
-        ctx.stroke();
-        continue;
-      }
       // 탄 궤적: 바깥 번짐 + 밝은 심
       ctx.strokeStyle = `rgba(255, 170, 60, ${0.35 * k})`;
       ctx.lineWidth = 0.16;
@@ -2714,6 +2797,33 @@ function drawBoxes(g: CanvasRenderingContext2D, map: MapView, hs: Heights, T: nu
   }
 }
 
+/** 위에서 본 나무 한 그루(화분 흙 + 겹친 잎 뭉치). seed로 모양이 조금씩 달라진다 */
+function drawTree(g: CanvasRenderingContext2D, x: number, y: number, T: number, seed: number): void {
+  const cx = x * T + T / 2;
+  const cy = y * T + T / 2;
+  g.fillStyle = 'rgba(0, 0, 0, 0.38)';
+  g.beginPath();
+  g.ellipse(cx + T * 0.1, cy + T * 0.12, T * 0.52, T * 0.48, 0, 0, Math.PI * 2);
+  g.fill();
+  g.fillStyle = '#4a3622';
+  g.beginPath();
+  g.arc(cx, cy, T * 0.2, 0, Math.PI * 2);
+  g.fill();
+  const greens = ['#2f6b3a', '#3d8447', '#2a5c34', '#4c9652'];
+  for (let k = 0; k < 6; k++) {
+    const a = ((seed * 37 + k * 61) % 360) * (Math.PI / 180);
+    const r = T * (0.16 + ((seed + k * 7) % 5) * 0.02);
+    g.fillStyle = greens[(seed + k) % greens.length];
+    g.beginPath();
+    g.arc(cx + Math.cos(a) * T * 0.22, cy + Math.sin(a) * T * 0.22, r + T * 0.12, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.fillStyle = 'rgba(190, 235, 170, 0.35)';
+  g.beginPath();
+  g.arc(cx - T * 0.12, cy - T * 0.14, T * 0.16, 0, Math.PI * 2);
+  g.fill();
+}
+
 function findWallTiles(map: MapView): boolean[] {
   const wall = new Array<boolean>(map.w * map.h).fill(false);
   const seen = new Array<boolean>(map.w * map.h).fill(false);
@@ -2749,6 +2859,72 @@ function findWallTiles(map: MapView): boolean[] {
     }
   }
   return wall;
+}
+
+/**
+ * 층을 오가는 길 표시(작은 초록 화살표): 채운 화살표 = 위층으로 오르는 곳(계단의 낮은 끝, 사다리),
+ * 테두리만 있는 화살표 = 건물 1층 안으로 들어가는 문(양옆이 벽인 입구).
+ */
+function drawLevelArrows(g: CanvasRenderingContext2D, map: MapView, T: number): void {
+  const lv = map.levels;
+  if (!lv) return;
+  const wall = (x: number, y: number) => x < 0 || y < 0 || x >= map.w || y >= map.h || map.rows[y][x] === '#';
+  const at = (x: number, y: number) => (wall(x, y) ? '#' : lv[y][x]);
+  const high = (c: string) => (c === '2' ? 3 : c === '1' || c === 'B' || c === 'c' || c === 'd' ? 2 : 0);
+  const arrow = (cx: number, cy: number, dx: number, dy: number, filled: boolean) => {
+    const s = T * 0.28;
+    g.save();
+    g.translate(cx * T, cy * T);
+    g.rotate(Math.atan2(dy, dx));
+    g.beginPath();
+    g.moveTo(s, 0);
+    g.lineTo(-s * 0.7, -s * 0.8);
+    g.lineTo(-s * 0.25, 0);
+    g.lineTo(-s * 0.7, s * 0.8);
+    g.closePath();
+    g.lineWidth = Math.max(1, T * 0.05);
+    g.strokeStyle = 'rgba(10, 40, 20, 0.85)';
+    g.stroke();
+    if (filled) {
+      g.fillStyle = '#4ee08a';
+      g.fill();
+    } else {
+      g.strokeStyle = '#4ee08a';
+      g.lineWidth = Math.max(1, T * 0.035);
+      g.stroke();
+    }
+    g.restore();
+  };
+  const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      const c = at(x, y);
+      if (c === 's') {
+        // 계단: 낮은 끝(뒤가 계단이 아닌 칸)에만, 오르는 방향으로
+        for (const [dx, dy] of DIRS) {
+          const ahead = at(x + dx, y + dy);
+          const back = at(x - dx, y - dy);
+          if ((ahead === 's' || ahead === '1') && back !== 's' && back !== '#' && back !== '1') arrow(x + 0.5, y + 0.5, dx, dy, true);
+        }
+      } else if (c === 'l') {
+        let best = 0;
+        let bd: number[] | null = null;
+        for (const d of DIRS) {
+          const hgt = high(at(x + d[0], y + d[1]));
+          if (hgt > best) {
+            best = hgt;
+            bd = d;
+          }
+        }
+        if (bd) arrow(x + 0.5, y + 0.5, bd[0], bd[1], true);
+      } else if (c === 'u' || c === 'w') {
+        // 건물 문: 바깥(지붕 없는 1층 바닥)과 맞닿았고 양옆이 벽인 칸. 바깥 칸에 안쪽을 가리키는 화살표
+        for (const [dx, dy] of DIRS) {
+          if (at(x - dx, y - dy) === '0' && wall(x + dy, y + dx) && wall(x - dy, y - dx)) arrow(x - dx + 0.5, y - dy + 0.5, dx, dy, false);
+        }
+      }
+    }
+  }
 }
 
 function buildMapLayer(map: MapView, sprites: Sprites, lift: Float32Array | null): HTMLCanvasElement {
@@ -2869,6 +3045,22 @@ function buildMapLayer(map: MapView, sprites: Sprites, lift: Float32Array | null
       if (at(x, y) !== '#') continue;
       if (!wallTiles[y * map.w + x]) {
         // 화물: 아래·오른쪽으로 그림자를 깔고 상자
+        // 홀로 놓인 한 칸(둘레 8칸에 벽이 없다)은 조경이다: 자리마다 드럼통·나무·상자 가운데 하나
+        let lone = true;
+        for (let dy = -1; dy <= 1 && lone; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && at(x + dx, y + dy) === '#') lone = false;
+        const pick = lone ? (x * 73 + y * 151 + map.w) % 5 : 4;
+        if (pick <= 1) {
+          g.fillStyle = 'rgba(0, 0, 0, 0.4)';
+          g.beginPath();
+          g.ellipse(x * T + T * 0.58, y * T + T * 0.6, T * 0.42, T * 0.4, 0, 0, Math.PI * 2);
+          g.fill();
+          g.drawImage(sprites.barrel, x * T + T * 0.04, y * T + T * 0.04, T * 0.92, T * 0.92);
+          continue;
+        }
+        if (pick <= 3) {
+          drawTree(g, x, y, T, x * 31 + y * 17);
+          continue;
+        }
         g.fillStyle = 'rgba(0, 0, 0, 0.4)';
         g.fillRect(x * T + T * 0.12, y * T + T * 0.14, T, T);
         g.drawImage(sprites.crate, x * T + T * 0.02, y * T + T * 0.02, T * 0.96, T * 0.96);
@@ -2892,5 +3084,6 @@ function buildMapLayer(map: MapView, sprites: Sprites, lift: Float32Array | null
       if (at(x + 1, y) !== '#') g.fillRect((x + 1) * T - edge, y * T, edge, T);
     }
   }
+  drawLevelArrows(g, map, T);
   return layer;
 }

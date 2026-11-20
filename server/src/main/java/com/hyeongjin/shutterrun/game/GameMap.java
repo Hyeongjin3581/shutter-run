@@ -55,6 +55,8 @@ public final class GameMap implements Solid {
 		public static final String BREAK = "break";
 		public static final String LADDER = "ladder";
 		public static final String CYCLE = "cycle";
+		/** 시작 철창: 발판 없이 판이 시작되고 hold초 뒤에 저절로 열린다 */
+		public static final String START = "start";
 
 		public Gate(int x, int y, int w, int h, int tx, int ty, int tw, int th, double hold) {
 			this(x, y, w, h, tx, ty, tw, th, hold, HOLD);
@@ -70,7 +72,7 @@ public final class GameMap implements Solid {
 
 		/** 닫힌 채로 시작해 시간이 지나면 열리는 것(철문, 내려오는 사다리) */
 		public boolean opens() {
-			return HOLD.equals(kind) || LADDER.equals(kind);
+			return HOLD.equals(kind) || LADDER.equals(kind) || START.equals(kind);
 		}
 
 		/** 열린 채로 시작해 시간이 지나면 끝까지 막히는 것(다리, 부서지는 상자) */
@@ -92,6 +94,29 @@ public final class GameMap implements Solid {
 
 		public boolean triggers(int px, int py) {
 			return px >= tx && px < tx + tw && py >= ty && py < ty + th;
+		}
+	}
+
+	/**
+	 * 좀비탈출 모드의 구역 효과(규칙서 docs/escape-spec.md 4장). (x, y, w, h) 칸에 발을 딛고 있을 때(높이 0.5 미만) 걸린다.
+	 * kind: mud(모두 느려진다) · wire(좀비가 크게 느려진다) · boost(사람이 빨라진다) · steam(a초마다 켜졌다 꺼지며 켜진 동안 1초마다 피해 b)
+	 * · gas(늘 켜져 있고 1초마다 피해 b) · trap(밟으면 반지름 a 안의 좀비가 b초 멈춘다, 15초에 한 번) · ammo(한 사람에 한 번 탄을 채운다)
+	 * · heal(한 사람에 한 번 체력 +34) · tele(밟으면 칸 (a, b)로 옮겨진다 — 집라인·도약대)
+	 */
+	public record Zone(int x, int y, int w, int h, String kind, double a, double b) {
+		public static final java.util.Set<String> KINDS = java.util.Set.of("mud", "wire", "boost", "steam", "gas", "trap", "ammo",
+				"heal", "tele");
+
+		public boolean contains(double px, double py) {
+			return px >= x && px < x + w && py >= y && py < y + h;
+		}
+
+		public double cx() {
+			return x + w / 2.0;
+		}
+
+		public double cy() {
+			return y + h / 2.0;
 		}
 	}
 
@@ -162,6 +187,7 @@ public final class GameMap implements Solid {
 	/** 한 판의 길이(초). 맵 파일에 없으면 Rules.ROUND_SECONDS. 길이 긴 좀비탈출 맵은 더 길게 둔다 */
 	private final int roundSeconds;
 	private final List<Gate> gates;
+	private final List<Zone> zones;
 
 	GameMap(String id, String name, String description, int width, int height, List<String> rows, boolean[] walls,
 			List<Tile> humanSpawns, List<Tile> zombieSpawns, List<Tile> exits, List<ExitZone> exitZones) {
@@ -173,13 +199,14 @@ public final class GameMap implements Solid {
 			List<Tile> humanSpawns, List<Tile> zombieSpawns, List<Tile> exits, List<ExitZone> exitZones,
 			byte[] levels) {
 		this(id, name, description, width, height, rows, walls, humanSpawns, zombieSpawns, exits, exitZones, levels,
-				MODE_STAGE, List.of(), Rules.ROUND_SECONDS);
+				MODE_STAGE, List.of(), Rules.ROUND_SECONDS, List.of());
 	}
 
 	/** mode: MODE_STAGE 또는 MODE_ESCAPE, gates: 좀비탈출 모드의 철문들(순서 = 번호) */
 	GameMap(String id, String name, String description, int width, int height, List<String> rows, boolean[] walls,
 			List<Tile> humanSpawns, List<Tile> zombieSpawns, List<Tile> exits, List<ExitZone> exitZones,
-			byte[] levels, String mode, List<Gate> gates, int roundSeconds) {
+			byte[] levels, String mode, List<Gate> gates, int roundSeconds, List<Zone> zones) {
+		this.zones = List.copyOf(zones);
 		this.roundSeconds = roundSeconds;
 		this.mode = mode;
 		this.gates = List.copyOf(gates);
@@ -247,6 +274,10 @@ public final class GameMap implements Solid {
 
 	public List<Gate> gates() {
 		return gates;
+	}
+
+	public List<Zone> zones() {
+		return zones;
 	}
 
 	/** 2층·계단·낮은 상자가 있는 맵인가 */

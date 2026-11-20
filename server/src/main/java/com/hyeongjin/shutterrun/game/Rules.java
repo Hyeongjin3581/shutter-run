@@ -139,21 +139,20 @@ public final class Rules {
 	// 좀비탈출 모드(규칙서 docs/escape-spec.md)
 	/** 사람이 먼저 달아나는 시간. 이 뒤에 좀비가 풀려난다 */
 	public static final double ESCAPE_HEAD_START = 8.0;
-	/** 러너 좀비 속도(사람 기본 4.0보다 조금 느리지만 달리기 때는 더 빠르다). 난이도 속도 보너스를 더한다 */
-	public static final double ESCAPE_ZOMBIE_SPEED = 3.4;
+	// 좀비 속도는 사람 기본 속도 × Difficulty.escapeSpeedFactor()(1.2 / 1.5 / 2). 달리기(러너 능력)는 이 모드에서 쓰지 않는다
 	/** 처음 풀려나는 좀비 수 = BASE + PER_HUMAN × 인원. 그 뒤 REINFORCE_EVERY초마다 인원 수만큼 늘어난다(전체 ESCAPE_MAX_ZOMBIES까지) */
-	public static final int ESCAPE_BASE_ZOMBIES = 2;
+	public static final int ESCAPE_BASE_ZOMBIES = 3;
 	public static final int ESCAPE_ZOMBIES_PER_HUMAN = 2;
 	public static final double ESCAPE_REINFORCE_EVERY = 45.0;
 	public static final int ESCAPE_MAX_ZOMBIES = 60;
 	/** 좀비에게 한 번 맞으면 닳는 체력(세 번이면 쓰러진다) */
 	public static final int ESCAPE_ZOMBIE_DAMAGE = 34;
 	/** 가장 뒤의 사람보다 이 걸음 수 넘게 뒤처진 좀비는 사람 뒤쪽 출현 지점으로 옮겨 온다 */
-	public static final int ESCAPE_LAG_STEPS = 120;
+	public static final int ESCAPE_LAG_STEPS = 60;
 	/** 출현 지점은 가장 뒤의 사람보다 이 걸음 수 이상 뒤여야 한다 */
-	public static final int ESCAPE_SPAWN_BEHIND = 50;
-	/** 탈출한 사람이 받는 크레딧 */
-	public static final int ESCAPE_REWARD = 150;
+	public static final int ESCAPE_SPAWN_BEHIND = 28;
+	/** 사람을 때린 좀비는 이 시간 동안 멈칫한다(한번 잡혀도 빠져나갈 틈이 생긴다) */
+	public static final double ESCAPE_HIT_RECOVER = 2.0;
 
 	private Rules() {
 	}

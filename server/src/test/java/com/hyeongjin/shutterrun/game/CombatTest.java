@@ -343,7 +343,7 @@ class CombatTest {
 	@ParameterizedTest(name = "{0}: 좀비는 화면 밖 무작위 위치에서 나온다")
 	@CsvSource({ "NORMAL", "VERY_HARD" })
 	void 좀비는_사람_화면_밖_무작위_위치에서_나온다(Difficulty d) {
-		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
+		GameMap warehouse = MapLoader.loadResource("maps/flat-warehouse.json");
 		World w = new World(warehouse, new Random(7));
 		Human h = w.spawn(1);
 		w.setDifficulty(d);

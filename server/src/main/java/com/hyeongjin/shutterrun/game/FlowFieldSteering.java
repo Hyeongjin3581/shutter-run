@@ -50,7 +50,19 @@ public final class FlowFieldSteering implements ZombieSteering {
 		for (Human h : world.humans()) {
 			if (h.isTargetable()) {
 				// 몸을 받치고 있는 칸(가장자리에 걸터 서 있으면 그 높은 칸). 지붕이 있는 맵에서는 겹까지
-				int node = world.supportNode(h, Rules.PLAYER_RADIUS);
+				int node;
+				if (h.grounded || h.supportNode < 0 || Math.hypot(h.x - h.supportX, h.y - h.supportY) > 1.0) {
+					node = world.supportNode(h, Rules.PLAYER_RADIUS);
+					if (h.grounded) {
+						h.supportNode = node;
+						h.supportX = h.x;
+						h.supportY = h.y;
+					}
+				} else {
+					// 공중(제자리 점프): 뛰기 전에 서 있던 칸을 그대로 쓴다. 높은 층 가장자리에 걸터 서서 뛰어도
+					// 좀비가 몸 중심 아래의 낮은 칸으로 몰려가지 않는다(1칸 넘게 벗어나면 정말 뛰어내린 것이다)
+					node = h.supportNode;
+				}
 				sources[i++] = world.map().hasRoofs() ? node : node % (w * world.map().height());
 			}
 		}

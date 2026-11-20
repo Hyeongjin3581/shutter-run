@@ -155,7 +155,7 @@ class GameWebSocketTest {
 		assertThat(codex.get("maps").get(3).get("id").asString()).isEqualTo("italy");
 		assertThat(codex.get("maps").get(2).get("id").asString()).isEqualTo("villa");
 		assertThat(codex.get("maps").get(2).get("levels").size()).isEqualTo(44); // 층이 있는 맵만 levels를 싣는다
-		assertThat(codex.get("maps").get(0).has("levels")).isFalse();
+		assertThat(codex.get("maps").get(0).has("levels")).isTrue(); // 물류창고에도 2·3층 구조물이 생겼다
 		JsonNode minigun = codex.get("guns").get(3);
 		assertThat(minigun.get("id").asString()).isEqualTo("MINIGUN"); // id는 그대로
 		assertThat(minigun.get("label").asString()).isEqualTo("MG3"); // 표시 이름만 MG3

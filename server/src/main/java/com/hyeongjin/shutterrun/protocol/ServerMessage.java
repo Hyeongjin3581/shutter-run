@@ -36,7 +36,8 @@ public sealed interface ServerMessage {
 	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	record MapView(String id, String name, int w, int h, List<String> rows, List<int[]> exits, List<String> levels,
-			String mode, Integer round, List<com.hyeongjin.shutterrun.game.GameMap.Gate> gates) {
+			String mode, Integer round, List<com.hyeongjin.shutterrun.game.GameMap.Gate> gates,
+			List<com.hyeongjin.shutterrun.game.GameMap.Zone> zones) {
 	}
 
 	/**

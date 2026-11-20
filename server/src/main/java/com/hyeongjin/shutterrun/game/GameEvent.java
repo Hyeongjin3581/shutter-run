@@ -70,6 +70,11 @@ public record GameEvent(String kind, Integer player, Integer zombie, Integer hp,
 		return new GameEvent("released", null, null, null, null, count, null, null, null, null, null, null, null);
 	}
 
+	/** 좀비탈출의 구역 효과가 일어났다(type = 구역 종류, player = 밟은 사람, x1·y1 = 구역 가운데) */
+	public static GameEvent zone(String kind, int playerId, double x, double y) {
+		return of("zone", playerId, null, null, x, y, null, null, kind, null, null);
+	}
+
 	public static GameEvent revived(int playerId, int byId) {
 		return of("revived", playerId, null, null, null, null, null, null, null, byId, null);
 	}

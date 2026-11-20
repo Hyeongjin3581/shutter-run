@@ -19,7 +19,7 @@ class PerfProbeTest {
 
 	@Test
 	void 좀비_200마리_한_틱_시간() {
-		for (String id : List.of("warehouse", "subway", "villa", "italy")) {
+		for (String id : List.of("flat-warehouse", "flat-subway", "villa", "italy")) {
 			measure(id);
 		}
 	}

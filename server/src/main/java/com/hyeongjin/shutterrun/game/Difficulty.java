@@ -86,6 +86,24 @@ public enum Difficulty {
 		return null;
 	}
 
+	/** 좀비탈출 모드: 좀비 속도 = 사람 기본 속도 × 이 값(보통 1.2, 어려움 1.5, 매우 어려움 2) */
+	public double escapeSpeedFactor() {
+		return switch (this) {
+			case NORMAL -> 1.2;
+			case HARD -> 1.5;
+			case VERY_HARD -> 2.0;
+		};
+	}
+
+	/** 좀비탈출 모드: 탈출한 사람이 받는 크레딧(보통 1500, 어려움 2500, 매우 어려움 4000) */
+	public int escapeReward() {
+		return switch (this) {
+			case NORMAL -> 1500;
+			case HARD -> 2500;
+			case VERY_HARD -> 4000;
+		};
+	}
+
 	/** 좀비 체력 배수(종류별 체력에 곱해 반올림) */
 	public double hpFactor() {
 		return hpFactor;

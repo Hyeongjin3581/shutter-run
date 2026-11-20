@@ -631,7 +631,7 @@ public final class Room {
 					}
 				}
 				case "escaped" -> {
-					int reward = world.isEscape() ? Rules.ESCAPE_REWARD : escapeReward(world.human(p.id));
+					int reward = world.isEscape() ? world.difficulty().escapeReward() : escapeReward(world.human(p.id));
 					p.credits += reward;
 					p.earned += reward;
 					profileDirty.add(p);
@@ -817,7 +817,7 @@ public final class Room {
 		return new ServerMessage.MapView(map.id(), map.name(), map.width(), map.height(), map.rows(), exits,
 				map.levels(), map.isEscape() ? map.mode() : null,
 				map.roundSeconds() == Rules.ROUND_SECONDS ? null : map.roundSeconds(),
-				map.gates().isEmpty() ? null : map.gates());
+				map.gates().isEmpty() ? null : map.gates(), map.zones().isEmpty() ? null : map.zones());
 	}
 
 	private ServerMessage.Me me(Player p) {

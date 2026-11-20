@@ -3,16 +3,16 @@
 
 export type BaseGunId = 'PISTOL' | 'SMG' | 'RIFLE' | 'MINIGUN' | 'BAZOOKA';
 /** 좀비탈출 모드에서 시작할 때 고르는 총(docs/escape-spec.md 3장). 살 수 없고(price -1) 하나만 든다 */
-export type EscapeGunId = 'E_MARSHAL' | 'E_SMG' | 'E_PISTOL' | 'E_MINIGUN' | 'E_FLAMER';
+export type EscapeGunId = 'E_MARSHAL' | 'E_SMG' | 'E_PISTOL' | 'E_MINIGUN';
 export type GunId = BaseGunId | EscapeGunId;
 export type DifficultyId = 'NORMAL' | 'HARD' | 'VERY_HARD';
 export type ItemId = 'SMG' | 'RIFLE' | 'MINIGUN' | 'BAZOOKA' | 'MEDKIT' | 'AMMO' | 'BARRICADE';
 
 /** 서버 Gun enum 순서. 스냅숏의 o(가진 총 비트)를 풀 때 쓴다. */
-export const GUN_ORDER: GunId[] = ['PISTOL', 'SMG', 'RIFLE', 'MINIGUN', 'BAZOOKA', 'E_MARSHAL', 'E_SMG', 'E_PISTOL', 'E_MINIGUN', 'E_FLAMER'];
+export const GUN_ORDER: GunId[] = ['PISTOL', 'SMG', 'RIFLE', 'MINIGUN', 'BAZOOKA', 'E_MARSHAL', 'E_SMG', 'E_PISTOL', 'E_MINIGUN'];
 /** 좀비탈출 모드의 총(고르는 화면과 1~5 키 순서) */
-export const ESCAPE_GUNS: EscapeGunId[] = ['E_MARSHAL', 'E_SMG', 'E_PISTOL', 'E_MINIGUN', 'E_FLAMER'];
-const GUN_LOOK: Record<EscapeGunId, BaseGunId> = { E_MARSHAL: 'RIFLE', E_SMG: 'SMG', E_PISTOL: 'PISTOL', E_MINIGUN: 'MINIGUN', E_FLAMER: 'SMG' };
+export const ESCAPE_GUNS: EscapeGunId[] = ['E_MARSHAL', 'E_SMG', 'E_PISTOL', 'E_MINIGUN'];
+const GUN_LOOK: Record<EscapeGunId, BaseGunId> = { E_MARSHAL: 'RIFLE', E_SMG: 'SMG', E_PISTOL: 'PISTOL', E_MINIGUN: 'MINIGUN' };
 /** 그림·소리에 쓰는 총: 좀비탈출의 총은 닮은 기본 총의 그림과 소리를 쓴다 */
 export function gunLook(g: GunId): BaseGunId {
   return (GUN_LOOK as Record<string, BaseGunId>)[g] ?? (g as BaseGunId);
@@ -66,8 +66,13 @@ export interface MapView {
   mode?: string;
   /** 한 판의 길이(초). 없으면 rules.roundSeconds */
   round?: number;
+  /**
+   * 좀비탈출의 구역 효과(발을 딛고 있을 때만, 높이 0.5 미만). kind: mud(모두 느림) · wire(좀비가 크게 느림) · boost(사람이 빠름)
+   * · steam(a초마다 켜졌다 꺼짐, 피해 b) · gas(늘 피해 b) · trap(좀비를 멈추는 덫) · ammo · heal · tele(칸 (a, b)로 옮김)
+   */
+  zones?: { x: number; y: number; w: number; h: number; kind: string; a: number; b: number }[];
   /** 좀비탈출의 장치들. kind: hold(버티면 열리는 철문) · shut(밟으면 잠깐 닫히는 셔터) · collapse(밟고 나면 무너지는 다리)
-   * · break(밟고 나면 부서지는 상자 앞) · ladder(한참 뒤 내려오는 사다리) · cycle(발판 없이 열렸다 닫혔다 하는 문) */
+   * · break(밟고 나면 부서지는 상자 앞) · ladder(한참 뒤 내려오는 사다리) · cycle(발판 없이 열렸다 닫혔다 하는 문) · start(시작 철창: hold초 뒤에 저절로 열린다) */
   gates?: { x: number; y: number; w: number; h: number; tx: number; ty: number; tw: number; th: number; hold: number; kind?: string }[];
 }
 
@@ -226,7 +231,9 @@ export interface GameEventMsg {
     /** 좀비탈출: 철문 열림 */
     | 'gateOpen'
     /** 좀비탈출: 좀비가 풀려남(count = 마릿수) */
-    | 'released';
+    | 'released'
+    /** 좀비탈출: 구역 효과가 일어남(type = 구역 종류, player = 밟은 사람, x1·y1 = 구역 가운데) */
+    | 'zone';
   type?: string;
   player?: number;
   zombie?: number;

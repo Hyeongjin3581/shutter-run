@@ -33,6 +33,10 @@ public final class Human extends Body {
 	double kvx;
 	double kvy;
 	Gun gun = Gun.PISTOL;
+	/** 마지막으로 땅에 서 있을 때 몸을 받치던 칸(길찾기용, World.supportNode). 제자리에서 뛰는 동안에도 좀비가 이 칸으로 온다. 없으면 -1 */
+	int supportNode = -1;
+	double supportX;
+	double supportY;
 	/** 좀비탈출 모드에서 고른 총. 이 총 하나만 들고, 쓰러졌다 일어나도 그대로다. 다른 모드에서는 null */
 	Gun kit;
 	double nextFireAt;

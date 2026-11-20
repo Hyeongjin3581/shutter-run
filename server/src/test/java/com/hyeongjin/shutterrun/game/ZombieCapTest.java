@@ -12,7 +12,7 @@ import org.junit.jupiter.api.Test;
  */
 class ZombieCapTest {
 
-	private static final GameMap MAP = MapLoader.loadResource("maps/warehouse.json");
+	private static final GameMap MAP = MapLoader.loadResource("maps/flat-warehouse.json");
 
 	/** 좀비에게 맞아도 쓰러지지 않게 한다(수만 보는 테스트용) */
 	private static void sturdy(Human h) {

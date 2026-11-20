@@ -132,6 +132,19 @@ public final class World {
 	private final boolean[] gateClosing;
 	private final List<GameMap.Tile> spawnPicks = new ArrayList<>();
 	private boolean released;
+	/** 좀비탈출: 시작 철창이 열리는 시각(없으면 0) */
+	private final double startCageSeconds;
+	/** 구역 효과 수치: 이 높이 미만으로 발을 딛고 있을 때만 걸린다 / 진흙 / 철조망(사람, 좀비) / 가속 / 덫 재사용 / 구급 회복량 */
+	static final double ZONE_HEIGHT = 0.5;
+	static final double ZONE_MUD = 0.55;
+	static final double ZONE_WIRE_HUMAN = 0.85;
+	static final double ZONE_WIRE_ZOMBIE = 0.35;
+	static final double ZONE_BOOST = 1.6;
+	static final double ZONE_TRAP_COOLDOWN = 15.0;
+	static final int ZONE_HEAL = 34;
+	private final List<GameMap.Zone> zoneList;
+	private final double[] zoneReadyAt;
+	private final List<java.util.Set<Integer>> zoneUsed = new ArrayList<>();
 	/** 좀비탈출: 이번 판에 내보낸 좀비 수 */
 	private int escapeSpawned;
 	private boolean escapeZombies = true;
@@ -151,6 +164,13 @@ public final class World {
 		this.waves = new WaveDirector(difficulty, random);
 		this.exitIndex = random.nextInt(map.exitZones().size());
 		this.escape = map.isEscape();
+		this.startCageSeconds = map.gates().stream().filter(g -> GameMap.Gate.START.equals(g.kind()))
+				.mapToDouble(GameMap.Gate::hold).max().orElse(0);
+		this.zoneList = map.zones();
+		this.zoneReadyAt = new double[zoneList.size()];
+		for (int i = 0; i < zoneList.size(); i++) {
+			zoneUsed.add(new java.util.HashSet<>());
+		}
 		this.progress = escape ? buildProgress() : null;
 		this.gateState = new int[map.gates().size()];
 		this.gateOpenAt = new double[map.gates().size()];
@@ -329,6 +349,10 @@ public final class World {
 		java.util.Arrays.fill(gateState, GATE_CLOSED);
 		java.util.Arrays.fill(gateClosing, false);
 		released = false;
+		java.util.Arrays.fill(zoneReadyAt, 0);
+		for (java.util.Set<Integer> used : zoneUsed) {
+			used.clear();
+		}
 		escapeSpawned = 0;
 		nextLagCheckAt = 0;
 		nextZombieId = 1;
@@ -656,8 +680,10 @@ public final class World {
 	}
 
 	private int[] buildProgress() {
+		// 두 겹(아래 = 바닥·건물 안, 위 = 지붕 위)으로 걸음 수를 재고, 칸마다 두 겹 가운데 작은 값을 쓴다
 		int w = map.width();
-		int[] dist = new int[w * map.height()];
+		int tiles = w * map.height();
+		int[] dist = new int[tiles * 2];
 		java.util.Arrays.fill(dist, -1);
 		java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
 		for (GameMap.Tile s : map.humanSpawns()) {
@@ -666,19 +692,33 @@ public final class World {
 		}
 		int[][] dirs = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
 		while (!queue.isEmpty()) {
-			int i = queue.poll();
-			int x = i % w;
-			int y = i / w;
+			int node = queue.poll();
+			boolean up = node >= tiles;
+			int tile = up ? node - tiles : node;
+			int x = tile % w;
+			int y = tile / w;
 			for (int[] d : dirs) {
 				int nx = x + d[0];
 				int ny = y + d[1];
-				if (!map.isWall(nx, ny) && dist[ny * w + nx] < 0 && map.canMove(x, y, nx, ny)) {
-					dist[ny * w + nx] = dist[i] + 1;
-					queue.add(ny * w + nx);
+				if (map.isWall(nx, ny)) {
+					continue;
+				}
+				for (int layer = 0; layer < 2; layer++) {
+					int next = ny * w + nx + layer * tiles;
+					if (dist[next] < 0 && map.canMove(x, y, up, nx, ny, layer == 1)) {
+						dist[next] = dist[node] + 1;
+						queue.add(next);
+					}
 				}
 			}
 		}
-		return dist;
+		int[] out = new int[tiles];
+		for (int i = 0; i < tiles; i++) {
+			int lo = dist[i];
+			int hi = dist[i + tiles];
+			out[i] = lo < 0 ? hi : hi < 0 ? lo : Math.min(lo, hi);
+		}
+		return out;
 	}
 
 	/** 가장 뒤에 있는(시작 지점에 가까운) 사람의 걸음 수. 쫓을 사람이 없으면 -1 */
@@ -734,6 +774,12 @@ public final class World {
 		escapeZombies = on;
 	}
 
+	/** 테스트용: 철문 하나를 연다 */
+	void openGate(int i) {
+		gateState[i] = GATE_OPEN;
+		terrain.openGate(map.gates().get(i));
+	}
+
 	/** 테스트용: 철문을 모두 연다 */
 	void openAllGates() {
 		for (int i = 0; i < gateState.length; i++) {
@@ -746,6 +792,7 @@ public final class World {
 
 	/** 지금 있어야 할 좀비 수: 처음 BASE + PER_HUMAN × 인원, 그 뒤 REINFORCE_EVERY초마다 인원 수만큼 더 */
 	int escapeZombieTarget(double time) {
+		time -= startCageSeconds; // 시작 철창이 있으면 그만큼 늦게 풀려난다(철창이 열린 뒤의 여유는 그대로)
 		if (time < Rules.ESCAPE_HEAD_START) {
 			return 0;
 		}
@@ -769,7 +816,7 @@ public final class World {
 			released = true;
 			emit(GameEvent.released(target));
 		}
-		double speed = Rules.ESCAPE_ZOMBIE_SPEED + difficulty.speedBonus();
+		double speed = Rules.PLAYER_SPEED * difficulty.escapeSpeedFactor(); // 늘 사람보다 빠르다
 		for (int i = 0; i < 2 && zombies.size() < target; i++) {
 			GameMap.Tile t = escapeSpawnTile(escapeSpawned < escapeZombieTarget(Rules.ESCAPE_HEAD_START));
 			if (t == null) {
@@ -812,17 +859,22 @@ public final class World {
 			GameMap.Gate g = gates.get(i);
 			boolean shut = GameMap.Gate.SHUT.equals(g.kind());
 			if (g.cycles()) {
-				// 여닫이 문: hold초마다 열렸다 닫혔다 한다. 사람이 걸쳐 있으면 닫히지 않고 기다린다
+				// 여닫이 문: hold초마다 열렸다 닫혔다 한다. 사람이나 좀비가 걸쳐 있으면 닫히지 않고 기다린다
 				boolean want = ((int) Math.floor((time + TIME_EPS) / g.hold()) + i) % 2 == 1;
 				boolean closed = terrain.isGate(g.x(), g.y());
-				if (want && !closed && !humanOnGate(g)) {
-					terrain.closeGate(g);
-					evictZombies(g);
+				if (want && !closed && !humanOnGate(g) && !zombieOnGate(g)) {
+					terrain.closeGate(g); // 문에 걸친 좀비도 비킬 때까지 기다린다(뒤로 돌려보내면 빠른 문을 영영 못 지난다)
 				} else if (!want && closed) {
 					terrain.openGate(g);
 				}
 				gateState[i] = GATE_OPEN; // 밟을 발판이 없다(다음 장치 안내에서 빠진다)
 				continue;
+			}
+			if (gateState[i] == GATE_CLOSED && GameMap.Gate.START.equals(g.kind())) {
+				// 시작 철창: 밟을 발판 없이 판이 시작되자마자 세기 시작해 hold초에 열린다
+				gateState[i] = GATE_COUNTING;
+				gateOpenAt[i] = g.hold();
+				emit(GameEvent.gate(i, Math.max(0, g.hold() - time), g.kind()));
 			}
 			if (gateState[i] == GATE_CLOSED) {
 				for (Human h : humans.values()) {
@@ -864,6 +916,16 @@ public final class World {
 		for (Human h : humans.values()) {
 			if (!h.escaped && h.x + Rules.PLAYER_RADIUS > g.x() && h.x - Rules.PLAYER_RADIUS < g.x() + g.w()
 					&& h.y + Rules.PLAYER_RADIUS > g.y() && h.y - Rules.PLAYER_RADIUS < g.y() + g.h()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean zombieOnGate(GameMap.Gate g) {
+		for (Zombie z : zombies) {
+			if (z.x + Rules.ZOMBIE_RADIUS > g.x() && z.x - Rules.ZOMBIE_RADIUS < g.x() + g.w()
+					&& z.y + Rules.ZOMBIE_RADIUS > g.y() && z.y - Rules.ZOMBIE_RADIUS < g.y() + g.h()) {
 				return true;
 			}
 		}
@@ -914,6 +976,107 @@ public final class World {
 		return terrain.isGate(g.x(), g.y()) ? 200 + left : 0;
 	}
 
+	// ---------------------------------------------------------------- 구역 효과(규칙서 docs/escape-spec.md 4장)
+
+	/** 발을 딛고 있는 구역(높이 0.5 미만일 때만 — 상자·2층 위에서는 걸리지 않는다). 없으면 null */
+	private GameMap.Zone zoneAt(Body b) {
+		if (zoneList.isEmpty() || b.z >= ZONE_HEIGHT) {
+			return null;
+		}
+		for (GameMap.Zone z : zoneList) {
+			if (z.contains(b.x, b.y)) {
+				return z;
+			}
+		}
+		return null;
+	}
+
+	/** 구역에 따른 이동 속도 배수(화면의 예측 main.ts zoneSpeed와 같은 값) */
+	double zoneSpeed(Body b, boolean human) {
+		GameMap.Zone z = zoneAt(b);
+		if (z == null) {
+			return 1;
+		}
+		return switch (z.kind()) {
+			case "mud" -> ZONE_MUD;
+			case "wire" -> human ? ZONE_WIRE_HUMAN : ZONE_WIRE_ZOMBIE;
+			case "boost" -> human ? ZONE_BOOST : 1;
+			default -> 1;
+		};
+	}
+
+	/** 증기가 지금 뿜어져 나오는가(a초 켜짐, a초 꺼짐) */
+	public static boolean steamOn(GameMap.Zone z, double time) {
+		return ((int) Math.floor(time / Math.max(0.5, z.a()))) % 2 == 0;
+	}
+
+	private void updateZones(double time) {
+		for (int i = 0; i < zoneList.size(); i++) {
+			GameMap.Zone z = zoneList.get(i);
+			String kind = z.kind();
+			if (kind.equals("mud") || kind.equals("wire") || kind.equals("boost")) {
+				continue;
+			}
+			for (Human h : humans.values()) {
+				if (!h.isTargetable() || h.z >= ZONE_HEIGHT || !z.contains(h.x, h.y)) {
+					continue;
+				}
+				switch (kind) {
+					case "steam", "gas" -> {
+						if ((kind.equals("gas") || steamOn(z, time)) && time >= Rules.SPAWN_PROTECTION_SECONDS
+								&& time >= h.acidNextAt - 1e-9) {
+							h.acidNextAt = time + 1.0;
+							damage(h, (int) z.b(), null, time, false);
+						}
+					}
+					case "trap" -> {
+						if (time >= zoneReadyAt[i]) {
+							zoneReadyAt[i] = time + ZONE_TRAP_COOLDOWN;
+							for (Zombie zb : zombies) {
+								if (Math.hypot(zb.x - z.cx(), zb.y - z.cy()) <= z.a()) {
+									zb.stunUntil = Math.max(zb.stunUntil, time + z.b());
+									zb.kvx = 0;
+									zb.kvy = 0;
+								}
+							}
+							emit(GameEvent.zone(kind, h.playerId, z.cx(), z.cy()));
+						}
+					}
+					case "ammo" -> {
+						if (zoneUsed.get(i).add(h.playerId)) {
+							h.refill(h.gun);
+							h.reloadUntil = 0;
+							emit(GameEvent.zone(kind, h.playerId, z.cx(), z.cy()));
+						}
+					}
+					case "heal" -> {
+						if (h.hp < Rules.PLAYER_HP && zoneUsed.get(i).add(h.playerId)) {
+							h.hp = Math.min(Rules.PLAYER_HP, h.hp + ZONE_HEAL);
+							emit(GameEvent.zone(kind, h.playerId, z.cx(), z.cy()));
+						}
+					}
+					case "tele" -> {
+						emit(GameEvent.zone(kind, h.playerId, z.cx(), z.cy()));
+						h.x = Math.floor(z.a()) + 0.5;
+						h.y = Math.floor(z.b()) + 0.5;
+						h.z = map.floorAt(h.x, h.y);
+						h.vz = 0;
+						h.grounded = true;
+						h.kvx = 0;
+						h.kvy = 0;
+					}
+					default -> {
+					}
+				}
+			}
+		}
+	}
+
+	/** 구역의 쓸 수 있는 상태(스냅숏용): trap이 다시 쓸 수 있을 때까지 남은 초(올림), 그 밖에는 0 */
+	public int zoneCooldown(int i, double time) {
+		return (int) Math.ceil(Math.max(0, zoneReadyAt[i] - time));
+	}
+
 	// ---------------------------------------------------------------- 이벤트
 
 	void emit(GameEvent event) {
@@ -939,6 +1102,9 @@ public final class World {
 		pickupItems();
 		grid.rebuild(zombies);
 		fire(time);
+		if (!zoneList.isEmpty()) {
+			updateZones(time);
+		}
 		if (escape) {
 			updateGates(time);
 			escapeSpawns(time);
@@ -1036,7 +1202,13 @@ public final class World {
 			if (h.escaped) {
 				continue;
 			}
-			double step = Rules.PLAYER_SPEED * h.gun.moveFactor() * Rules.DT; // 좀비탈출의 총은 이동 속도가 다르다(화면 예측도 같은 값)
+			if (h.grounded) {
+				// 뛰기 전에 몸을 받치던 칸을 적어 둔다(제자리 점프 중에도 좀비가 이 칸으로 온다 — FlowFieldSteering.prepare)
+				h.supportNode = supportNode(h, Rules.PLAYER_RADIUS);
+				h.supportX = h.x;
+				h.supportY = h.y;
+			}
+			double step = Rules.PLAYER_SPEED * h.gun.moveFactor() * zoneSpeed(h, true) * Rules.DT; // 좀비탈출의 총은 이동 속도가 다르다(화면 예측도 같은 값)
 			if (h.isTargetable()) {
 				if (h.jump) {
 					startJump(h);
@@ -1706,7 +1878,9 @@ public final class World {
 		int cx = (int) Math.floor(z.x);
 		int cy = (int) Math.floor(z.y);
 		boolean yielding = z.stuckTicks > STUCK_TICKS;
-		for (int gy = cy - 1; gy <= cy + 1; gy++) {
+		// 사다리 칸에서는 다른 좀비에게 밀리지 않는다(여럿이 몰리면 서로 밀어 떨어뜨려 아무도 못 오른다)
+		boolean onLadder = map.isLadder(cx, cy);
+		for (int gy = cy - 1; gy <= cy + 1 && !onLadder; gy++) {
 			for (int gx = cx - 1; gx <= cx + 1; gx++) {
 				for (int j = grid.first(gx, gy); j != SpatialGrid.NONE; j = grid.next(j)) {
 					if (j == i) {
@@ -1741,7 +1915,7 @@ public final class World {
 			mx /= len;
 			my /= len;
 		}
-		double speed = z.speed * (time < z.sprintUntil ? SPRINT_FACTOR : 1);
+		double speed = z.speed * (time < z.sprintUntil ? SPRINT_FACTOR : 1) * zoneSpeed(z, false);
 		double step = speed * Rules.DT;
 		want[0] = mx;
 		want[1] = my;
@@ -1810,6 +1984,9 @@ public final class World {
 	private boolean useAbility(Zombie z, double time) {
 		switch (z.type) {
 			case RUNNER -> {
+				if (escape) {
+					return false; // 좀비탈출: 속도가 이미 사람보다 빠르므로 달리기 능력은 쓰지 않는다
+				}
 				if (z.actionAt == 0) {
 					z.actionAt = time + SPRINT_FIRST;
 				}
@@ -2063,6 +2240,9 @@ public final class World {
 			Zombie attacker = touchingZombie(h, contact, false);
 			if (attacker != null) {
 				damage(h, escape ? Rules.ESCAPE_ZOMBIE_DAMAGE : Rules.ZOMBIE_DAMAGE, attacker.id, time, true);
+				if (escape) {
+					attacker.stunUntil = Math.max(attacker.stunUntil, time + Rules.ESCAPE_HIT_RECOVER);
+				}
 			}
 		}
 	}

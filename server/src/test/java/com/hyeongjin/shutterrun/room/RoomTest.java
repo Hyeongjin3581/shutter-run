@@ -34,7 +34,7 @@ class RoomTest {
 	private final InMemoryProfileStore store = new InMemoryProfileStore();
 	private final ProfileService profiles = new ProfileService(store);
 
-	private static final GameMap MAP = MapLoader.loadResource("maps/warehouse.json");
+	private static final GameMap MAP = MapLoader.loadResource("maps/flat-warehouse.json");
 
 	@BeforeEach
 	void setUp() {
@@ -841,7 +841,7 @@ class RoomTest {
 
 	@Test
 	void 맵은_방장만_대기실에서_바꿀_수_있다() {
-		GameMap subway = MapLoader.loadResource("maps/subway.json");
+		GameMap subway = MapLoader.loadResource("maps/flat-subway.json");
 		room = new Room("MAPS22", false, new MessageCodec(), List.of(MAP, subway), profiles, closedRooms::add);
 		FakeConnection a = join("a", "형진");
 		FakeConnection b = join("b", "민수");

@@ -69,7 +69,7 @@ class StageFlowTest {
 	@CsvSource({ "NORMAL, 6", "HARD, 5", "VERY_HARD, 4" })
 	void 특수좀비는_2웨이브부터_난이도별_비율로_섞이고_일반_자리의_절반쯤은_원피스다(Difficulty d, int every) {
 		assertThat(d.specialEvery()).isEqualTo(every);
-		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
+		GameMap warehouse = MapLoader.loadResource("maps/flat-warehouse.json");
 		World w = new World(warehouse, new Random(3));
 		sturdy(w.spawn(1));
 		sturdy(w.spawn(2));
@@ -106,7 +106,7 @@ class StageFlowTest {
 
 	@Test
 	void 새로_나오는_좀비는_웨이브가_오를수록_빠르고_종류별_배수가_곱해진다() {
-		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
+		GameMap warehouse = MapLoader.loadResource("maps/flat-warehouse.json");
 		World w = new World(warehouse, new Random(5));
 		sturdy(w.spawn(1));
 		w.setDifficulty(Difficulty.HARD);
@@ -131,7 +131,7 @@ class StageFlowTest {
 
 	@Test
 	void 셔터는_2분_30초에_열리고_그_뒤로는_좀비가_점점_많이_나온다() {
-		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
+		GameMap warehouse = MapLoader.loadResource("maps/flat-warehouse.json");
 		World w = new World(warehouse, new Random(3));
 		sturdy(w.spawn(1));
 
@@ -164,7 +164,7 @@ class StageFlowTest {
 
 	@Test
 	void 탈출구는_후보_중_이번_판에_정해진_한_곳만_열린다() {
-		GameMap warehouse = MapLoader.loadResource("maps/warehouse.json");
+		GameMap warehouse = MapLoader.loadResource("maps/flat-warehouse.json");
 		assertThat(warehouse.exitZones()).hasSize(4);
 		World w = new World(warehouse, new Random(1));
 		Human h = w.spawn(1);
