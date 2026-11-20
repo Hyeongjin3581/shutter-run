@@ -153,9 +153,9 @@ class LevelsTest {
 				.isInstanceOf(MapLoader.InvalidMapException.class).hasMessageContaining("levels row 3");
 
 		List<String> badChar = new ArrayList<>(LEVELS);
-		badChar.set(4, "0000002000000");
+		badChar.set(4, "0000009000000");
 		assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("d", "d", 13, 7, ROWS, badChar)))
-				.isInstanceOf(MapLoader.InvalidMapException.class).hasMessageContaining("unknown level '2'");
+				.isInstanceOf(MapLoader.InvalidMapException.class).hasMessageContaining("unknown level '9'");
 	}
 
 	@Test
@@ -684,5 +684,346 @@ class LevelsTest {
 			}
 		}
 		assertThat(maxId).isGreaterThanOrEqualTo(15); // 웨이브 1~2(5 + 10마리)는 다 나왔다
+	}
+
+	// ---------------------------------------------------------------- 3층·구조물·사다리(규칙서 1·3장)
+
+	/**
+	 * 한 줄로 늘어선 단: 울타리 (3,1) 0.8 → 문 (4,1) 1.6 → 큰 상자 (5,1) 2.4 → 3층 (6~7,1) 3.2 → 사다리 (8,1) → 1층.
+	 * 사다리의 북쪽 (8,0)은 벽, 남쪽 (8,2)와 동쪽 (9,1)은 1층이다.
+	 */
+	private static final List<String> TOWER_ROWS = List.of(
+			"##############",
+			"#S...........#",
+			"#............#",
+			"#Z..........E#",
+			"##############");
+	private static final List<String> TOWER_LEVELS = List.of(
+			"00000000000000",
+			"000fdB22l00000",
+			"00000000000000",
+			"00000000000000",
+			"00000000000000");
+	private static final GameMap TOWER = MapLoader
+			.parse(new MapLoader.MapFile("t", "tower", 14, 5, TOWER_ROWS, TOWER_LEVELS));
+
+	@Test
+	void 울타리와_문과_큰_상자와_3층의_높이가_한_단씩_오른다() {
+		assertThat(TOWER.floorAt(3.5, 1.5)).isEqualTo(0.8); // 울타리 = 낮은 상자와 같은 높이
+		assertThat(TOWER.floorAt(4.5, 1.5)).isEqualTo(1.6); // 문 = 2층 높이
+		assertThat(TOWER.floorAt(5.5, 1.5)).isEqualTo(2.4); // 큰 상자
+		assertThat(TOWER.floorAt(6.5, 1.5)).isEqualTo(3.2); // 3층
+		assertThat(TOWER.floorAt(8.5, 1.5)).isZero(); // 사다리 칸의 바닥 = 맞닿은 칸 가운데 가장 낮은 곳
+		assertThat(TOWER.isLadder(8, 1)).isTrue();
+		assertThat(TOWER.isLadder(7, 1)).isFalse();
+		assertThat(TOWER.levels().get(1)).isEqualTo("000fdB22l00000"); // 화면에 그대로 보낸다
+		// 길찾기: 한 단씩만 오르고(0.9 이하), 사다리에서는 높이와 상관없이 오른다
+		assertThat(TOWER.canMove(2, 1, 3, 1)).isTrue();
+		assertThat(TOWER.canMove(3, 1, 4, 1)).isTrue();
+		assertThat(TOWER.canMove(4, 1, 5, 1)).isTrue();
+		assertThat(TOWER.canMove(5, 1, 6, 1)).isTrue();
+		assertThat(TOWER.canMove(4, 2, 4, 1)).isFalse(); // 땅에서 문(1.6)으로 바로는 못 간다
+		assertThat(TOWER.canMove(6, 2, 6, 1)).isFalse(); // 땅에서 3층으로도
+		assertThat(TOWER.canMove(8, 1, 7, 1)).isTrue(); // 사다리 → 3층
+		assertThat(TOWER.canMove(9, 1, 8, 1)).isTrue(); // 땅 → 사다리
+		assertThat(TOWER.canMove(7, 1, 8, 1)).isTrue(); // 3층 → 사다리(내려간다)
+	}
+
+	@Test
+	void 한_단씩_차례로_뛰어_3층까지_오르고_건너뛰지는_못한다() {
+		World w = world(TOWER);
+		Human h = w.human(1);
+		w.teleport(1, 4.5, 2.5); // 문의 남쪽 땅
+		walk(w, 30, 0, -1, true); // 뛰어도 문(1.6) 위로는 못 오른다
+		assertThat(h.y).isGreaterThanOrEqualTo(2 + R - 1e-3);
+		assertThat(h.z).isLessThan(1.0);
+
+		w.teleport(1, 2.5, 1.5);
+		double top = 0;
+		boolean fence = false;
+		boolean door = false;
+		boolean big = false;
+		for (int i = 0; i < 200 && top < Heights.THIRD_H; i++) {
+			walk(w, 1, 1, 0, true); // 스페이스를 누른 채 동쪽으로
+			if (h.grounded) {
+				fence |= h.z == 0.8;
+				door |= h.z == 1.6;
+				big |= h.z == 2.4;
+				top = Math.max(top, h.z);
+			}
+		}
+		assertThat(fence && door && big).isTrue(); // 울타리 → 문 → 큰 상자를 차례로 밟았다
+		assertThat(top).isEqualTo(Heights.THIRD_H);
+	}
+
+	@Test
+	void 삼층에서_뛰어내리면_1층까지_떨어지고_다치지_않는다() {
+		World w = world(TOWER);
+		Human h = w.human(1);
+		w.teleport(1, 6.5, 1.5);
+		assertThat(h.z).isEqualTo(Heights.THIRD_H);
+
+		walk(w, 10, 0, 1); // 걸어서는 못 나간다(난간)
+		assertThat(h.y).isCloseTo(2 - R, within(1e-3));
+		assertThat(h.z).isEqualTo(Heights.THIRD_H);
+
+		walk(w, 1, 0, 1, true);
+		walk(w, 30, 0, 1);
+		assertThat(h.z).isZero();
+		assertThat(h.grounded).isTrue();
+		assertThat(h.y).isGreaterThan(2.0);
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP);
+	}
+
+	@Test
+	void 사다리에서는_옆_칸이_아무리_높아도_오르고_벽은_못_오른다() {
+		World w = world(TOWER);
+		Human h = w.human(1);
+		w.teleport(1, 9.5, 1.5); // 사다리 동쪽의 땅
+
+		walk(w, 9, -1, 0); // 사다리 칸으로 걸어 들어가 3층 쪽으로 민다
+		assertThat(h.z).isGreaterThan(0).isLessThan(Heights.THIRD_H); // 오르는 중
+		assertThat(h.grounded).isTrue();
+		walk(w, 18, -1, 0);
+		assertThat(h.z).isEqualTo(Heights.THIRD_H);
+		assertThat(h.x).isLessThan(8.0); // 3층 위에 올라섰다
+		assertThat(Rules.CLIMB_V).isEqualTo(3.0);
+
+		// 벽 쪽으로는 오르지 못한다
+		w.teleport(1, 8.5, 1.5);
+		walk(w, 20, 0, -1);
+		assertThat(h.z).isZero();
+		assertThat(h.y).isCloseTo(1 + R, within(1e-3));
+	}
+
+	@Test
+	void 사다리를_오르다_손을_놓으면_떨어지고_위에서_사다리_칸으로_걸어_나가면_내려온다() {
+		World w = world(TOWER);
+		Human h = w.human(1);
+		w.teleport(1, 8.5, 1.5);
+		walk(w, 10, -1, 0);
+		assertThat(h.z).isGreaterThan(1.0);
+		walk(w, 20, 0, 0); // 입력을 멈추면 떨어진다
+		assertThat(h.z).isZero();
+		assertThat(h.grounded).isTrue();
+
+		w.teleport(1, 7.5, 1.5); // 3층 동쪽 끝
+		walk(w, 30, 1, 0); // 사다리 칸으로는 난간 없이 걸어 나간다
+		assertThat(h.x).isGreaterThan(8.0);
+		assertThat(h.z).isZero();
+	}
+
+	@Test
+	void 좀비는_사다리를_타고_3층의_사람에게_온다() {
+		World w = world(TOWER);
+		w.teleport(1, 6.5, 1.5); // 3층
+		Zombie z = w.placeZombie(11.5, 1.5, 3.0); // 동쪽 1층: 가까운 길은 사다리
+
+		boolean reached = false;
+		for (int i = 0; i < 400 && !reached; i++) {
+			w.step(now);
+			now += Rules.DT;
+			reached = z.grounded && z.z == Heights.THIRD_H;
+		}
+		assertThat(reached).isTrue();
+	}
+
+	@Test
+	void 좀비는_단을_차례로_뛰어올라_3층의_사람에게_온다() {
+		World w = world(TOWER);
+		w.teleport(1, 6.5, 1.5); // 3층
+		Zombie z = w.placeZombie(1.5, 1.5, 3.0); // 서쪽 1층: 울타리 → 문 → 큰 상자 쪽이 가깝다
+
+		boolean big = false;
+		boolean reached = false;
+		for (int i = 0; i < 600 && !reached; i++) {
+			w.step(now);
+			now += Rules.DT;
+			big |= z.grounded && z.z == 2.4;
+			reached = z.grounded && z.z == Heights.THIRD_H;
+		}
+		assertThat(big).isTrue();
+		assertThat(reached).isTrue();
+	}
+
+	// ---------------------------------------------------------------- 건물 안과 지붕(두 겹 바닥, 규칙서 1·3·5장)
+
+	/**
+	 * 벽 없는 2층 건물: 'u' (4~7, 2~4)는 바닥이 1층이고 그 위에 2층 바닥(지붕 1.6)이 한 겹 더 있다.
+	 * 서쪽 (3,3)에 낮은 상자, 동쪽 (8,3)에 2층 높이 기둥, 그 옆 (9,3)에 사다리.
+	 */
+	private static final List<String> HOUSE_ROWS = List.of(
+			"############",
+			"#S.........#",
+			"#..........#",
+			"#..........#",
+			"#..........#",
+			"#Z........E#",
+			"############");
+	private static final List<String> HOUSE_LEVELS = List.of(
+			"000000000000",
+			"000000000000",
+			"0000uuuu0000",
+			"000buuuu1l00",
+			"0000uuuu0000",
+			"000000000000",
+			"000000000000");
+	private static final GameMap HOUSE = MapLoader
+			.parse(new MapLoader.MapFile("h", "house", 12, 7, HOUSE_ROWS, HOUSE_LEVELS));
+
+	@Test
+	void 건물_칸은_바닥과_지붕_두_겹이다() {
+		assertThat(HOUSE.hasRoofs()).isTrue();
+		assertThat(DECK.hasRoofs()).isFalse();
+		assertThat(HOUSE.floorAt(5.5, 3.5)).isZero(); // 바닥은 1층
+		assertThat(HOUSE.roofAt(5, 3)).isEqualTo(UP); // 그 위에 2층 바닥
+		assertThat(HOUSE.roofAt(3, 3)).isZero();
+		assertThat(HOUSE.isUnder(5.5, 3.5, 0)).isTrue();
+		assertThat(HOUSE.isUnder(5.5, 3.5, UP)).isFalse();
+		assertThat(HOUSE.isUnder(2.5, 3.5, 0)).isFalse();
+		// 길찾기: 땅에서는 건물 안으로만, 상자에서는 안으로도 지붕 위로도, 안에서는 지붕 위로 못 간다
+		assertThat(HOUSE.canMove(3, 2, false, 4, 2, false)).isTrue();
+		assertThat(HOUSE.canMove(3, 2, false, 4, 2, true)).isFalse();
+		assertThat(HOUSE.canMove(3, 3, false, 4, 3, false)).isTrue();
+		assertThat(HOUSE.canMove(3, 3, false, 4, 3, true)).isTrue();
+		assertThat(HOUSE.canMove(4, 3, false, 5, 3, true)).isFalse();
+		assertThat(HOUSE.canMove(4, 3, true, 5, 3, true)).isTrue();
+		assertThat(HOUSE.canMove(4, 3, true, 5, 3, false)).isFalse(); // 지붕 위에서 옆 칸의 건물 안으로는 못 간다
+		assertThat(HOUSE.canMove(8, 3, false, 7, 3, true)).isTrue(); // 2층 기둥 → 지붕
+		assertThat(HOUSE.canMove(4, 2, true, 3, 2, false)).isTrue(); // 지붕 → 땅(뛰어내린다)
+		// 시야: 지붕 두께 안을 지나면 가려진다
+		assertThat(HOUSE.blocksAt(5.5, 3.5, 1.3)).isFalse();
+		assertThat(HOUSE.blocksAt(5.5, 3.5, 1.5)).isTrue();
+		assertThat(HOUSE.blocksAt(5.5, 3.5, 1.7)).isFalse();
+	}
+
+	@Test
+	void 땅에서_건물_안으로_걸어_들어가고_안에서_뛰어도_지붕을_뚫지_못한다() {
+		World w = world(HOUSE);
+		Human h = w.human(1);
+		w.teleport(1, 2.5, 2.5);
+
+		walk(w, 15, 1, 0);
+		assertThat(h.x).isGreaterThan(5.0);
+		assertThat(h.z).isZero();
+		assertThat(HOUSE.isUnder(h.x, h.y, h.z)).isTrue();
+
+		double top = 0;
+		for (int i = 0; i < 20; i++) {
+			walk(w, 1, 0, 0, i == 0);
+			top = Math.max(top, h.z);
+		}
+		assertThat(top).isLessThan(UP - Rules.STEP_UP); // 지붕 아래에서 멈춘다
+		assertThat(h.z).isZero();
+		assertThat(h.grounded).isTrue();
+	}
+
+	@Test
+	void 상자에서_걸어가면_건물_안으로_내려서고_뛰면_지붕_위에_올라선다() {
+		World w = world(HOUSE);
+		Human h = w.human(1);
+		w.teleport(1, 3.5, 3.5); // 상자 위
+		walk(w, 10, 1, 0);
+		assertThat(h.x).isGreaterThan(4.3);
+		assertThat(h.z).isZero(); // 걸어서는 건물 안으로
+
+		w.teleport(1, 3.5, 3.5);
+		walk(w, 1, 1, 0, true);
+		walk(w, 14, 1, 0);
+		assertThat(h.z).isEqualTo(UP); // 뛰면 지붕 위로
+		assertThat(h.grounded).isTrue();
+		assertThat(h.x).isGreaterThan(4.3);
+		assertThat(HOUSE.isUnder(h.x, h.y, h.z)).isFalse();
+	}
+
+	@Test
+	void 지붕_가장자리는_난간이고_뛰어넘으면_땅으로_떨어진다() {
+		World w = world(HOUSE);
+		Human h = w.human(1);
+		w.teleport(1, 5.5, 2.5);
+		h.z = UP; // 지붕 위
+
+		walk(w, 10, 0, -1);
+		assertThat(h.y).isCloseTo(2 + R, within(1e-3));
+		assertThat(h.z).isEqualTo(UP);
+
+		walk(w, 1, 0, -1, true);
+		walk(w, 25, 0, -1);
+		assertThat(h.y).isLessThan(2.0);
+		assertThat(h.z).isZero();
+	}
+
+	@Test
+	void 사다리로_기둥에_올라_지붕_위를_걷는다() {
+		World w = world(HOUSE);
+		Human h = w.human(1);
+		w.teleport(1, 10.5, 3.5);
+
+		walk(w, 40, -1, 0); // 사다리 → 2층 기둥 → 지붕
+		assertThat(h.z).isEqualTo(UP);
+		assertThat(h.x).isLessThan(8.0);
+		assertThat(HOUSE.isUnder(h.x, h.y, h.z)).isFalse();
+	}
+
+	@Test
+	void 건물_안과_지붕_위는_서로_쏠_수_없다() {
+		World w = world(HOUSE);
+		w.teleport(1, 4.5, 3.5); // 건물 안
+		Zombie above = w.placeZombie(6.5, 3.5, 0);
+		above.z = UP; // 지붕 위
+		shoot(w, 0);
+		assertThat(above.hp()).isEqualTo(ZombieType.NORMAL.hp()); // 지붕에 가려 안 맞는다
+
+		World w2 = world(HOUSE);
+		w2.teleport(1, 4.5, 3.5);
+		Zombie inside = w2.placeZombie(6.5, 3.5, 0); // 같은 건물 안
+		seq = 1;
+		now = T;
+		shoot(w2, 0);
+		assertThat(inside.hp()).isEqualTo(ZombieType.NORMAL.hp() - Gun.PISTOL.damage());
+	}
+
+	@Test
+	void 좀비는_지붕_위의_사람에게_상자나_사다리로_올라온다() {
+		World w = world(HOUSE);
+		Human h = w.human(1);
+		w.teleport(1, 5.5, 3.5);
+		h.z = UP; // 지붕 위
+		Zombie z = w.placeZombie(1.5, 5.5, 3.0);
+
+		boolean reached = false;
+		for (int i = 0; i < 600 && !reached; i++) {
+			w.step(now);
+			now += Rules.DT;
+			reached = z.grounded && z.z == UP && HOUSE.roofAt((int) Math.floor(z.x), (int) Math.floor(z.y)) > 0;
+		}
+		assertThat(reached).isTrue();
+	}
+
+	@Test
+	void 좀비는_건물_안의_사람에게_걸어_들어오고_지붕_위의_좀비는_뛰어내려_들어온다() {
+		World w = world(HOUSE);
+		Human h = w.human(1);
+		w.teleport(1, 5.5, 3.5); // 건물 안
+		Zombie ground = w.placeZombie(10.5, 5.5, 3.0);
+		for (int i = 0; i < 80; i++) {
+			w.step(now);
+			now += Rules.DT;
+			assertThat(ground.z).isLessThan(0.5); // 땅의 좀비는 지붕으로 올라가지 않는다
+		}
+		assertThat(h.hp()).isLessThan(Rules.PLAYER_HP); // 걸어 들어와서 때렸다
+
+		World w2 = world(HOUSE);
+		w2.teleport(1, 5.5, 3.5); // 건물 안
+		Zombie roof = w2.placeZombie(6.5, 3.5, 3.0);
+		roof.z = UP; // 사람 바로 위의 지붕에서 시작
+		boolean inside = false;
+		for (int i = 0; i < 200 && !inside; i++) {
+			w2.step(now);
+			now += Rules.DT;
+			assertThat(w2.human(1).hp()).isEqualTo(Rules.PLAYER_HP); // 지붕 위에서는 건물 안의 사람을 못 때린다
+			inside = roof.grounded && roof.z == 0 && HOUSE.isUnder(roof.x, roof.y, roof.z);
+		}
+		assertThat(inside).isTrue(); // 지붕에서 뛰어내려 건물 안으로 들어왔다
 	}
 }

@@ -24,6 +24,9 @@ public final class FlowField {
 	private final Solid solid;
 	private final int[] dist;
 	private final int[] queue;
+	/** 지붕이 있는 맵: 칸마다 아래 겹(i)과 위 겹(tiles + i) 두 개의 값을 둔다 */
+	private final boolean layered;
+	private final int tiles;
 	private int[] lastSources = new int[0];
 	private int lastVersion = Integer.MIN_VALUE;
 	private int recomputeCount;
@@ -35,8 +38,10 @@ public final class FlowField {
 	public FlowField(GameMap map, Solid solid) {
 		this.map = map;
 		this.solid = solid;
-		this.dist = new int[map.width() * map.height()];
-		this.queue = new int[map.width() * map.height()];
+		this.tiles = map.width() * map.height();
+		this.layered = map.hasRoofs();
+		this.dist = new int[layered ? tiles * 2 : tiles];
+		this.queue = new int[dist.length];
 		Arrays.fill(dist, UNREACHABLE);
 	}
 
@@ -65,6 +70,10 @@ public final class FlowField {
 
 	private void compute(int[] sources) {
 		Arrays.fill(dist, UNREACHABLE);
+		if (layered) {
+			computeLayered(sources);
+			return;
+		}
 		int w = map.width();
 		int headIdx = 0;
 		int tail = 0;
@@ -93,6 +102,75 @@ public final class FlowField {
 				}
 			}
 		}
+	}
+
+	/** 겹을 나눈 BFS. 출발점은 겹까지 담은 값(tile 또는 tiles + tile) */
+	private void computeLayered(int[] sources) {
+		int w = map.width();
+		int headIdx = 0;
+		int tail = 0;
+		for (int s : sources) {
+			if (dist[s] != 0) {
+				dist[s] = 0;
+				queue[tail++] = s;
+			}
+		}
+		while (headIdx < tail) {
+			int cur = queue[headIdx++];
+			boolean cUp = cur >= tiles;
+			int ct = cUp ? cur - tiles : cur;
+			int cx = ct % w;
+			int cy = ct / w;
+			int nd = dist[cur] + 1;
+			for (int d = 0; d < 8; d++) {
+				int nx = cx + DX[d];
+				int ny = cy + DY[d];
+				if (solid.isWall(nx, ny)) {
+					continue;
+				}
+				int nt = ny * w + nx;
+				for (int layer = 0; layer < 2; layer++) {
+					boolean nUp = layer == 1;
+					if (nUp && map.roofAt(nx, ny) <= 0) {
+						continue;
+					}
+					int n = nUp ? tiles + nt : nt;
+					// 사람 쪽에서 퍼져 나가므로 "이웃 → 지금"으로 갈 수 있어야 한다
+					if (dist[n] == UNREACHABLE && canStep(nx, ny, nUp, cx, cy, cUp)) {
+						dist[n] = nd;
+						queue[tail++] = n;
+					}
+				}
+			}
+		}
+	}
+
+	/** 겹을 나눈 한 걸음(GameMap.canMove의 여섯 값짜리). 대각선은 양옆이 벽이 아니어야 한다 */
+	public boolean canStep(int cx, int cy, boolean cUp, int nx, int ny, boolean nUp) {
+		if (solid.isWall(nx, ny)) {
+			return false;
+		}
+		if (nx != cx && ny != cy && (solid.isWall(nx, cy) || solid.isWall(cx, ny))) {
+			return false;
+		}
+		return map.canMove(cx, cy, cUp, nx, ny, nUp);
+	}
+
+	/** 겹을 나눈 거리 값. 지붕이 없는 맵에서는 up을 무시한다 */
+	public int distAt(int tx, int ty, boolean up) {
+		if (tx < 0 || ty < 0 || tx >= map.width() || ty >= map.height()) {
+			return UNREACHABLE;
+		}
+		int t = ty * map.width() + tx;
+		if (!layered) {
+			return dist[t];
+		}
+		return up ? (map.roofAt(tx, ty) > 0 ? dist[tiles + t] : UNREACHABLE) : dist[t];
+	}
+
+	/** 겹을 나누는 흐름장인가 */
+	public boolean layered() {
+		return layered;
 	}
 
 	/**

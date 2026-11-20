@@ -8,7 +8,7 @@ package com.hyeongjin.shutterrun.game;
  * @param hp             보통 난이도 체력(난이도 배수 Difficulty.hpFactor를 곱한다). 권총 2, 기관단총·MG3 3, 소총 6, 바주카 12
  * @param speedFactor    기본 속도(Rules.zombieSpeed)에 곱하는 값
  * @param knockbackTaken 받는 넉백 비율(1 = 그대로)
- * @param chance         특수좀비를 뽑을 때의 비중(일반·원피스는 0)
+ * @param chance         특수좀비를 뽑을 때의 비중(일반은 0)
  * @param firstWave      이 웨이브부터 나온다
  * @param dropFactor     아이템을 떨어뜨릴 확률 배율(ItemType.chance에 곱한다)
  * @param wallDamage     바리케이드를 때리는 세기(초당 깎는 체력)
@@ -28,10 +28,10 @@ public enum ZombieType {
 			5, 1.0, 1.0, 18, 3, 2, 1, 1.0),
 	SCREAMER("비명 좀비", "8타일 안에 사람이 보이면 비명을 지른다(15초마다). 9타일 안의 사람은 3~4초 동안 소리를 제대로 듣지 못한다.",
 			5, 1.0, 1.0, 12, 4, 2, 1, 0.95),
-	CHARGER("돌격 좀비", "10타일 안에 사람이 보이면 3초 동안 움츠렸다가 바라보는 방향으로 빠르게 돌진한다. 돌진에 맞으면 체력 50이 닳는다. 옆으로 피할 것.",
+	CHARGER("돌격 좀비", "10타일 안에 사람이 보이면 3초 동안 움츠렸다가 바라보는 방향으로 빠르게 돌진한다. 돌진에 맞으면 체력 66(두 칸)이 닳는다. 옆으로 피할 것.",
 			14, 1.0, 0.5, 10, 5, 2, 2, 1.15),
-	ONEPIECE("원피스 좀비", "찢어진 흰 원피스를 입은 좀비. 특별한 능력은 없다.",
-			6, 1.0, 1.0, 0, 1, 1, 1, 1.0);
+	ONEPIECE("원피스 좀비", "찢어진 흰 원피스를 입은 좀비. 10초마다 2~3초 동안 몸이 반투명해져 잘 보이지 않는 채로 쫓아온다.",
+			4, 1.0, 1.0, 20, 2, 2, 1, 1.0);
 
 	/** 동시에 맵에 있을 수 있는 탱커·돌격 수(사람 수와 무관) */
 	static final int MAX_HEAVY = 2;
@@ -90,9 +90,9 @@ public enum ZombieType {
 		return firstWave;
 	}
 
-	/** 능력이 없는 종류(일반·원피스)인가 */
+	/** 능력이 없는 종류(일반)인가 */
 	public boolean plain() {
-		return this == NORMAL || this == ONEPIECE;
+		return this == NORMAL;
 	}
 
 	public double dropFactor() {

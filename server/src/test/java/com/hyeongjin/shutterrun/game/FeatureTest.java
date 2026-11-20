@@ -403,6 +403,37 @@ class FeatureTest {
 	// ---------------------------------------------------------------- 특수좀비
 
 	@Test
+	void 원피스_좀비는_10초마다_2에서_3초_동안_반투명해진_채로_쫓아온다() {
+		World w = new World(ROOM, new Random(1));
+		w.spawn(1); // (1.5, 4.5)
+		Zombie o = w.placeZombie(18.5, 4.5, 0.5, ZombieType.ONEPIECE);
+
+		int first = 0;
+		int second = 0;
+		double startX = o.x();
+		for (int i = 0; i < 16 * Rules.TICK_RATE; i++) {
+			double t = T + i * Rules.DT;
+			w.step(t);
+			boolean cloaked = (o.flags(t) & 32) != 0;
+			if (i < 2 * Rules.TICK_RATE - 1) {
+				assertThat(cloaked).as("tick %d", i).isFalse(); // 처음 2초는 또렷하다
+			}
+			if (cloaked) {
+				if (i < 10 * Rules.TICK_RATE) {
+					first++;
+				} else {
+					second++;
+				}
+			}
+		}
+		// 2초에 한 번, 10초 뒤(12초)에 또 한 번. 한 번에 2~3초
+		assertThat(first).isBetween(2 * Rules.TICK_RATE - 1, 3 * Rules.TICK_RATE + 1);
+		assertThat(second).isBetween(2 * Rules.TICK_RATE - 1, 3 * Rules.TICK_RATE + 1);
+		assertThat(o.x()).isLessThan(startX - 6); // 반투명한 동안에도 계속 걸어온다
+		assertThat(ZombieType.ONEPIECE.plain()).isFalse();
+	}
+
+	@Test
 	void 러너는_7초마다_2초_동안_1_5배로_달린다() {
 		World w = new World(ROOM, new Random(1));
 		w.spawn(1); // (1.5, 4.5)
@@ -568,7 +599,7 @@ class FeatureTest {
 	}
 
 	@Test
-	void 돌격_좀비는_3초_움츠렸다가_돌진하고_닿으면_체력_50이_닳는다() {
+	void 돌격_좀비는_3초_움츠렸다가_돌진하고_닿으면_체력_66이_닳는다() {
 		World w = new World(ROOM, new Random(1));
 		Human h = w.spawn(1); // (1.5, 4.5)
 		Zombie c = w.placeZombie(6.5, 4.5, 1.0, ZombieType.CHARGER);
@@ -589,7 +620,7 @@ class FeatureTest {
 		}
 		assertThat(h.isDead()).isFalse(); // 즉사가 아니다
 		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - World.CHARGE_DAMAGE);
-		assertThat(World.CHARGE_DAMAGE).isEqualTo(50);
+		assertThat(World.CHARGE_DAMAGE).isEqualTo(2 * Rules.ZOMBIE_DAMAGE); // 체력 두 칸
 		assertThat(t - T).isGreaterThanOrEqualTo(World.CHARGE_WINDUP); // 3초 동안 피할 시간이 있다
 		assertThat(t - T).isLessThan(World.CHARGE_WINDUP + World.CHARGE_SECONDS + 0.1);
 		assertThat(events).contains(GameEvent.hurt(1, Rules.PLAYER_HP - World.CHARGE_DAMAGE));

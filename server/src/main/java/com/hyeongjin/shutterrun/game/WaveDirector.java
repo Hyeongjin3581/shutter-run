@@ -104,9 +104,6 @@ final class WaveDirector {
 					type = ZombieType.NORMAL; // 탱커·돌격은 동시에 2마리까지만
 				}
 			}
-			if (type == ZombieType.NORMAL && random.nextBoolean()) {
-				type = ZombieType.ONEPIECE; // 일반 자리의 절반쯤은 원피스(능력·체력은 같다)
-			}
 			world.spawnZombie(at[0], at[1], (Rules.zombieSpeed(w) + difficulty.speedBonus()) * type.speedFactor(), type);
 			pending--;
 		}

@@ -1,4 +1,4 @@
-import { Heights, UPPER_H } from '../game/heights';
+import { Heights, UPPER_H, KIND_WALL, KIND_FENCE, KIND_DOOR, KIND_BIGBOX, KIND_THIRD, KIND_LADDER, KIND_UNDER2 } from '../game/heights';
 import { buildLift } from './levels';
 import type { ViewItem, ViewPlayer, ViewZombie } from '../game/snapshotBuffer';
 import type { MapView } from '../net/protocol';
@@ -24,6 +24,11 @@ const EDGE_INSET = 30;
 
 const SURVIVOR_BASE = '/assets/art/survivors/';
 const ZOMBIE_BASE = '/assets/art/zombies/';
+/** 머리 위 체력 칸 수와 체력 최대값(서버 Rules.PLAYER_HP). 한 칸 = 좀비에게 한 번 맞는 피해(33) */
+const HP_CELLS = 3;
+const PLAYER_HP = 100;
+/** 반투명해진 원피스 좀비의 진하기(윤곽만 희미하게 보인다) */
+const CLOAK_ALPHA = 0.16;
 /** 산성액 웅덩이 반지름(타일, docs/survival-spec.md 3장의 부머) */
 export const ACID_RADIUS = 1.3;
 const FLOOR_BASE = '/assets/art/floors/';
@@ -49,7 +54,7 @@ const RIFLE_IMG = {
  * 2·3번은 나중에 추가할 맵용으로 남겨 둔다(여기에 맵 id → 번호만 넣으면 된다).
  */
 const FLOOR_FILES = ['floor1.jpg', 'floor2.jpg', 'floor3.jpg'];
-const MAP_FLOOR: Record<string, number> = { warehouse: 0, subway: 0, villa: 2, italy: 2, rooftops: 1 };
+const MAP_FLOOR: Record<string, number> = { warehouse: 0, subway: 0, villa: 2, italy: 2, rooftops: 1, yard: 0 };
 
 /** 맵마다 벽 색(위·아래 그라데이션)과 바닥에 맞닿은 테두리 색. 없으면 철판 벽(회색 + 주황 테두리) */
 const MAP_WALL: Record<string, { top: string; bottom: string; edge: string }> = {
@@ -382,6 +387,10 @@ const MAX_BLOOD = 150;
 export class Renderer {
   private readonly ctx: CanvasRenderingContext2D;
   private mapLayer: HTMLCanvasElement | null = null;
+  /** 건물 지붕(위 겹 바닥) 그림. 지붕이 있는 맵에만 있다. 건물 안의 것을 그린 뒤에 덮는다 */
+  private roofLayer: HTMLCanvasElement | null = null;
+  /** 지붕을 얼마나 진하게 그리는가(내가 건물 안에 있으면 흐려진다) */
+  private roofAlpha = 1;
   private map: MapView | null = null;
   /** 칸마다 높이(0 = 1층, 1 = 2층, 계단은 그 사이). 층이 없는 맵은 null */
   /** 바닥 높이(서버와 같은 계산). 사람·좀비를 높이에 맞춰 그리는 데 쓴다 */
@@ -416,6 +425,8 @@ export class Renderer {
   private corpses: { x: number; y: number; a: number; type: number; at: number }[] = [];
   /** 돌진 준비(상태 비트 2)를 처음 본 시각(좀비 id → ms). 3초 동안 경고를 점점 키운다 */
   private readonly chargeSeen = new Map<number, number>();
+  /** 원피스 좀비 id → 반투명한 정도(0 또렷 ~ 1 가장 흐림) */
+  private readonly cloak = new Map<number, number>();
   private sprites: Sprites | null = null;
   private readonly ready: Promise<void>;
   private cssW = 0;
@@ -450,10 +461,13 @@ export class Renderer {
     if (this.map === map) return;
     this.map = map;
     this.mapLayer = null;
+    this.roofLayer = null;
     const lift = buildLift(map);
     this.heights = new Heights(map);
     void this.ready.then(() => {
-      if (this.map === map) this.mapLayer = buildMapLayer(map, this.sprites!, lift);
+      if (this.map !== map) return;
+      this.mapLayer = buildMapLayer(map, this.sprites!, lift);
+      this.roofLayer = buildRoofLayer(map, this.heights!);
     });
   }
 
@@ -470,7 +484,10 @@ export class Renderer {
     let floor = -Infinity;
     const r = 0.35;
     for (const [ox, oy] of FOOT_SAMPLES) {
-      const fh = hs.floorAt(e.x + ox * r, e.y + oy * r);
+      let fh = hs.floorAt(e.x + ox * r, e.y + oy * r);
+      // 지붕이 있는 칸: 지붕에 닿을 높이면 지붕이 발밑 바닥이다
+      const roof = hs.roofAt(Math.floor(e.x + ox * r), Math.floor(e.y + oy * r));
+      if (roof > 0 && roof <= z + 0.35) fh = roof;
       if (fh <= z + 0.35 && fh > floor) floor = fh;
     }
     if (floor === -Infinity) floor = Math.min(z, hs.floorAt(e.x, e.y));
@@ -748,8 +765,25 @@ export class Renderer {
     // 할퀴기 동작: 살아 있는 사람에게 붙어 있는 좀비
     const targets = f.players.filter((p) => p.s === 'A');
     const lit = this.litTest(f, exit, now);
+    // 지붕이 있는 맵: 건물 안(지붕 아래)의 것을 먼저 그리고 → 지붕 → 나머지 순서. pass 0 = 지붕 아래, 1 = 나머지
+    const hsRoof = this.roofLayer ? this.heights : null;
+    const isUnder = (e: { x: number; y: number; z?: number }) => hsRoof !== null && hsRoof!.isUnder(e.x, e.y, e.z ?? 0);
+    const me = f.players.find((p) => p.id === f.myId);
+    const meUnder = me ? isUnder(me) : false;
+    for (const z of f.zombies) this.lastZombiePos.set(z.id, { x: z.x, y: z.y, a: z.a, type: z.type });
+    // 쓰러진 사람 → 산 사람 → 나 순서로 그려 살아 있는 캐릭터가 위에 보이게 한다. 탈출한 사람은 맵에서 빠진다.
+    const rank = (p: ViewPlayer) => (p.s === 'I' ? 0 : p.id === f.myId ? 2 : 1);
+    const ordered = [...f.players].filter((p) => p.s !== 'E').sort((a, b) => rank(a) - rank(b));
+    for (let pass = hsRoof ? 0 : 1; pass < 2; pass++) {
+    if (pass === 1 && this.roofLayer && this.map) {
+      // 내가 건물 안에 있으면 지붕을 흐리게 해서 안이 보이게, 밖에 있으면 진하게 덮는다
+      this.roofAlpha += ((meUnder ? 0.16 : 0.96) - this.roofAlpha) * 0.2;
+      ctx.globalAlpha = this.roofAlpha;
+      ctx.drawImage(this.roofLayer, 0, 0, this.map.w, this.map.h);
+      ctx.globalAlpha = 1;
+    }
     for (const z of f.zombies) {
-      this.lastZombiePos.set(z.id, { x: z.x, y: z.y, a: z.a, type: z.type });
+      if (hsRoof && isUnder(z) !== (pass === 0)) continue;
       if (Math.abs(z.x - cam.x) > halfW || Math.abs(z.y - cam.y) > halfH) continue;
       // 빛이 닿지 않는 곳의 좀비는 어둠에 거의 가려지므로 몸 그림 한 장만 그린다(다리·그림자·동작 생략).
       // 좀비가 수백 마리일 때 화면에 보이는 대부분이 어둠 속이라, 여기서 그리기 비용이 크게 준다.
@@ -762,13 +796,11 @@ export class Renderer {
       this.drawZombie(z, now - (this.hitAt.get(z.id) ?? -1e9) < HIT_FLASH_MS, now, near);
     }
 
-
-    // 쓰러진 사람 → 산 사람 → 나 순서로 그려 살아 있는 캐릭터가 위에 보이게 한다. 탈출한 사람은 맵에서 빠진다.
-    const rank = (p: ViewPlayer) => (p.s === 'I' ? 0 : p.id === f.myId ? 2 : 1);
-    const ordered = [...f.players].filter((p) => p.s !== 'E').sort((a, b) => rank(a) - rank(b));
     for (const p of ordered) {
+      if (hsRoof && isUnder(p) !== (pass === 0)) continue;
       const color = f.colors.get(p.id) ?? 0;
       this.drawPlayer(p, p.id === f.myId, f.radius, color, f.skins.get(p.id) ?? color, now);
+    }
     }
 
     // 스피터 침: 초록 방울
@@ -969,6 +1001,7 @@ export class Renderer {
     const flip = Math.cos(z.a) < 0 ? -1 : 1; // 왼쪽을 볼 때는 뒤집어 거꾸로 서지 않게
     const ctx = this.ctx;
     ctx.save();
+    ctx.globalAlpha = this.cloakAlpha(z);
     ctx.transform(cos, sin, -sin * flip, cos * flip, z.x, z.y);
     ctx.drawImage(img, -(fr?.px ?? style.px), -(fr?.py ?? style.py));
     ctx.restore();
@@ -1077,7 +1110,9 @@ export class Renderer {
     if (!img) return;
     const ctx = this.ctx;
     const style = ZOMBIE_STYLES[z.type] ?? ZOMBIE_STYLES[0];
-    // 상태 표시(docs/survival-spec.md 3장): 1 달리기(러너), 2 돌진 준비, 4 돌진 중, 8 방어(탱커), 16 비명
+    // 상태 표시(docs/stage-spec.md 3장): 1 달리기(러너), 2 돌진 준비, 4 돌진 중, 8 방어(탱커), 16 비명, 32 반투명(원피스)
+    ctx.save();
+    ctx.globalAlpha = this.cloakAlpha(z);
     this.drawZombieStatus(z, style.scale, now);
     if (z.f & 4) {
       ctx.fillStyle = 'rgba(255, 120, 60, 0.25)';
@@ -1126,6 +1161,21 @@ export class Renderer {
     if (fr) ctx.drawImage(flash ? flashSprite(fr.img) : fr.img, -fr.px * k, -fr.py * k, fr.img.width * k, fr.img.height * k);
     else ctx.drawImage(flash ? flashSprite(img) : img, -style.px * k, -style.py * k, img.width * k, img.height * k);
     ctx.restore();
+    ctx.restore();
+  }
+
+  /**
+   * 원피스 좀비의 반투명(상태 비트 32): 아예 사라지지는 않고 윤곽만 희미하게 남는다.
+   * 켜지고 꺼질 때 0.3초쯤에 걸쳐 서서히 바뀐다(한 프레임에 한 번만 부른다).
+   */
+  private cloakAlpha(z: ViewZombie): number {
+    const on = (z.f & 32) !== 0;
+    let k = this.cloak.get(z.id) ?? 0;
+    if (!on && k <= 0) return 1;
+    k = Math.max(0, Math.min(1, k + (on ? 0.07 : -0.07)));
+    if (k <= 0) this.cloak.delete(z.id);
+    else this.cloak.set(z.id, k);
+    return 1 - (1 - CLOAK_ALPHA) * k;
   }
 
   private drawPlayer(p: ViewPlayer, isMe: boolean, r: number, color: number, skin: number, now: number): void {
@@ -1437,10 +1487,16 @@ export class Renderer {
       ctx.fillStyle = playerColor(f.colors.get(p.id) ?? 0);
       ctx.fillText(label, sx, sy);
       if (p.s !== 'I') {
-        // 체력 칸
-        for (let i = 0; i < 3; i++) {
-          ctx.fillStyle = i < p.hp ? '#e5484d' : 'rgba(255,255,255,0.18)';
-          ctx.fillRect(sx - 13 + i * 9, sy + 3, 8, 3);
+        // 체력 칸 세 개: 왼쪽 아래 체력 막대와 같은 값(0~100)을 세 칸에 나눠 채운다. 좀비에게 한 번 맞으면 한 칸(33), 돌진에 맞으면 두 칸
+        for (let i = 0; i < HP_CELLS; i++) {
+          const x0 = sx - 13 + i * 9;
+          const fill = Math.max(0, Math.min(1, (p.hp / PLAYER_HP) * HP_CELLS - i));
+          ctx.fillStyle = 'rgba(255,255,255,0.18)';
+          ctx.fillRect(x0, sy + 3, 8, 3);
+          if (fill > 0) {
+            ctx.fillStyle = '#e5484d';
+            ctx.fillRect(x0, sy + 3, 8 * fill, 3);
+          }
         }
         // 체력 칸 바로 오른쪽: 탄창에 남은 탄 수(작게). 비면 빨강, 재장전 중이면 회색
         ctx.save();
@@ -2025,7 +2081,7 @@ function drawLevels(g: CanvasRenderingContext2D, map: MapView, lift: Float32Arra
   const L = (x: number, y: number) => (open(x, y) ? lift[y * w + x] : -1);
   const isUp = (x: number, y: number) => L(x, y) === 1;
   // 낮은 상자('b')와 맞닿은 가장자리는 걸어서 내려설 수 있으므로(높이 차 0.8) 난간·▼를 그리지 않는다
-  const isGround = (x: number, y: number) => L(x, y) === 0 && map.levels?.[y]?.[x] !== 'b';
+  const isGround = (x: number, y: number) => L(x, y) === 0 && (map.levels?.[y]?.[x] ?? '0') === '0';
   const style = MAP_WALL[map.id];
   const faceTop = shade(style?.bottom ?? '#4a4e58', 0.8);
   const faceBottom = shade(style?.bottom ?? '#4a4e58', 0.45);
@@ -2212,6 +2268,283 @@ function drawLevels(g: CanvasRenderingContext2D, map: MapView, lift: Float32Arra
 }
 
 
+/** 걸어서는 못 내려가는 높이 차(서버 Rules.LEDGE_DROP). 이보다 크게 낮은 곳과 맞닿은 가장자리에 흰 난간을 그린다 */
+const RAIL_DROP = 1.2;
+const WHITE = '#f4f1e8';
+
+/**
+ * 3층 바닥과 높이가 있는 구조물을 그린다(docs/heights-spec.md 1장). 뛰어서 오르내리는 곳은 흰색으로 표시하는 규칙을 그대로 따른다.
+ * - 3층('2', 높이 3.2): 2층(따뜻한 색)과 구분되게 차갑고 더 밝은 바닥 + 굵은 줄눈(글자는 넣지 않는다). 낮은 곳과 맞닿은 가장자리는 흰 난간,
+ *   남쪽은 높이 차만큼 긴 앞면과 그림자.
+ * - 울타리('f', 0.8): 흰 가로대 두 줄과 기둥(이웃 울타리 쪽으로 이어진다).
+ * - 구조물 색은 오르는 층의 색에 맞춘다: 낮은 상자·울타리·문은 2층 바닥의 따뜻한 색, 큰 상자는 3층 바닥의 차가운 색.
+ * - 문('d', 1.6): 문틀과 문짝. 큰 상자('B', 2.4): 칸을 꽉 채운 상자 + 긴 그림자. 둘 다 흰 테두리(숫자는 넣지 않는다).
+ * - 사다리('l'): 가장 높은 이웃의 벽면에 기대 세우고 위 끝을 그 칸 가장자리에 걸친다(혼자 떠 보이지 않게).
+ */
+function drawStructures(g: CanvasRenderingContext2D, map: MapView, hs: Heights, T: number, sprites: Sprites): void {
+  const kind = (x: number, y: number) => hs.kindAt(x, y);
+  const H = (x: number, y: number) => hs.tileCenter(x, y);
+  const px = Math.max(1, Math.round(T * 0.03));
+  const RW = Math.max(2, Math.round(T * 0.13));
+  const DIRS: [number, number][] = [[0, -1], [0, 1], [1, 0], [-1, 0]];
+
+  // 0) 건물 안 바닥(지붕 아래): 나무 마루 느낌으로 어둡고 따뜻하게. 지붕은 buildRoofLayer가 따로 그린다
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      if (hs.roofAt(x, y) <= 0) continue;
+      g.fillStyle = 'rgba(92, 62, 36, 0.55)';
+      g.fillRect(x * T, y * T, T, T);
+      g.fillStyle = 'rgba(0, 0, 0, 0.22)'; // 마루 널 사이의 줄
+      for (let k = 0; k < 3; k++) g.fillRect(x * T, y * T + Math.round((k * T) / 3), T, px);
+      if ((x + y) % 2 === 0) g.fillRect(x * T + Math.round(T / 2), y * T, px, Math.round(T / 3));
+    }
+  }
+
+  // a) 3층 바닥
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      if (kind(x, y) !== KIND_THIRD) continue;
+      g.fillStyle = 'rgba(200, 226, 255, 0.46)';
+      g.fillRect(x * T, y * T, T, T);
+      g.fillStyle = 'rgba(10, 20, 40, 0.3)';
+      g.fillRect(x * T, y * T, T, px * 2);
+      g.fillRect(x * T, y * T, px * 2, T);
+    }
+  }
+  // 3층 가장자리: 앞면·그림자 먼저, 난간은 그 위에
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      if (kind(x, y) !== KIND_THIRD) continue;
+      const h0 = H(x, y);
+      for (const [dx, dy] of DIRS) {
+        const nk = kind(x + dx, y + dy);
+        if (nk === KIND_WALL) continue;
+        const drop = h0 - H(x + dx, y + dy);
+        if (drop <= 0.01) continue;
+        if (dy === 1) {
+          // 남쪽: 아래 칸 위쪽에 앞면(높이 차만큼 길게)과 그림자
+          const fh = Math.round(T * Math.min(0.8, 0.26 * drop));
+          const top = (y + 1) * T;
+          const grad = g.createLinearGradient(0, top, 0, top + fh);
+          grad.addColorStop(0, 'rgba(96, 108, 128, 0.95)');
+          grad.addColorStop(1, 'rgba(40, 46, 58, 0.95)');
+          g.fillStyle = grad;
+          g.fillRect(x * T, top, T, fh);
+          const sh = g.createLinearGradient(0, top + fh, 0, top + fh + T * 0.45);
+          sh.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
+          sh.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          g.fillStyle = sh;
+          g.fillRect(x * T, top + fh, T, T * 0.45);
+        } else if (dx === 1) {
+          const sh = g.createLinearGradient((x + 1) * T, 0, (x + 1) * T + T * 0.5, 0);
+          sh.addColorStop(0, 'rgba(0, 0, 0, 0.45)');
+          sh.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          g.fillStyle = sh;
+          g.fillRect((x + 1) * T, y * T, T * 0.5, T);
+        }
+        if (drop > RAIL_DROP && nk !== KIND_LADDER) {
+          // 걸어서는 못 나가고 뛰어서 넘는 가장자리: 흰 난간
+          g.fillStyle = WHITE;
+          if (dy === -1) g.fillRect(x * T, y * T, T, RW);
+          else if (dy === 1) g.fillRect(x * T, (y + 1) * T - RW, T, RW);
+          else if (dx === 1) g.fillRect((x + 1) * T - RW, y * T, RW, T);
+          else g.fillRect(x * T, y * T, RW, T);
+        } else {
+          g.fillStyle = 'rgba(10, 20, 40, 0.55)';
+          if (dy === -1) g.fillRect(x * T, y * T, T, px * 2);
+          else if (dy === 1) g.fillRect(x * T, (y + 1) * T - px * 2, T, px * 2);
+          else if (dx === 1) g.fillRect((x + 1) * T - px * 2, y * T, px * 2, T);
+          else g.fillRect(x * T, y * T, px * 2, T);
+        }
+      }
+    }
+  }
+
+  // b) 구조물
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      const k = kind(x, y);
+      const X = x * T;
+      const Y = y * T;
+      if (k === KIND_FENCE) {
+        const same = (dx: number, dy: number) => kind(x + dx, y + dy) === KIND_FENCE;
+        const horiz = same(1, 0) || same(-1, 0);
+        const vert = same(0, 1) || same(0, -1);
+        const post = Math.max(3, Math.round(T * 0.16));
+        const rail = Math.max(2, Math.round(T * 0.08));
+        g.fillStyle = 'rgba(0, 0, 0, 0.3)'; // 그림자
+        g.fillRect(X + T * 0.1, Y + T * 0.16, T * 0.9, T * 0.84);
+        g.fillStyle = 'rgba(150, 128, 92, 0.85)'; // 울타리 밑판: 낮은 상자와 같은 따뜻한 색 계열
+        g.fillRect(X + T * 0.06, Y + T * 0.06, T * 0.88, T * 0.88);
+        g.fillStyle = WHITE;
+        const drawRails = (h: boolean) => {
+          for (const o of [0.3, 0.62]) {
+            if (h) g.fillRect(X, Y + T * o, T, rail);
+            else g.fillRect(X + T * o, Y, rail, T);
+          }
+        };
+        if (horiz || !vert) drawRails(true);
+        if (vert) drawRails(false);
+        // 기둥: 네 귀퉁이
+        for (const [ox, oy] of [[0.06, 0.06], [0.94, 0.06], [0.06, 0.94], [0.94, 0.94]]) {
+          g.fillRect(Math.round(X + T * ox - post / 2), Math.round(Y + T * oy - post / 2), post, post);
+        }
+      } else if (k === KIND_DOOR) {
+        g.fillStyle = 'rgba(0, 0, 0, 0.42)';
+        g.fillRect(X + T * 0.1, Y + T * 0.14, T * 0.96, T * 1.05);
+        const grad = g.createLinearGradient(0, Y, 0, Y + T);
+        grad.addColorStop(0, '#c2ad88'); // 2층 바닥과 같은 따뜻한 색(문 위 = 2층 높이)
+        grad.addColorStop(1, '#9a8565');
+        g.fillStyle = grad;
+        g.fillRect(X + T * 0.03, Y + T * 0.03, T * 0.94, T * 0.94);
+        g.fillStyle = 'rgba(70, 48, 20, 0.3)'; // 문짝의 패널 두 장
+        g.fillRect(X + T * 0.16, Y + T * 0.14, T * 0.3, T * 0.72);
+        g.fillRect(X + T * 0.54, Y + T * 0.14, T * 0.3, T * 0.72);
+        g.fillStyle = '#d8c27a'; // 손잡이
+        g.beginPath();
+        g.arc(X + T * 0.5, Y + T * 0.5, Math.max(2, T * 0.05), 0, Math.PI * 2);
+        g.fill();
+        g.strokeStyle = WHITE;
+        g.lineWidth = Math.max(2, T * 0.06);
+        g.strokeRect(X + T * 0.03 + g.lineWidth / 2, Y + T * 0.03 + g.lineWidth / 2, T * 0.94 - g.lineWidth, T * 0.94 - g.lineWidth);
+      } else if (k === KIND_BIGBOX) {
+        g.fillStyle = 'rgba(0, 0, 0, 0.5)';
+        g.fillRect(X + T * 0.14, Y + T * 0.2, T, T * 1.15);
+        g.drawImage(sprites.crate, X, Y, T, T);
+        g.fillStyle = 'rgba(150, 190, 240, 0.5)'; // 3층 바닥과 같은 차가운 색(큰 상자를 밟고 3층으로 간다)
+        g.fillRect(X, Y, T, T);
+        g.strokeStyle = WHITE;
+        g.lineWidth = Math.max(2, T * 0.06);
+        g.strokeRect(X + g.lineWidth / 2, Y + g.lineWidth / 2, T - g.lineWidth, T - g.lineWidth);
+        g.strokeStyle = 'rgba(244, 241, 232, 0.5)'; // 뚜껑의 X자 띠
+        g.lineWidth = Math.max(1, T * 0.04);
+        g.beginPath();
+        g.moveTo(X + T * 0.12, Y + T * 0.12);
+        g.lineTo(X + T * 0.88, Y + T * 0.88);
+        g.moveTo(X + T * 0.88, Y + T * 0.12);
+        g.lineTo(X + T * 0.12, Y + T * 0.88);
+        g.stroke();
+      } else if (k === KIND_LADDER) {
+        // 가장 높은 이웃 쪽으로 걸친다(없으면 위쪽)
+        let ux = 0;
+        let uy = -1;
+        let best = -1;
+        for (const [dx, dy] of DIRS) {
+          if (kind(x + dx, y + dy) === KIND_WALL) continue;
+          const nh = H(x + dx, y + dy);
+          if (nh > best) {
+            best = nh;
+            ux = dx;
+            uy = dy;
+          }
+        }
+        g.save();
+        g.translate(X + T / 2, Y + T / 2);
+        g.rotate(Math.atan2(uy, ux) + Math.PI / 2); // 위쪽(−y)이 오르는 방향이 되게
+        // 벽면에 기대 세운 사다리: 높은 칸의 가장자리를 넘어 걸치고(위 끝), 발은 칸 가운데쯤에 둔다 — 공중에 떠 보이지 않게
+        const lw = T * 0.46; // 사다리 폭
+        const top = -T * 0.5 - T * 0.16; // 높은 칸 안쪽으로 조금 넘어간다
+        const bottom = T * 0.12;
+        const side = Math.max(2, Math.round(T * 0.08));
+        const rung = Math.max(2, Math.round(T * 0.05));
+        // 벽면에 드리운 그림자(사다리 바로 옆)와 발밑 그림자
+        g.fillStyle = 'rgba(0, 0, 0, 0.32)';
+        g.fillRect(-lw / 2 + T * 0.07, -T * 0.5, lw, bottom + T * 0.5 + T * 0.08);
+        // 세로대 두 줄
+        g.fillStyle = WHITE;
+        g.fillRect(-lw / 2, top, side, bottom - top);
+        g.fillRect(lw / 2 - side, top, side, bottom - top);
+        // 가로대: 위로 갈수록 촘촘하게(위에서 내려다본 원근)
+        for (let i = 0; i < 6; i++) {
+          const t = i / 5;
+          g.fillRect(-lw / 2, bottom - rung - (bottom - top - rung) * (t * (2 - t)) * 0.92, lw, rung);
+        }
+        // 위 끝의 걸쇠: 높은 칸 가장자리를 물고 있다
+        g.fillStyle = '#c9c4b4';
+        g.fillRect(-lw / 2 - side * 0.4, top - side * 0.3, side * 1.8, side * 1.3);
+        g.fillRect(lw / 2 - side * 1.4, top - side * 0.3, side * 1.8, side * 1.3);
+        // 발: 바닥에 닿는 자리의 짙은 받침
+        g.fillStyle = 'rgba(30, 28, 24, 0.75)';
+        g.fillRect(-lw / 2 - side * 0.3, bottom - side * 0.2, side * 1.6, side);
+        g.fillRect(lw / 2 - side * 1.3, bottom - side * 0.2, side * 1.6, side);
+        g.restore();
+      }
+    }
+  }
+}
+
+/**
+ * 건물 지붕(위 겹 바닥)만 따로 그린 그림. 지붕이 없는 맵은 null.
+ * 'u'(지붕 1.6)는 2층 바닥과 같은 따뜻한 색, 'w'(지붕 3.2)는 3층 바닥과 같은 차가운 색. 낮은 곳과 맞닿은 가장자리는 흰 난간,
+ * 남쪽 가장자리 아래에는 건물 앞면(벽면)과 그림자를 그린다. 건물 안이 비쳐 보이지 않게 바닥은 불투명하게 칠한다.
+ */
+function buildRoofLayer(map: MapView, hs: Heights): HTMLCanvasElement | null {
+  let any = false;
+  for (let y = 0; y < map.h && !any; y++) for (let x = 0; x < map.w && !any; x++) any = hs.roofAt(x, y) > 0;
+  if (!any) return null;
+  const T = map.w * map.h > 2500 ? 32 : 48;
+  const layer = document.createElement('canvas');
+  layer.width = map.w * T;
+  layer.height = map.h * T;
+  const g = layer.getContext('2d')!;
+  const px = Math.max(1, Math.round(T * 0.03));
+  const RW = Math.max(2, Math.round(T * 0.13));
+  /** 위에서 본 겉면 높이: 지붕이 있으면 지붕, 없으면 바닥. 벽은 아주 높다고 본다 */
+  const surface = (x: number, y: number) => {
+    if (hs.kindAt(x, y) === KIND_WALL) return 99;
+    const r = hs.roofAt(x, y);
+    return r > 0 ? r : hs.tileCenter(x, y);
+  };
+  // 앞면·그림자 먼저(다른 지붕 칸 위에는 그리지 않는다)
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      const r = hs.roofAt(x, y);
+      if (r <= 0) continue;
+      const drop = r - surface(x, y + 1);
+      if (drop > 0.01) {
+        const fh = Math.round(T * Math.min(0.8, 0.26 * drop));
+        const top = (y + 1) * T;
+        const grad = g.createLinearGradient(0, top, 0, top + fh);
+        grad.addColorStop(0, 'rgba(96, 88, 78, 0.95)');
+        grad.addColorStop(1, 'rgba(44, 40, 36, 0.95)');
+        g.fillStyle = grad;
+        g.fillRect(x * T, top, T, fh);
+        const sh = g.createLinearGradient(0, top + fh, 0, top + fh + T * 0.4);
+        sh.addColorStop(0, 'rgba(0, 0, 0, 0.45)');
+        sh.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        g.fillStyle = sh;
+        g.fillRect(x * T, top + fh, T, T * 0.4);
+      }
+    }
+  }
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      const r = hs.roofAt(x, y);
+      if (r <= 0) continue;
+      const second = hs.kindAt(x, y) === KIND_UNDER2;
+      g.fillStyle = second ? '#7d7362' : '#7f8ea3';
+      g.fillRect(x * T, y * T, T, T);
+      g.fillStyle = second ? 'rgba(255, 232, 190, 0.16)' : 'rgba(200, 226, 255, 0.2)';
+      g.fillRect(x * T, y * T, T, T);
+      g.fillStyle = 'rgba(0, 0, 0, 0.2)'; // 줄눈
+      g.fillRect(x * T, y * T, T, px);
+      g.fillRect(x * T, y * T, px, T);
+      for (const [dx, dy] of [[0, -1], [0, 1], [1, 0], [-1, 0]]) {
+        const drop = r - surface(x + dx, y + dy);
+        if (drop <= 0.01) continue;
+        const rail = drop > RAIL_DROP && hs.kindAt(x + dx, y + dy) !== KIND_LADDER;
+        const wd = rail ? RW : px * 2;
+        g.fillStyle = rail ? WHITE : 'rgba(0, 0, 0, 0.5)';
+        if (dy === -1) g.fillRect(x * T, y * T, T, wd);
+        else if (dy === 1) g.fillRect(x * T, (y + 1) * T - wd, T, wd);
+        else if (dx === 1) g.fillRect((x + 1) * T - wd, y * T, wd, T);
+        else g.fillRect(x * T, y * T, wd, T);
+      }
+    }
+  }
+  return layer;
+}
+
 function findWallTiles(map: MapView): boolean[] {
   const wall = new Array<boolean>(map.w * map.h).fill(false);
   const seen = new Array<boolean>(map.w * map.h).fill(false);
@@ -2237,11 +2570,11 @@ function findWallTiles(map: MapView): boolean[] {
       }
       const touchesBorder = minX === 0 || minY === 0 || maxX === map.w - 1 || maxY === map.h - 1;
       const long = maxX - minX + 1 > CRATE_MAX_SPAN || maxY - minY + 1 > CRATE_MAX_SPAN;
-      // 계단 옆을 막은 짧은 벽은 화물 상자가 아니라 벽으로 그린다(계단 난간처럼 보이게)
+      // 계단 옆을 막은 짧은 벽과 건물 안('u', 'w')을 둘러싼 벽은 화물 상자가 아니라 벽으로 그린다
       const byStairs = tiles.some((t) => {
         const x = t % map.w;
         const y = (t - x) / map.w;
-        return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => map.levels?.[y + dy]?.[x + dx] === 's' && !isWall(x + dx, y + dy));
+        return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => 'suw'.includes(map.levels?.[y + dy]?.[x + dx] ?? '0') && !isWall(x + dx, y + dy));
       });
       if (touchesBorder || long || byStairs) for (const t of tiles) wall[t] = true;
     }
@@ -2343,6 +2676,9 @@ function buildMapLayer(map: MapView, sprites: Sprites, lift: Float32Array | null
   // 1-3) 높낮이(2.5D): 2층 바닥은 밝게, 계단은 단 무늬, 1층과 맞닿은 가장자리에는 난간·앞면·그림자
   if (lift) drawLevels(g, map, lift, T);
 
+  // 1-3b) 3층 바닥, 울타리·문·큰 상자, 사다리
+  if (map.levels) drawStructures(g, map, new Heights(map), T, sprites);
+
   // 1-4) 낮은 상자(levels의 'b'): 뛰어서 올라설 수 있는 높이 0.8의 상자. 길을 막는 벽 상자와 구분되게 조금 작고 밝게, 밝은 테두리를 두른다
   for (let y = 0; y < map.h; y++) {
     for (let x = 0; x < map.w; x++) {
@@ -2352,7 +2688,7 @@ function buildMapLayer(map: MapView, sprites: Sprites, lift: Float32Array | null
       g.fillStyle = 'rgba(0, 0, 0, 0.32)';
       g.fillRect(x * T + pad + T * 0.07, y * T + pad + T * 0.09, size, size);
       g.drawImage(sprites.crate, x * T + pad, y * T + pad, size, size);
-      g.fillStyle = 'rgba(255, 255, 255, 0.28)';
+      g.fillStyle = 'rgba(196, 176, 138, 0.6)'; // 2층 바닥과 비슷한 따뜻한 색(상자를 밟고 2층으로 간다)
       g.fillRect(x * T + pad, y * T + pad, size, size);
       g.strokeStyle = '#f4f1e8';
       g.lineWidth = Math.max(2, T * 0.08);

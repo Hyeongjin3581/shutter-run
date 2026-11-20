@@ -164,7 +164,7 @@ class ZombieTest {
 			world.step(Rules.FIRST_WAVE_AT + t * Rules.DT);
 		}
 		assertThat(world.zombies()).hasSize(expected);
-		// 1웨이브에는 특수좀비가 없다(일반·원피스뿐)
+		// 1웨이브에는 특수좀비가 없다(일반뿐)
 		assertThat(world.zombies()).allMatch(z -> z.type().plain());
 	}
 

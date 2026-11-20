@@ -17,7 +17,7 @@ public final class MapLoader {
 
 	/**
 	 * JSON 파일 형식.
-	 * levels(선택): 칸마다의 층. rows와 같은 크기의 문자열들이고 '0' = 1층(땅), '1' = 2층, 's' = 계단, 'b' = 낮은 상자. 없으면 모두 1층.
+	 * levels(선택): 칸마다의 층. rows와 같은 크기의 문자열들이고 '0' = 1층(땅), '1' = 2층, '2' = 3층, 's' = 계단, 'b' = 낮은 상자, 'f' = 울타리, 'd' = 문, 'B' = 큰 상자, 'l' = 사다리, 'u' = 2층 건물의 1층 안, 'w' = 3층 높이 건물의 1층 안. 없으면 모두 1층.
 	 * 벽 칸의 값은 무시한다.
 	 */
 	record MapFile(String id, String name, String description, int w, int h, List<String> rows, List<String> levels) {
@@ -122,13 +122,11 @@ public final class MapLoader {
 			}
 			for (int x = 0; x < w; x++) {
 				char c = row.charAt(x);
-				byte level = switch (c) {
-					case '0' -> GameMap.LEVEL_GROUND;
-					case '1' -> GameMap.LEVEL_UPPER;
-					case 's' -> GameMap.LEVEL_STAIRS;
-					case 'b' -> GameMap.LEVEL_BOX;
-					default -> throw new InvalidMapException("unknown level '" + c + "' at " + x + "," + y);
-				};
+				int found = GameMap.LEVEL_CHARS.indexOf(c);
+				if (found < 0) {
+					throw new InvalidMapException("unknown level '" + c + "' at " + x + "," + y);
+				}
+				byte level = (byte) found;
 				if (walls[y * w + x]) {
 					continue; // 벽 칸의 층은 무시한다
 				}

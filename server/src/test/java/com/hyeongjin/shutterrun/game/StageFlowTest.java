@@ -79,7 +79,6 @@ class StageFlowTest {
 		int fromSecond = 0; // 2웨이브부터 나온 좀비 수
 		int specials = 0;
 		int plain = 0;
-		int onepiece = 0;
 		for (double t = 0; t < Rules.EXIT_OPEN_AT - 1; t += Rules.DT) {
 			w.step(t);
 			for (Zombie z : w.zombies()) {
@@ -93,7 +92,6 @@ class StageFlowTest {
 				}
 				if (type.plain()) {
 					plain++;
-					onepiece += type == ZombieType.ONEPIECE ? 1 : 0;
 				} else {
 					specials++;
 					assertThat(w.wave()).isGreaterThanOrEqualTo(type.firstWave()); // 아직 나올 때가 아닌 종류는 없다
@@ -103,7 +101,7 @@ class StageFlowTest {
 		}
 		assertThat(fromSecond).isGreaterThan(100);
 		assertThat(specials).isEqualTo(fromSecond / (every + 1));
-		assertThat((double) onepiece / plain).isBetween(0.4, 0.6);
+		assertThat(plain).isGreaterThan(specials);
 	}
 
 	@Test

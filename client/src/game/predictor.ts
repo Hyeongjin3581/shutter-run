@@ -23,8 +23,17 @@ const MAX_PENDING = 100;
 export const STEP_UP = 0.35;
 export const LEDGE_DROP = 1.2;
 export const STICK_DOWN = 0.4;
+/** 몸이 이미 이만큼보다 깊이 걸쳐 있는 칸은 난간으로 막지 않는다(서버 Rules.LEDGE_OVERLAP). 0 = 조금이라도 걸쳐 있으면 막지 않는다 */
+export const LEDGE_OVERLAP = 0;
+/** 스냅숏 좌표의 반올림(0.01) 때문에 난간에 살짝 겹쳐 보이는 것은 '걸친 것'으로 치지 않고 풀어 준다(unround에서만 쓴다) */
+const ROUNDING_OVERLAP = 0.012;
 export const GRAVITY = 22;
 export const JUMP_V = 6.5;
+/** 사다리를 오르는 속도(타일/초)와, 오를 칸을 찾을 때 가려는 방향으로 내다보는 거리 */
+export const CLIMB_V = 3.0;
+export const CLIMB_REACH = 0.55;
+/** 건물 안에서 뛰었을 때 지붕 아래에 남기는 틈 */
+const CEILING_GAP = 0.01;
 /** 한 틱(초). 서버 Rules.DT */
 export const DT = 0.05;
 
@@ -95,14 +104,30 @@ type Solid = (tx: number, ty: number) => boolean;
  * 벽·바리케이드이거나, 그 칸에서 나와 가장 가까운 점의 바닥이 너무 높거나(z + STEP_UP 초과),
  * 땅에 서 있을 때 너무 낮은 곳(z - LEDGE_DROP 미만 = 난간).
  */
-function solidFor(grid: WallGrid, x: number, y: number, z: number, grounded: boolean): Solid {
+function solidFor(grid: WallGrid, x: number, y: number, z: number, grounded: boolean, vz = 0, r = 0.35, ledgeOverlap = LEDGE_OVERLAP): Solid {
   const hs = grid.heights;
   // 층이 없는 맵은 바닥이 어디든 0이라 높이로 막히는 칸이 없다(뛰어올라도 같다) → 벽·바리케이드만 본다(예전과 같은 경로)
   if (hs.flat) return (tx, ty) => grid.isWall(tx, ty);
+  // 사다리 칸에 있거나 사다리 칸으로 갈 때는 난간 규칙을 쓰지 않는다
+  const onLadder = hs.isLadder(Math.floor(x), Math.floor(y));
+  // 지붕이 있는 칸(서버 World.tileFloorFor): 지붕 아래에 있으면 건물 안 바닥, 지붕에 닿을 높이면 지붕 위,
+  // 그 사이에서 뛰어오르는 중이면 막힘, 그 밖에는 건물 안 바닥(걸어 들어간다)
+  const under = hs.isUnder(x, y, z, STEP_UP);
+  const rising = !grounded && vz > 0;
   return (tx, ty) => {
     if (grid.isWall(tx, ty)) return true;
-    const fh = hs.floorInTile(tx, ty, Math.min(tx + 1, Math.max(tx, x)), Math.min(ty + 1, Math.max(ty, y)));
-    return fh > z + STEP_UP || (grounded && fh < z - LEDGE_DROP);
+    let fh = hs.floorInTile(tx, ty, Math.min(tx + 1, Math.max(tx, x)), Math.min(ty + 1, Math.max(ty, y)));
+    const roof = hs.roofAt(tx, ty);
+    if (roof > 0 && !under) {
+      if (z + STEP_UP >= roof) fh = roof;
+      else if (rising && z > fh + STEP_UP) return true;
+    }
+    if (fh > z + STEP_UP) return true;
+    if (!(grounded && !onLadder && fh < z - LEDGE_DROP && !hs.isLadder(tx, ty))) return false;
+    // 난간: 몸이 이미 깊이 걸쳐 있는 칸은 막지 않는다(가장자리에 반쯤 걸쳐 착지한 경우)
+    const ox = Math.min(x + r, tx + 1) - Math.max(x - r, tx);
+    const oy = Math.min(y + r, ty + 1) - Math.max(y - r, ty);
+    return !(ox > ledgeOverlap && oy > ledgeOverlap);
   };
 }
 
@@ -144,13 +169,21 @@ export function moveCircle(grid: WallGrid, x: number, y: number, r: number, dx: 
  * 발밑 바닥 높이(규칙서 3장 4번): 가운데와 네 모서리 가운데 벽 칸이 아닌 점의 바닥 중 z + STEP_UP 이하인 것의 최댓값.
  * 하나도 없으면 가운데의 바닥 높이.
  */
-export function groundUnder(grid: WallGrid, x: number, y: number, z: number, r: number): number {
+export function groundUnder(grid: WallGrid, x: number, y: number, z: number, r: number, under = false, before = z): number {
   const hs = grid.heights;
   if (hs.flat) return 0;
   let best = -Infinity;
   const limit = z + STEP_UP;
   const at = (px: number, py: number) => {
     if (grid.isMapWall(Math.floor(px), Math.floor(py))) return;
+    if (!under) {
+      // 지붕 위: 지붕에 닿을 높이이거나 방금까지 지붕보다 위에 있었으면 지붕이 바닥이다
+      const roof = hs.roofAt(Math.floor(px), Math.floor(py));
+      if (roof > 0 && (roof <= limit || before >= roof)) {
+        if (roof > best) best = roof;
+        return;
+      }
+    }
     const fh = hs.floorAt(px, py);
     if (fh <= limit && fh > best) best = fh;
   };
@@ -173,12 +206,32 @@ export function stepBody(grid: WallGrid, b: Body, r: number, dx: number, dy: num
   }
   // 2. 수평 이동: 막힌 칸은 이동 전의 (x, y, z, grounded)로 정한다
   if (dx !== 0 || dy !== 0) {
-    const solid = solidFor(grid, b.x, b.y, b.z, b.grounded);
+    const solid = solidFor(grid, b.x, b.y, b.z, b.grounded, b.vz, r);
     [b.x, b.y] = moveWith(solid, b.x, b.y, r, dx, dy);
   }
-  // 3. 수직
+  // 3. 수직. 먼저 사다리: 사다리 칸에서 가려는 쪽의 칸이 너무 높아 막혀 있으면 그 높이까지 오른다(서버 World.climb)
+  if ((dx !== 0 || dy !== 0) && !grid.heights.flat) {
+    const hs = grid.heights;
+    const cx = Math.floor(b.x);
+    const cy = Math.floor(b.y);
+    if (hs.isLadder(cx, cy)) {
+      const len = Math.hypot(dx, dy);
+      const tx = Math.floor(b.x + (dx / len) * CLIMB_REACH);
+      const ty = Math.floor(b.y + (dy / len) * CLIMB_REACH);
+      if ((tx !== cx || ty !== cy) && !grid.isWall(tx, ty) && hs.roofAt(tx, ty) <= 0) {
+        const fh = hs.floorInTile(tx, ty, b.x, b.y);
+        if (fh > b.z + STEP_UP) {
+          b.z = Math.min(b.z + CLIMB_V * DT, fh);
+          b.vz = 0;
+          b.grounded = true;
+          return;
+        }
+      }
+    }
+  }
+  const under = grid.heights.isUnder(b.x, b.y, b.z, STEP_UP);
   if (b.grounded) {
-    const g = groundUnder(grid, b.x, b.y, b.z, r);
+    const g = groundUnder(grid, b.x, b.y, b.z, r, under, b.z);
     if (g < b.z - STICK_DOWN) {
       b.grounded = false; // 떨어지기 시작
       b.vz = 0;
@@ -187,9 +240,18 @@ export function stepBody(grid: WallGrid, b: Body, r: number, dx: number, dy: num
     }
   }
   if (!b.grounded) {
+    const before = b.z;
     b.vz -= GRAVITY * DT;
     b.z += b.vz * DT;
-    const g = groundUnder(grid, b.x, b.y, b.z, r);
+    if (under && b.vz > 0) {
+      // 건물 안에서 뛰면 머리 위 지붕에 막힌다
+      const cap = grid.heights.roofAt(Math.floor(b.x), Math.floor(b.y)) - STEP_UP - CEILING_GAP;
+      if (b.z > cap) {
+        b.z = cap;
+        b.vz = 0;
+      }
+    }
+    const g = groundUnder(grid, b.x, b.y, b.z, r, under, before);
     if (b.z <= g) {
       b.z = g;
       b.vz = 0;
@@ -359,7 +421,7 @@ export class Predictor {
    */
   private unround(x: number, y: number, z: number, grounded: boolean): [number, number] {
     // 막힌 칸은 받은 위치 기준으로 정한다(0.01 옮기는 동안 바뀌지 않게)
-    const solid = solidFor(this.grid, x, y, z, grounded);
+    const solid = solidFor(this.grid, x, y, z, grounded, 0, this.radius, ROUNDING_OVERLAP);
     if (!overlaps(solid, x, y, this.radius)) return [x, y];
     const d = 0.01;
     for (const [ox, oy] of [[-d, 0], [d, 0], [0, -d], [0, d], [-d, -d], [d, -d], [-d, d], [d, d]]) {

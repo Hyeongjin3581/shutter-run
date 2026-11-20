@@ -318,9 +318,9 @@ class CombatTest {
 	}
 
 	@Test
-	void 좀비_체력은_규칙서_v3의_값이고_원피스는_일반과_같다() {
+	void 좀비_체력은_규칙서_v3의_값이고_원피스는_러너와_같다() {
 		assertThat(ZombieType.NORMAL.hp()).isEqualTo(6);
-		assertThat(ZombieType.ONEPIECE.hp()).isEqualTo(6);
+		assertThat(ZombieType.ONEPIECE.hp()).isEqualTo(ZombieType.RUNNER.hp());
 		assertThat(ZombieType.RUNNER.hp()).isEqualTo(4);
 		assertThat(ZombieType.SPITTER.hp()).isEqualTo(5);
 		assertThat(ZombieType.SCREAMER.hp()).isEqualTo(5);
@@ -329,7 +329,7 @@ class CombatTest {
 		assertThat(ZombieType.TANK.hp()).isEqualTo(30);
 		// 처음 나오는 웨이브
 		assertThat(ZombieType.NORMAL.firstWave()).isEqualTo(1);
-		assertThat(ZombieType.ONEPIECE.firstWave()).isEqualTo(1);
+		assertThat(ZombieType.ONEPIECE.firstWave()).isEqualTo(2);
 		assertThat(ZombieType.RUNNER.firstWave()).isEqualTo(2);
 		assertThat(ZombieType.SPITTER.firstWave()).isEqualTo(3);
 		assertThat(ZombieType.BOOMER.firstWave()).isEqualTo(3);
@@ -518,21 +518,21 @@ class CombatTest {
 	@Test
 	void 특수좀비_종류는_등장_웨이브가_된_것_중에서_고른다() {
 		assertThat(ZombieType.pickSpecial(1, 0.0)).isEqualTo(ZombieType.NORMAL); // 1웨이브엔 특수좀비 없음
-		// 2웨이브: 러너뿐
+		// 2웨이브: 러너(30)·원피스(20)
 		assertThat(ZombieType.pickSpecial(2, 0.0)).isEqualTo(ZombieType.RUNNER);
-		assertThat(ZombieType.pickSpecial(2, 0.999)).isEqualTo(ZombieType.RUNNER);
-		// 3웨이브: 러너(30)·부머(18)·스피터(18)
+		assertThat(ZombieType.pickSpecial(2, 0.999)).isEqualTo(ZombieType.ONEPIECE);
+		// 3웨이브: 러너(30)·부머(18)·스피터(18)·원피스(20)
 		java.util.Set<ZombieType> third = java.util.EnumSet.noneOf(ZombieType.class);
 		for (int i = 0; i < 100; i++) {
 			third.add(ZombieType.pickSpecial(3, i / 100.0));
 		}
-		assertThat(third).containsExactlyInAnyOrder(ZombieType.RUNNER, ZombieType.BOOMER, ZombieType.SPITTER);
-		// 5웨이브부터 여섯 종 모두. 일반·원피스는 특수좀비로 뽑히지 않는다
+		assertThat(third).containsExactlyInAnyOrder(ZombieType.RUNNER, ZombieType.BOOMER, ZombieType.SPITTER, ZombieType.ONEPIECE);
+		// 5웨이브부터 일곱 종 모두. 일반은 특수좀비로 뽑히지 않는다
 		java.util.Set<ZombieType> all = java.util.EnumSet.noneOf(ZombieType.class);
 		for (int i = 0; i < 1000; i++) {
 			all.add(ZombieType.pickSpecial(5, i / 1000.0));
 		}
-		assertThat(all).hasSize(6).doesNotContain(ZombieType.NORMAL, ZombieType.ONEPIECE);
+		assertThat(all).hasSize(7).doesNotContain(ZombieType.NORMAL);
 		assertThat(ZombieType.pickSpecial(4, 0.999)).isNotEqualTo(ZombieType.CHARGER); // 돌격은 5웨이브부터
 	}
 }

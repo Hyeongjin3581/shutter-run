@@ -21,6 +21,15 @@ public final class Zombie extends Body {
 	double sprintUntil;
 	/** 탱커: 받는 피해를 줄이는 상태가 끝나는 시각 */
 	double guardUntil;
+	/** 걸으려 했는데 거의 못 움직인 틱 수(좁은 길에서 서로 밀어 막힌 것을 푸는 데 쓴다) */
+	int stuckTicks;
+	/** 땅에 서 있을 때 마지막으로 가려던 방향(공중에서는 이 방향을 그대로 쓴다) */
+	double airDx;
+	double airDy;
+	/** 길찾기가 고른 다음 칸이 지붕 위인가(지붕이 있는 맵에서 자동 점프가 어느 겹을 볼지 정한다) */
+	boolean pathUpper;
+	/** 원피스: 반투명한 상태가 끝나는 시각 */
+	double cloakUntil;
 	/** 비명 좀비: 소리치는 중(멈춰 섬)이 끝나는 시각 */
 	double shoutUntil;
 	/** 방어 중에 줄어든 피해의 소수점 아래(정수 체력에 모아 두었다가 1이 넘으면 깎는다) */
@@ -96,7 +105,7 @@ public final class Zombie extends Body {
 		return hp;
 	}
 
-	/** 화면 표시용 상태 비트: 1 달리기(러너), 2 돌진 준비(움츠림), 4 돌진 중, 8 방어(탱커), 16 비명 중 */
+	/** 화면 표시용 상태 비트: 1 달리기(러너), 2 돌진 준비(움츠림), 4 돌진 중, 8 방어(탱커), 16 비명 중, 32 반투명(원피스) */
 	public int flags(double time) {
 		int f = 0;
 		if (time < sprintUntil) {
@@ -112,6 +121,9 @@ public final class Zombie extends Body {
 		}
 		if (time < shoutUntil) {
 			f |= 16;
+		}
+		if (time < cloakUntil) {
+			f |= 32;
 		}
 		return f;
 	}

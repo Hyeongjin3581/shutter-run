@@ -19,7 +19,7 @@ describe('바닥 높이(규칙서 2장)', () => {
     expect(vectors.villa.length).toBeGreaterThan(20);
   });
 
-  for (const id of ['villa', 'italy', 'warehouse']) {
+  for (const id of ['villa', 'italy', 'warehouse', 'rooftops', 'yard']) {
     it(`${id}: 기준 구현과 같은 값(오차 1e-6 이내)`, () => {
       const map = maps.get(id);
       expect(map).toBeDefined();

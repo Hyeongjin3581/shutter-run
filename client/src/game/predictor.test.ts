@@ -356,3 +356,151 @@ describe('높이·점프(규칙서 3장, 서버와 같은 계산 순서)', () =>
     expect(p.grounded).toBe(true);
   });
 });
+
+/**
+ * 3층·구조물·사다리(규칙서 1·3장). 서버 LevelsTest의 TOWER와 같은 맵:
+ * 울타리 (3,1) 0.8 → 문 (4,1) 1.6 → 큰 상자 (5,1) 2.4 → 3층 (6~7,1) 3.2 → 사다리 (8,1) → 1층
+ */
+const T_ROWS = ['##############', '#S...........#', '#............#', '#Z..........E#', '##############'];
+const T_LEVELS = ['00000000000000', '000fdB22l00000', '00000000000000', '00000000000000', '00000000000000'];
+const towerGrid = () => new WallGrid({ w: 14, h: 5, rows: T_ROWS, levels: T_LEVELS });
+
+describe('3층·구조물·사다리(서버와 같은 규칙)', () => {
+  it('높이가 한 단씩 오른다', () => {
+    const hs = towerGrid().heights;
+    expect([3.5, 4.5, 5.5, 6.5, 8.5].map((x) => hs.floorAt(x, 1.5))).toEqual([0.8, 1.6, 2.4, 3.2, 0]);
+    expect(hs.isLadder(8, 1)).toBe(true);
+  });
+
+  it('한 단씩 차례로 뛰어 3층까지 오른다', () => {
+    const g = towerGrid();
+    const p = standing(g, 2.5, 1.5);
+    let seq = 0;
+    const seen = new Set<number>();
+    for (let i = 0; i < 200 && p.z < 3.2; i++) {
+      p.apply(++seq, 1, 0, STEP, true);
+      if (p.grounded) seen.add(p.z);
+    }
+    expect(p.z).toBe(3.2);
+    expect([0.8, 1.6, 2.4].every((h) => seen.has(h))).toBe(true);
+  });
+
+  it('땅에서 문(1.6)으로 바로는 못 오른다', () => {
+    const g = towerGrid();
+    const p = standing(g, 4.5, 2.5);
+    let seq = 0;
+    for (let i = 0; i < 30; i++) p.apply(++seq, 0, -1, STEP, true);
+    expect(p.y).toBeGreaterThanOrEqual(2 + R - 1e-3);
+  });
+
+  it('3층에서 뛰어내리면 1층까지 떨어진다', () => {
+    const g = towerGrid();
+    const p = standing(g, 6.5, 1.5);
+    let seq = 0;
+    for (let i = 0; i < 10; i++) p.apply(++seq, 0, 1, STEP);
+    expect(p.y).toBeCloseTo(2 - R, 3); // 난간
+    for (let i = 0; i < 31; i++) p.apply(++seq, 0, 1, STEP, i === 0);
+    expect(p.z).toBe(0);
+    expect(p.grounded).toBe(true);
+  });
+
+  it('사다리에서는 옆 칸이 아무리 높아도 오르고, 벽은 못 오른다', () => {
+    const g = towerGrid();
+    const p = standing(g, 9.5, 1.5);
+    let seq = 0;
+    for (let i = 0; i < 9; i++) p.apply(++seq, -1, 0, STEP);
+    expect(p.z).toBeGreaterThan(0);
+    expect(p.z).toBeLessThan(3.2);
+    for (let i = 0; i < 18; i++) p.apply(++seq, -1, 0, STEP);
+    expect(p.z).toBe(3.2);
+    expect(p.x).toBeLessThan(8);
+
+    const q = standing(g, 8.5, 1.5);
+    for (let i = 0; i < 20; i++) q.apply(++seq, 0, -1, STEP);
+    expect(q.z).toBe(0);
+  });
+
+  it('사다리를 오르다 멈추면 떨어지고, 3층에서 사다리 칸으로는 난간 없이 걸어 나간다', () => {
+    const g = towerGrid();
+    const p = standing(g, 8.5, 1.5);
+    let seq = 0;
+    for (let i = 0; i < 10; i++) p.apply(++seq, -1, 0, STEP);
+    expect(p.z).toBeGreaterThan(1);
+    for (let i = 0; i < 20; i++) p.apply(++seq, 0, 0, STEP);
+    expect(p.z).toBe(0);
+
+    const q = standing(g, 7.5, 1.5);
+    for (let i = 0; i < 30; i++) q.apply(++seq, 1, 0, STEP);
+    expect(q.x).toBeGreaterThan(8);
+    expect(q.z).toBe(0);
+  });
+});
+
+/** 건물 안과 지붕(두 겹 바닥). 서버 LevelsTest의 HOUSE와 같은 맵 */
+const HO_ROWS = ['############', '#S.........#', '#..........#', '#..........#', '#..........#', '#Z........E#', '############'];
+const HO_LEVELS = ['000000000000', '000000000000', '0000uuuu0000', '000buuuu1l00', '0000uuuu0000', '000000000000', '000000000000'];
+const houseGrid = () => new WallGrid({ w: 12, h: 7, rows: HO_ROWS, levels: HO_LEVELS });
+
+describe('건물 안과 지붕(서버와 같은 규칙)', () => {
+  it('건물 칸은 바닥과 지붕 두 겹이다', () => {
+    const hs = houseGrid().heights;
+    expect(hs.floorAt(5.5, 3.5)).toBe(0);
+    expect(hs.roofAt(5, 3)).toBe(1.6);
+    expect(hs.roofAt(3, 3)).toBe(0);
+    expect(hs.isUnder(5.5, 3.5, 0)).toBe(true);
+    expect(hs.isUnder(5.5, 3.5, 1.6)).toBe(false);
+  });
+
+  it('땅에서 건물 안으로 걸어 들어가고, 안에서 뛰어도 지붕을 뚫지 못한다', () => {
+    const g = houseGrid();
+    const p = standing(g, 2.5, 2.5);
+    let seq = 0;
+    for (let i = 0; i < 15; i++) p.apply(++seq, 1, 0, STEP);
+    expect(p.x).toBeGreaterThan(5);
+    expect(p.z).toBe(0);
+    let top = 0;
+    for (let i = 0; i < 20; i++) {
+      p.apply(++seq, 0, 0, STEP, i === 0);
+      top = Math.max(top, p.z);
+    }
+    expect(top).toBeLessThan(1.6 - 0.35);
+    expect(p.z).toBe(0);
+  });
+
+  it('상자에서 걸어가면 건물 안으로 내려서고, 뛰면 지붕 위에 올라선다', () => {
+    const g = houseGrid();
+    const p = standing(g, 3.5, 3.5);
+    let seq = 0;
+    for (let i = 0; i < 10; i++) p.apply(++seq, 1, 0, STEP);
+    expect(p.x).toBeGreaterThan(4.3);
+    expect(p.z).toBe(0);
+
+    const q = standing(g, 3.5, 3.5);
+    for (let i = 0; i < 15; i++) q.apply(++seq, 1, 0, STEP, i === 0);
+    expect(q.z).toBe(1.6);
+    expect(q.grounded).toBe(true);
+    expect(q.x).toBeGreaterThan(4.3);
+  });
+
+  it('지붕 가장자리는 난간이고 뛰어넘으면 땅으로 떨어진다', () => {
+    const g = houseGrid();
+    const p = new Predictor(g, R);
+    p.reset(5.5, 2.5, 1.6);
+    let seq = 0;
+    for (let i = 0; i < 10; i++) p.apply(++seq, 0, -1, STEP);
+    expect(p.y).toBeCloseTo(2 + R, 3);
+    expect(p.z).toBe(1.6);
+    for (let i = 0; i < 26; i++) p.apply(++seq, 0, -1, STEP, i === 0);
+    expect(p.y).toBeLessThan(2);
+    expect(p.z).toBe(0);
+  });
+
+  it('사다리로 기둥에 올라 지붕 위를 걷는다', () => {
+    const g = houseGrid();
+    const p = standing(g, 10.5, 3.5);
+    let seq = 0;
+    for (let i = 0; i < 40; i++) p.apply(++seq, -1, 0, STEP);
+    expect(p.z).toBe(1.6);
+    expect(p.x).toBeLessThan(8);
+  });
+});

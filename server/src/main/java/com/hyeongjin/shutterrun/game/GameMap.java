@@ -45,6 +45,22 @@ public final class GameMap implements Solid {
 	public static final int LEVEL_STAIRS = 2;
 	/** 칸의 층: 낮은 상자(높이 0.8). 뛰어서 올라설 수 있고, 상자를 밟고 2층으로 뛰어오를 수 있다. */
 	public static final int LEVEL_BOX = 3;
+	/** 칸의 층: 울타리(높이 0.8). 낮은 상자와 같은 높이이고 모양만 다르다. */
+	public static final int LEVEL_FENCE = 4;
+	/** 칸의 층: 문(높이 1.6, 2층 바닥과 같은 높이의 구조물). 낮은 상자·울타리를 밟고 뛰어오른다. */
+	public static final int LEVEL_DOOR = 5;
+	/** 칸의 층: 큰 상자(높이 2.4). 2층·문 위에서 뛰어오르고, 여기서 3층으로 뛰어오른다. */
+	public static final int LEVEL_BIGBOX = 6;
+	/** 칸의 층: 3층(높이 3.2) */
+	public static final int LEVEL_THIRD = 7;
+	/** 칸의 층: 사다리. 벽이 아닌 맞닿은 칸이면 높이와 상관없이 오를 수 있다. */
+	public static final int LEVEL_LADDER = 8;
+	/** levels 줄의 글자(위치 = LEVEL_* 값) */
+	/** 칸의 층: 2층 건물의 1층 안(바닥 0, 위에 2층 바닥 1.6이 지붕처럼 덮여 있다). 지붕 위도 걸을 수 있다. */
+	public static final int LEVEL_UNDER2 = 9;
+	/** 칸의 층: 3층 높이 건물의 1층 안(바닥 0, 지붕 3.2) */
+	public static final int LEVEL_UNDER3 = 10;
+	public static final String LEVEL_CHARS = "01sbfdB2luw";
 
 	/** 2층 바닥 높이, 낮은 상자 높이(타일) */
 	public static final double UPPER_HEIGHT = Heights.UPPER_H;
@@ -53,6 +69,8 @@ public final class GameMap implements Solid {
 	public static final double CLIMB_MAX = 0.9;
 	/** 길찾기: 대각선으로 갈 수 있는 네 칸의 높이 차 */
 	public static final double DIAGONAL_FLAT = 0.6;
+	/** 지붕(위 겹 바닥)의 두께. 시야·사격이 이 안을 지나면 가려진다 */
+	public static final double ROOF_SLAB = 0.2;
 
 	private final String id;
 	private final String name;
@@ -73,6 +91,8 @@ public final class GameMap implements Solid {
 	private final List<String> levelRows;
 	/** 바닥 높이 계산(규칙서 2장) */
 	private final Heights heights;
+	/** 지붕이 있는 칸(건물 안)이 하나라도 있는가 */
+	private final boolean hasRoofs;
 
 	GameMap(String id, String name, String description, int width, int height, List<String> rows, boolean[] walls,
 			List<Tile> humanSpawns, List<Tile> zombieSpawns, List<Tile> exits, List<ExitZone> exitZones) {
@@ -100,7 +120,7 @@ public final class GameMap implements Solid {
 				StringBuilder sb = new StringBuilder(width);
 				for (int x = 0; x < width; x++) {
 					byte l = this.levels[y * width + x];
-					sb.append(l == LEVEL_UPPER ? '1' : l == LEVEL_STAIRS ? 's' : l == LEVEL_BOX ? 'b' : '0');
+					sb.append(LEVEL_CHARS.charAt(l));
 				}
 				out.add(sb.toString());
 			}
@@ -109,6 +129,7 @@ public final class GameMap implements Solid {
 			this.levelRows = null;
 		}
 		this.heights = new Heights(width, height, walls, this.levels);
+		this.hasRoofs = any && this.heights.hasRoofs();
 		this.id = id;
 		this.name = name;
 		this.description = description;
@@ -159,6 +180,103 @@ public final class GameMap implements Solid {
 		return heights.floorInTile(tx, ty, x, y);
 	}
 
+	/** 지붕이 있는 칸(건물 안)이 하나라도 있는가. 있으면 길찾기가 칸마다 아래 겹·위 겹을 따로 본다 */
+	public boolean hasRoofs() {
+		return hasRoofs;
+	}
+
+	/** 칸 위에 한 겹 더 있는 바닥(지붕)의 높이. 없으면 0 */
+	public double roofAt(int tx, int ty) {
+		return hasRoofs ? heights.roofAt(tx, ty) : 0.0;
+	}
+
+	/** 높이 z에 있는 것이 (x, y)에서 지붕 아래(건물 안)에 있는가 */
+	public boolean isUnder(double x, double y, double z) {
+		if (!hasRoofs) {
+			return false;
+		}
+		double roof = heights.roofAt((int) Math.floor(x), (int) Math.floor(y));
+		return roof > 0 && z + Rules.STEP_UP < roof;
+	}
+
+	/**
+	 * 높이 h의 점 (x, y)가 바닥이나 지붕에 가려지는가(사격·시야·침). 바닥보다 낮으면 가려지고,
+	 * 지붕이 있는 칸에서는 지붕 두께(ROOF_SLAB) 안에 있을 때도 가려진다(건물 안과 지붕 위는 서로 안 보인다).
+	 */
+	public boolean blocksAt(double x, double y, double h) {
+		if (h < heights.floorAt(x, y)) {
+			return true;
+		}
+		if (!hasRoofs) {
+			return false;
+		}
+		double roof = heights.roofAt((int) Math.floor(x), (int) Math.floor(y));
+		return roof > 0 && h < roof && h >= roof - ROOF_SLAB;
+	}
+
+	/**
+	 * 겹을 나눈 길찾기 규칙. (ax, ay, aUp) → 이웃 (bx, by, bUp)으로 갈 수 있는가(높이만 본다).
+	 * Up = 지붕 위(그 칸에 지붕이 있을 때만 쓸 수 있다). Up이 아니면 그 칸의 바닥(지붕이 있으면 건물 안)이다.
+	 * - 지붕 위로: 건물 안에서는 못 가고, 오르는 높이가 CLIMB_MAX 이하(내려서는 것은 자유).
+	 * - 건물 안으로: 지붕 높이에 못 미치는 곳에서만(그렇지 않으면 지붕 위에 올라선다), 오르는 높이 CLIMB_MAX 이하.
+	 * - 사다리에서는 지붕 없는 옆 칸이면 높이와 상관없이 오른다(지붕 있는 칸으로는 다른 칸과 같은 규칙).
+	 * - 건물 안에서 지붕 없는 칸으로: 오르는 높이 CLIMB_MAX 이하이고 머리 위 지붕에 닿지 않는 높이까지.
+	 * - 대각선: 네 칸이 같은 겹에서 평평할 때만.
+	 */
+	public boolean canMove(int ax, int ay, boolean aUp, int bx, int by, boolean bUp) {
+		if (!hasRoofs) {
+			return !aUp && !bUp && canMove(ax, ay, bx, by);
+		}
+		double ra = heights.roofAt(ax, ay);
+		double rb = heights.roofAt(bx, by);
+		if ((aUp && ra <= 0) || (bUp && rb <= 0)) {
+			return false;
+		}
+		double ha = aUp ? ra : heights.center(ax, ay);
+		boolean aUnder = !aUp && ra > 0;
+		if (ax == bx || ay == by) {
+			if (rb <= 0 && heights.isLadder(ax, ay)) {
+				return true; // 사다리에서는 지붕 없는 옆 칸이면 높이와 상관없이 오른다
+			}
+			if (bUp) {
+				return !aUnder && rb - ha <= CLIMB_MAX;
+			}
+			double hb = heights.center(bx, by);
+			if (rb > 0) {
+				return ha + Rules.STEP_UP < rb && hb - ha <= CLIMB_MAX;
+			}
+			return hb - ha <= CLIMB_MAX && (!aUnder || hb <= ra - Rules.STEP_UP);
+		}
+		// 대각선
+		if (aUnder) {
+			if (bUp || rb <= 0 || heights.roofAt(bx, ay) <= 0 || heights.roofAt(ax, by) <= 0) {
+				return false;
+			}
+			return flat(ha, heights.center(bx, by), heights.center(bx, ay), heights.center(ax, by));
+		}
+		if (rb > 0 && !bUp) {
+			return false;
+		}
+		return flat(ha, surface(bx, by), surface(bx, ay), surface(ax, by));
+	}
+
+	/** 위에서 본 겉면 높이: 지붕이 있으면 지붕, 없으면 바닥 */
+	private double surface(int tx, int ty) {
+		double roof = heights.roofAt(tx, ty);
+		return roof > 0 ? roof : heights.center(tx, ty);
+	}
+
+	private static boolean flat(double a, double b, double c, double d) {
+		double max = Math.max(Math.max(a, b), Math.max(c, d));
+		double min = Math.min(Math.min(a, b), Math.min(c, d));
+		return max - min <= DIAGONAL_FLAT;
+	}
+
+	/** 사다리 칸인가(맵 밖·벽은 아니다) */
+	public boolean isLadder(int tx, int ty) {
+		return hasLevels && heights.isLadder(tx, ty);
+	}
+
 	/** 칸 중심의 바닥 높이 */
 	public double tileFloor(int tx, int ty) {
 		return heights.center(tx, ty);
@@ -173,6 +291,12 @@ public final class GameMap implements Solid {
 	public boolean canMove(int ax, int ay, int bx, int by) {
 		if (!hasLevels) {
 			return true;
+		}
+		if (hasRoofs) {
+			return canMove(ax, ay, false, bx, by, false); // 지붕이 있는 맵: 아래 겹끼리(맵 검증용)
+		}
+		if (heights.isLadder(ax, ay) && (ax == bx || ay == by)) {
+			return true; // 사다리에서는 맞닿은 칸이면 높이와 상관없이 오른다
 		}
 		double a = heights.center(ax, ay);
 		double b = heights.center(bx, by);

@@ -49,7 +49,9 @@ public final class FlowFieldSteering implements ZombieSteering {
 		int i = 0;
 		for (Human h : world.humans()) {
 			if (h.isTargetable()) {
-				sources[i++] = (int) Math.floor(h.y) * w + (int) Math.floor(h.x);
+				int tile = (int) Math.floor(h.y) * w + (int) Math.floor(h.x);
+				// 지붕이 있는 맵: 지붕 위에 서 있으면 위 겹
+				sources[i++] = onRoof(world.map(), h.x, h.y, h.z) ? w * world.map().height() + tile : tile;
 			}
 		}
 		field.update(sources, terrain.version());
@@ -62,11 +64,13 @@ public final class FlowFieldSteering implements ZombieSteering {
 		out[1] = 0;
 		int tx = (int) Math.floor(z.x);
 		int ty = (int) Math.floor(z.y);
+		boolean up = onRoof(world.map(), z.x, z.y, z.z);
+		z.pathUpper = up;
 		FlowField f = field;
-		int here = f.distAt(tx, ty);
+		int here = f.distAt(tx, ty, up);
 		if (here == FlowField.UNREACHABLE) {
 			f = bashField;
-			here = f.distAt(tx, ty);
+			here = f.distAt(tx, ty, up);
 			if (here == FlowField.UNREACHABLE) {
 				return;
 			}
@@ -76,6 +80,7 @@ public final class FlowFieldSteering implements ZombieSteering {
 			// 높이가 비슷한 사람만 직접 향한다. 난간 위·아래처럼 높이가 다른 사람은 흐름장(계단·상자)으로 간다.
 			Human target = world.nearestReachableHuman(z.x, z.y, z.z);
 			if (target != null) {
+				z.pathUpper = onRoof(world.map(), target.x, target.y, target.z); // 지붕 위의 사람이면 지붕으로 뛰어오른다
 				setToward(out, target.x - z.x, target.y - z.y);
 				return;
 			}
@@ -87,6 +92,22 @@ public final class FlowFieldSteering implements ZombieSteering {
 		for (int d = 0; d < 8; d++) {
 			int nx = tx + FlowField.DX[d];
 			int ny = ty + FlowField.DY[d];
+			if (f.layered()) {
+				for (int layer = 0; layer < 2; layer++) {
+					boolean nUp = layer == 1;
+					if (!f.canStep(tx, ty, up, nx, ny, nUp)) {
+						continue;
+					}
+					int nd = f.distAt(nx, ny, nUp);
+					if (nd < best) {
+						best = nd;
+						bx = nx;
+						by = ny;
+						z.pathUpper = nUp;
+					}
+				}
+				continue;
+			}
 			if (!f.canStep(tx, ty, nx, ny)) {
 				continue;
 			}
@@ -98,6 +119,11 @@ public final class FlowFieldSteering implements ZombieSteering {
 			}
 		}
 		setToward(out, bx + 0.5 - z.x, by + 0.5 - z.y);
+	}
+
+	/** 지붕이 있는 칸에서 지붕 위에 서 있는가(지붕 아래가 아니면 위 겹) */
+	private static boolean onRoof(GameMap map, double x, double y, double z) {
+		return map.hasRoofs() && map.roofAt((int) Math.floor(x), (int) Math.floor(y)) > 0 && !map.isUnder(x, y, z);
 	}
 
 	private static void setToward(double[] out, double dx, double dy) {

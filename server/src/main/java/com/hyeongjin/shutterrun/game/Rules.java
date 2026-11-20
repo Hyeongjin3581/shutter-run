@@ -16,9 +16,18 @@ public final class Rules {
 	public static final double LEDGE_DROP = 1.2;
 	/** 이 안쪽 내리막은 바닥에 붙어서 내려간다(계단). 더 낮아지면 떨어지기 시작한다. */
 	public static final double STICK_DOWN = 0.4;
+	/**
+	 * 몸이 이미 이만큼보다 깊이 걸쳐 있는 칸은 난간으로 막지 않는다. 0 = 조금이라도 걸쳐 있으면 막지 않는다
+	 * (조금 걸친 칸을 막으면 겹친 것을 푸느라 몸이 반대쪽으로 튕겨 같은 자리를 맴돈다).
+	 */
+	public static final double LEDGE_OVERLAP = 0.0;
 	public static final double GRAVITY = 22;
 	/** 점프 처음 속도. 정점 높이 약 0.96: 낮은 상자(0.8)에 오르고, 상자에서 2층(1.6)으로 오른다. 땅에서 2층으로 바로는 못 간다. */
 	public static final double JUMP_V = 6.5;
+	/** 사다리를 오르는 속도(타일/초) */
+	public static final double CLIMB_V = 3.0;
+	/** 사다리에서 오를 칸을 찾을 때 가려는 방향으로 내다보는 거리 */
+	public static final double CLIMB_REACH = 0.55;
 	/** 총구·눈 높이, 가슴 높이(발에서부터). 사격·시야가 바닥에 가리는지 볼 때 쓴다. */
 	public static final double MUZZLE_HEIGHT = 1.3;
 	public static final double CHEST_HEIGHT = 0.9;
