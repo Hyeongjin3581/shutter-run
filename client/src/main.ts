@@ -1209,9 +1209,24 @@ function renderCredits(): void {
 }
 
 /** 숫자 키: 가진 총이면 바꿔 들고, 없으면 크레딧으로 산다(판단은 서버가 한다). */
+/** 게임 중에 없는 총의 숫자 키를 눌렀을 때: 바로 사지 않고 같은 키를 한 번 더 눌러야 산다(실수로 크레딧을 다 쓰지 않게) */
+let pendingBuy: { gun: GunId | null; at: number } = { gun: null, at: 0 };
 input.onGunKey = (index) => {
   const gun = escapeMode() ? ESCAPE_GUNS[index] : GUN_ORDER[index];
-  if (gun) connection?.selectGun(gun);
+  if (!gun) return;
+  const inGame = snapPhase === 'PLAYING' || snapPhase === 'COUNTDOWN';
+  const owned = !!serverMe && ((serverMe.o >> GUN_ORDER.indexOf(gun)) & 1) === 1;
+  if (!escapeMode() && inGame && serverMe && !owned) {
+    const info = rules?.guns.find((g) => g.id === gun);
+    const now = performance.now();
+    if (pendingBuy.gun !== gun || now - pendingBuy.at > 2500) {
+      pendingBuy = { gun, at: now };
+      pushFeed(`${info?.label ?? gun} ${info?.price ?? ''} 크레딧 — 같은 키를 한 번 더 누르면 삽니다`, 'wave');
+      return;
+    }
+    pendingBuy = { gun: null, at: 0 };
+  }
+  connection?.selectGun(gun);
 };
 
 

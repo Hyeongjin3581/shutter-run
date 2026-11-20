@@ -857,12 +857,14 @@ def knot(b, seed, P):
     X = lambda v: v + OX
     Y = lambda v: v + OY
     t = Turtle(b, X(10), Y(18), E, seed)
-    # 시작 철창: 출발 굴에서 나가는 목을 막아 두었다가 6초 뒤에 연다
-    t.neck(4)
-    b.gate(t.x - 2, t.y - 2, 1, 4, t.x - 2, t.y - 2, 1, 4, 6, 'start')
-    for yy in range(t.y - 3, t.y + 3):
-        for xx in range(t.x - 4, t.x + 1):
+    # 시작 철창: 시작 칸(4×2) 둘레를 빙 둘러싼 우리(8×6). 6초 뒤에 네 면이 한꺼번에 열린다
+    sx, sy = t.x, t.y
+    for gx, gy, gw, gh in ((sx - 4, sy - 3, 8, 1), (sx - 4, sy + 2, 8, 1), (sx - 4, sy - 2, 1, 4), (sx + 3, sy - 2, 1, 4)):
+        b.gate(gx, gy, gw, gh, gx, gy, gw, gh, 6, 'start')
+    for yy in range(sy - 5, sy + 5):
+        for xx in range(sx - 6, sx + 6):
             b.keep.add((xx, yy))
+    t.neck(4)
     t.pack(P['A'], x=X(120))
     t.turn(S)
     t.run(t.remaining(y=Y(33)))

@@ -135,7 +135,7 @@ class ProfileStoreTest {
 		service.saveAsync(new ProfileData(p.token(), 90)); // 이 판에서 번 크레딧
 		service.shutdown();
 
-		assertThat(finds.get()).isEqualTo(2); // 한 번 더 시도했다
+		assertThat(finds.get()).isEqualTo(ProfileService.LOAD_ATTEMPTS); // 한 번 더 시도했다
 		assertThat(p.token()).isNotEqualTo(token);
 		assertThat(p.credits()).isZero();
 		assertThat(saved).isEmpty(); // 진짜 프로필도, 임시 프로필도 건드리지 않는다
@@ -204,5 +204,22 @@ class ProfileStoreTest {
 		} finally {
 			factory.destroy();
 		}
+	}
+
+	@Test
+	void 같은_프로필을_두_곳에서_저장해도_번_크레딧이_덮어써지지_않는다() throws Exception {
+		InMemoryProfileStore store = new InMemoryProfileStore();
+		String token = java.util.UUID.randomUUID().toString();
+		store.save(new ProfileData(token, 100, 1));
+		ProfileService service = new ProfileService(store);
+		// 방 A와 방 B가 둘 다 100일 때 들어왔다. A에서 1500을 벌고, 그 뒤 B(오래된 100을 들고 있음)에서 10을 번다
+		service.addAsync(token, 1500, 0);
+		service.addAsync(token, 10, 2);
+		service.addAsync(token, -500, 0); // 총을 샀다
+		service.addAsync(token, 0, 0);    // 바뀐 것이 없으면 아무것도 하지 않는다
+		service.shutdown();
+		ProfileData loaded = new ProfileService(store).loadOrCreate(token);
+		assertThat(loaded.credits()).isEqualTo(1110);
+		assertThat(loaded.skins()).isEqualTo(3);
 	}
 }

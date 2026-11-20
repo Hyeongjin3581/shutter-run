@@ -658,12 +658,19 @@ public final class Room {
 		return reward;
 	}
 
+	/** 바뀐 만큼만 저장한다(ProfileService.addAsync): 다른 방에서 번 크레딧을 이 방의 오래된 값으로 덮어쓰지 않는다 */
+	private void saveProfile(Player p) {
+		int delta = p.credits - p.savedCredits;
+		p.savedCredits = p.credits;
+		profiles.addAsync(p.profileToken, delta, p.ownedSkins, p.credits);
+	}
+
 	private void flushProfiles() {
 		if (profileDirty.isEmpty()) {
 			return;
 		}
 		for (Player p : profileDirty) {
-			profiles.saveAsync(p.profile());
+			saveProfile(p);
 			if (p.conn != null) {
 				send(p.conn, me(p));
 			}
@@ -731,7 +738,7 @@ public final class Room {
 				it.remove();
 				world.remove(p.id);
 				if (profileDirty.remove(p)) {
-					profiles.saveAsync(p.profile()); // 아직 저장 전인 변경이 있으면(직전 틱이 실패한 경우) 버리지 않고 저장한다
+					saveProfile(p); // 아직 저장 전인 변경이 있으면(직전 틱이 실패한 경우) 버리지 않고 저장한다
 				}
 				hostRemoved |= p.id == hostId;
 				lobbyDirty = true;
@@ -780,7 +787,7 @@ public final class Room {
 		closed = true;
 		// 아직 저장 큐에 넣지 않은 프로필 변경(크레딧·스킨)을 남기고 닫는다. 서버 종료(재배포) 때도 이 길로 온다.
 		for (Player p : profileDirty) {
-			profiles.saveAsync(p.profile());
+			saveProfile(p);
 		}
 		profileDirty.clear();
 		String json = codec.encode(new ServerMessage.ErrorMessage(code, msg));

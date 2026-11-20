@@ -39,6 +39,9 @@ public class ProfileService {
 
 	/** 저장소를 읽지 못해 준 임시 프로필의 토큰을 이만큼까지 기억한다(넘으면 비운다 — 그때는 무작위 토큰으로 저장될 뿐 해가 없다). */
 	private static final int MAX_TRANSIENT = 10_000;
+	/** 입장할 때 프로필 읽기를 몇 번까지, 몇 ms 간격으로 다시 시도하는가 */
+	static final int LOAD_ATTEMPTS = 4;
+	static final long LOAD_RETRY_MILLIS = 300;
 
 	private final ProfileStore store;
 	private final ExecutorService writer;
@@ -58,17 +61,26 @@ public class ProfileService {
 	 * 입장할 때의 프로필.
 	 * - 토큰이 없거나 형식이 틀리면: 새 토큰의 새 프로필.
 	 * - 형식이 맞는 토큰이면: 저장된 프로필, 저장소에 없으면 <b>같은 토큰</b>의 새 프로필(클래스 설명의 토큰 규칙).
-	 * - 저장소를 읽지 못하면(한 번 더 시도한 뒤): 저장하지 않는 임시 프로필(새 토큰). 게임은 계속된다.
+	 * - 저장소를 읽지 못하면(잠깐씩 쉬며 네 번 시도한 뒤): 저장하지 않는 임시 프로필(새 토큰). 게임은 계속된다.
 	 */
 	public ProfileData loadOrCreate(String token) {
 		if (token == null || !TOKEN.matcher(token).matches()) {
 			return ProfileData.fresh(UUID.randomUUID().toString());
 		}
-		for (int attempt = 1; attempt <= 2; attempt++) {
+		// 재배포 직후처럼 저장소 연결이 막 올라오는 순간에는 첫 읽기가 실패할 수 있다. 잠깐씩 쉬며 네 번까지 다시 읽는다(최대 약 1초)
+		for (int attempt = 1; attempt <= LOAD_ATTEMPTS; attempt++) {
 			try {
 				return store.find(token).orElseGet(() -> ProfileData.fresh(token));
 			} catch (RuntimeException e) {
 				log.warn("profile load failed (attempt {}): {}", attempt, e.toString());
+			}
+			if (attempt < LOAD_ATTEMPTS) {
+				try {
+					Thread.sleep(LOAD_RETRY_MILLIS);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					break;
+				}
 			}
 		}
 		ProfileData temporary = ProfileData.fresh(UUID.randomUUID().toString());
@@ -92,6 +104,40 @@ public class ProfileService {
 		} catch (RuntimeException e) {
 			return false;
 		}
+	}
+
+	/** 저장소를 읽지 못해 준 임시 프로필인가(크레딧이 0으로 보이지만 진짜 프로필은 그대로 있다) */
+	public boolean isTransient(String token) {
+		return transientTokens.contains(token);
+	}
+
+	/**
+	 * 크레딧을 "얼마로"가 아니라 "얼마만큼" 바꿔 저장한다(산 스킨은 합친다). 저장 스레드가 그 순간의 저장값을 읽어 더하므로,
+	 * 같은 프로필이 방 두 곳에 걸쳐 있어도(다른 탭, 나간 뒤 유예 시간 동안 남아 있는 예전 방) 한쪽의 오래된 값이 다른 쪽에서 번 크레딧을 덮어쓰지 않는다.
+	 * 읽기에 실패하면 저장하지 않는다(0에서 더해 덮어쓰면 안 된다).
+	 */
+	public void addAsync(String token, int creditDelta, int skins) {
+		addAsync(token, creditDelta, skins, -1);
+	}
+
+	/** fallbackCredits: 저장소에 이 프로필의 기록이 아직 없을 때 대신 저장할 전체 크레딧(없으면 -1 = 0에서 더한다) */
+	public void addAsync(String token, int creditDelta, int skins, int fallbackCredits) {
+		if (transientTokens.contains(token) || (creditDelta == 0 && skins == 0)) {
+			return;
+		}
+		writer.execute(() -> {
+			try {
+				java.util.Optional<ProfileData> found = store.find(token);
+				if (found.isEmpty() && fallbackCredits >= 0) {
+					store.save(new ProfileData(token, fallbackCredits, skins)); // 첫 저장: 방이 알고 있는 값 그대로
+					return;
+				}
+				ProfileData current = found.orElseGet(() -> ProfileData.fresh(token));
+				store.save(new ProfileData(token, current.credits() + creditDelta, current.skins() | skins));
+			} catch (RuntimeException e) {
+				log.warn("profile update failed token={}... delta={}: {}", token.substring(0, 8), creditDelta, e.toString());
+			}
+		});
 	}
 
 	public void saveAsync(ProfileData profile) {

@@ -38,6 +38,8 @@ final class Player {
 	// 프로필(판이 끝나도 남는 값). 바뀌면 저장 큐에 넣는다.
 	final String profileToken;
 	int credits;
+	/** 마지막으로 저장소에 반영한 크레딧. 저장은 이 값과의 차이(번 만큼·쓴 만큼)만 보낸다 */
+	int savedCredits;
 
 	/** 캐릭터가 없을 때(대기실·관전·쓰러짐) 산 총. 다음 판을 시작할 때 들려 주고 비운다. */
 	final EnumSet<Gun> loadout = EnumSet.noneOf(Gun.class);
@@ -58,6 +60,7 @@ final class Player {
 		this.conn = conn;
 		this.profileToken = profile.token();
 		this.credits = profile.credits();
+		this.savedCredits = profile.credits();
 		this.ownedSkins = profile.skins();
 	}
 

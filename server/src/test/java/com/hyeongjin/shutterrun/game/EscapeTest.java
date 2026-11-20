@@ -42,14 +42,14 @@ class EscapeTest {
 		GameMap harbor = MapLoader.loadResource("maps/harbor.json");
 		assertThat(mine.isEscape()).isTrue();
 		assertThat(harbor.isEscape()).isTrue();
-		assertThat(mine.gates()).hasSize(14);
+		assertThat(mine.gates()).hasSize(17); // 시작 철창 네 면 + 장치 13
 		assertThat(mine.gates().get(0).kind()).isEqualTo("start"); // 시작 철창
 		assertThat(mine.zones()).extracting(GameMap.Zone::kind).contains("mud", "steam", "wire", "trap", "boost", "tele", "ammo");
 		assertThat(harbor.zones()).extracting(GameMap.Zone::kind).contains("heal", "gas", "ammo");
 		assertThat(mine.roundSeconds()).isEqualTo(360);
 		assertThat(mine.gates()).extracting(GameMap.Gate::kind).contains("hold", "shut", "collapse", "break", "ladder", "cycle");
 		assertThat(mine.hasRoofs()).isTrue();
-		assertThat(harbor.gates()).hasSize(12);
+		assertThat(harbor.gates()).hasSize(15);
 		assertThat(mine.exitZones()).hasSize(1);
 		assertThat(harbor.exitZones()).hasSize(1);
 		assertThat(MapLoader.loadResource("maps/flat-warehouse.json").isEscape()).isFalse();

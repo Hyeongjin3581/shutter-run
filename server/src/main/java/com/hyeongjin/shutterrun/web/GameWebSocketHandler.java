@@ -165,6 +165,11 @@ public class GameWebSocketHandler extends TextWebSocketHandler {
 		state.room = room.get();
 		// 프로필(크레딧·보유 총)은 여기서(핸들러 스레드) 미리 읽는다. Redis 접속 같은 I/O를 방의 틱 스레드에서 하지 않기 위해서다.
 		ProfileData profile = profiles.loadOrCreate(join.profile());
+		if (profiles.isTransient(profile.token())) {
+			// 저장소를 못 읽어 0 크레딧 임시 프로필로 들어간다. 사라진 것이 아님을 알려 준다
+			sendError(state, "PROFILE_UNAVAILABLE",
+					"크레딧 정보를 불러오지 못했습니다. 크레딧은 그대로 보관돼 있으니 잠시 뒤 다시 들어와 주세요(이번 접속에서 번 크레딧은 저장되지 않습니다)");
+		}
 		room.get().offer(new Command.Join(state.conn, join.name(), join.token(), profile, join.skin()));
 	}
 
