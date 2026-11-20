@@ -21,6 +21,8 @@ const MAX_PENDING = 100;
 
 /** 규칙서 3장의 상수 */
 export const STEP_UP = 0.35;
+/** 난간이 있는 다리 위에서 이보다 낮은 곳으로는 못 나간다(서버 World.RAIL_DROP) */
+export const RAIL_DROP = 0.5;
 export const LEDGE_DROP = 1.2;
 export const STICK_DOWN = 0.4;
 export const GRAVITY = 22;
@@ -39,6 +41,8 @@ export interface WallMap {
   rows: string[];
   /** 층: '0' = 1층(땅), '1' = 2층, 's' = 계단, 'b' = 낮은 상자. 없으면 전부 1층. 벽 칸의 값은 무시한다 */
   levels?: string[] | null;
+  /** 구역 효과(여기서는 난간 'rail'만 쓴다) */
+  zones?: { x: number; y: number; w: number; h: number; kind: string }[];
 }
 
 /**
@@ -49,6 +53,7 @@ export class WallGrid {
   private readonly barricades: Uint8Array;
   /** 바닥 높이(규칙서 2장). 층이 없는 맵은 어디든 0 */
   readonly heights: Heights;
+  private readonly railed: Uint8Array;
 
   constructor(readonly map: WallMap) {
     this.walls = new Uint8Array(map.w * map.h);
@@ -58,6 +63,16 @@ export class WallGrid {
       for (let x = 0; x < map.w; x++) if (row[x] === '#') this.walls[y * map.w + x] = 1;
     }
     this.heights = new Heights(map);
+    // 난간이 있는 다리 칸(rail 구역): 그 지붕 위에서는 낮은 곳으로 못 나간다(서버 GameMap.isRailed)
+    this.railed = new Uint8Array(map.w * map.h);
+    for (const z of map.zones ?? []) {
+      if (z.kind !== 'rail') continue;
+      for (let y = z.y; y < z.y + z.h; y++) for (let x = z.x; x < z.x + z.w; x++) this.railed[y * map.w + x] = 1;
+    }
+  }
+
+  isRailed(tx: number, ty: number): boolean {
+    return tx >= 0 && ty >= 0 && tx < this.map.w && ty < this.map.h && this.railed[ty * this.map.w + tx] === 1;
   }
 
   /** 스냅숏의 b([tx, ty, 체력%, ...])로 바리케이드를 다시 채운다. */
@@ -109,6 +124,10 @@ function solidFor(grid: WallGrid, x: number, y: number, z: number, grounded: boo
   // 그 사이에서 뛰어오르는 중이면 막힘, 그 밖에는 건물 안 바닥(걸어 들어간다)
   const under = hs.isUnder(x, y, z, STEP_UP);
   const rising = !grounded && vz > 0;
+  const bx = Math.floor(x);
+  const by = Math.floor(y);
+  const railTop = hs.roofAt(bx, by);
+  const onRail = grid.isRailed(bx, by) && !under && z >= railTop - STEP_UP;
   return (tx, ty) => {
     if (grid.isWall(tx, ty)) return true;
     let fh = hs.floorInTile(tx, ty, Math.min(tx + 1, Math.max(tx, x)), Math.min(ty + 1, Math.max(ty, y)));
@@ -117,6 +136,7 @@ function solidFor(grid: WallGrid, x: number, y: number, z: number, grounded: boo
       if (z + STEP_UP >= roof) fh = roof;
       else if (rising && z > fh + STEP_UP) return true;
     }
+    if (onRail && fh < railTop - RAIL_DROP) return true; // 난간: 다리 옆으로는 못 나간다(서버 World.MoverSolid와 같은 규칙)
     return fh > z + STEP_UP; // 낮은 쪽은 막지 않는다(난간 없음: 가장자리에서 걸어 나가면 떨어진다)
   };
 }

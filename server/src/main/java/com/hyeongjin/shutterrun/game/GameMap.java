@@ -102,10 +102,11 @@ public final class GameMap implements Solid {
 	 * kind: mud(모두 느려진다) · wire(좀비가 크게 느려진다) · boost(사람이 빨라진다) · steam(a초마다 켜졌다 꺼지며 켜진 동안 1초마다 피해 b)
 	 * · gas(늘 켜져 있고 1초마다 피해 b) · trap(밟으면 반지름 a 안의 좀비가 b초 멈춘다, 15초에 한 번) · ammo(한 사람에 한 번 탄을 채운다)
 	 * · heal(한 사람에 한 번 체력 +34) · tele(밟으면 칸 (a, b)로 옮겨진다 — 집라인·도약대)
+	 * · rail(난간: 이 칸의 지붕 위(다리)에 서 있는 동안은 더 낮은 곳으로 걸어 나가거나 뛰어내릴 수 없다. 다리 끝의 같은 높이 칸으로만 나간다)
 	 */
 	public record Zone(int x, int y, int w, int h, String kind, double a, double b) {
 		public static final java.util.Set<String> KINDS = java.util.Set.of("mud", "wire", "boost", "steam", "gas", "trap", "ammo",
-				"heal", "tele");
+				"heal", "tele", "rail");
 
 		public boolean contains(double px, double py) {
 			return px >= x && px < x + w && py >= y && py < y + h;
@@ -188,6 +189,8 @@ public final class GameMap implements Solid {
 	private final int roundSeconds;
 	private final List<Gate> gates;
 	private final List<Zone> zones;
+	/** 난간이 있는 다리 칸(rail 구역) */
+	private final boolean[] railed;
 
 	GameMap(String id, String name, String description, int width, int height, List<String> rows, boolean[] walls,
 			List<Tile> humanSpawns, List<Tile> zombieSpawns, List<Tile> exits, List<ExitZone> exitZones) {
@@ -207,6 +210,16 @@ public final class GameMap implements Solid {
 			List<Tile> humanSpawns, List<Tile> zombieSpawns, List<Tile> exits, List<ExitZone> exitZones,
 			byte[] levels, String mode, List<Gate> gates, int roundSeconds, List<Zone> zones) {
 		this.zones = List.copyOf(zones);
+		this.railed = new boolean[width * height];
+		for (Zone z : this.zones) {
+			if ("rail".equals(z.kind())) {
+				for (int y = z.y(); y < z.y() + z.h(); y++) {
+					for (int x = z.x(); x < z.x() + z.w(); x++) {
+						railed[y * width + x] = true;
+					}
+				}
+			}
+		}
 		this.roundSeconds = roundSeconds;
 		this.mode = mode;
 		this.gates = List.copyOf(gates);
@@ -278,6 +291,11 @@ public final class GameMap implements Solid {
 
 	public List<Zone> zones() {
 		return zones;
+	}
+
+	/** 난간이 있는 다리 칸인가(그 지붕 위에서는 낮은 곳으로 못 나간다) */
+	public boolean isRailed(int tx, int ty) {
+		return tx >= 0 && ty >= 0 && tx < width && ty < height && railed[ty * width + tx];
 	}
 
 	/** 2층·계단·낮은 상자가 있는 맵인가 */
@@ -361,6 +379,9 @@ public final class GameMap implements Solid {
 			return false;
 		}
 		double ha = aUp ? ra : heights.center(ax, ay);
+		if (aUp && railed[ay * width + ax] && (bUp ? rb : heights.center(bx, by)) < ha - Rules.STEP_UP) {
+			return false; // 난간: 다리 위에서 낮은 곳으로는 못 내려간다(길찾기도 그쪽을 고르지 않는다)
+		}
 		boolean aUnder = !aUp && ra > 0;
 		if (ax == bx || ay == by) {
 			if (rb <= 0 && heights.isLadder(ax, ay)) {

@@ -135,6 +135,7 @@ public final class World {
 	/** 좀비탈출: 시작 철창이 열리는 시각(없으면 0) */
 	private final double startCageSeconds;
 	/** 구역 효과 수치: 이 높이 미만으로 발을 딛고 있을 때만 걸린다 / 진흙 / 철조망(사람, 좀비) / 가속 / 덫 재사용 / 구급 회복량 */
+	static final double RAIL_DROP = 0.5;
 	static final double ZONE_HEIGHT = 0.5;
 	static final double ZONE_MUD = 0.55;
 	static final double ZONE_WIRE_HUMAN = 0.85;
@@ -1254,6 +1255,10 @@ public final class World {
 		/** 지붕 아래(건물 안)에 있는가, 뛰어오르는 중인가 */
 		private boolean under;
 		private boolean rising;
+		/** 난간이 있는 다리 위에 있는가(뛰어도 마찬가지) */
+		private boolean onRail;
+		/** 그 다리의 높이(뛰어오른 몸 높이가 아니라 이 높이와 견준다) */
+		private double railTop;
 
 		MoverSolid of(Body b) {
 			x = b.x;
@@ -1261,6 +1266,10 @@ public final class World {
 			z = b.z;
 			under = map.isUnder(x, y, z);
 			rising = !b.grounded && b.vz > 0;
+			int bx = (int) Math.floor(x);
+			int by = (int) Math.floor(y);
+			railTop = map.roofAt(bx, by);
+			onRail = map.isRailed(bx, by) && !under && z >= railTop - Rules.STEP_UP;
 			return this;
 		}
 
@@ -1273,6 +1282,9 @@ public final class World {
 				return false;
 			}
 			double fh = tileFloorFor(tx, ty, x, y, z, under, rising);
+			if (onRail && fh < railTop - RAIL_DROP) {
+				return true; // 난간: 다리 옆으로는 못 나간다(다리 끝의 같은 높이 칸으로만)
+			}
 			return fh > z + Rules.STEP_UP; // 낮은 쪽은 막지 않는다(난간 없음: 가장자리에서 걸어 나가면 떨어진다)
 		}
 	}

@@ -44,7 +44,7 @@ class EscapeTest {
 		assertThat(harbor.isEscape()).isTrue();
 		assertThat(mine.gates()).hasSize(17); // 시작 철창 네 면 + 장치 13
 		assertThat(mine.gates().get(0).kind()).isEqualTo("start"); // 시작 철창
-		assertThat(mine.zones()).extracting(GameMap.Zone::kind).contains("mud", "steam", "wire", "trap", "boost", "tele", "ammo");
+		assertThat(mine.zones()).extracting(GameMap.Zone::kind).contains("mud", "steam", "wire", "trap", "boost", "tele", "ammo", "rail");
 		assertThat(harbor.zones()).extracting(GameMap.Zone::kind).contains("heal", "gas", "ammo");
 		assertThat(mine.roundSeconds()).isEqualTo(360);
 		assertThat(mine.gates()).extracting(GameMap.Gate::kind).contains("hold", "shut", "collapse", "break", "ladder", "cycle");
@@ -247,7 +247,7 @@ class EscapeTest {
 		assertThatThrownBy(() -> MapLoader.parse(new MapLoader.MapFile("e", "hall", "", 24, 5, ROWS, null, "escape",
 				List.of(new GameMap.Gate(11, 2, 1, 1, 8, 1, 3, 3, 5.0, "ladder")))))
 				.isInstanceOf(MapLoader.InvalidMapException.class);
-		assertThat(Gun.E_SMG.reserve()).isEqualTo(150);
+		assertThat(Gun.E_SMG.reserve()).isEqualTo(225);
 		assertThat(Gun.E_MINIGUN.magazine()).isEqualTo(100);
 		assertThat(Gun.parse("E_FLAMER")).isNull(); // 화염방사기는 없앴다
 	}
@@ -365,6 +365,43 @@ class EscapeTest {
 			w.step(5 + i * Rules.DT);
 			assertThat(h.supportNode % tiles).as("틱 " + i).isEqualTo(upperTile);
 		}
+	}
+
+	@Test
+	void 난간이_있는_다리에서는_옆으로_떨어지지_않고_다리_끝으로만_나간다() {
+		// 가로 길(y = 2) 위를 세로 다리(x = 5, 지붕 칸 u)가 건넌다. 다리 칸에 난간(rail)이 있다
+		List<String> rows = List.of("#########", "#S...#.Z#", "#......E#", "#....#..#", "#########");
+		List<String> levels = List.of("000000000", "000010000", "0000u0000", "000010000", "000000000");
+		GameMap map = MapLoader.parse(new MapLoader.MapFile("r", "rail", "", 9, 5, rows, levels, "escape", List.of(), null,
+				List.of(new GameMap.Zone(4, 2, 1, 1, "rail", 0, 0))));
+		World w = new World(map, new Random(1));
+		w.setEscapeZombies(false);
+		w.spawn(1);
+		Human h = w.human(1);
+		int tiles = map.width() * map.height();
+		assertThat(map.canMove(4, 2, true, 3, 2, false)).isFalse();   // 길찾기도 다리 옆으로는 내려가지 않는다
+		assertThat(map.canMove(4, 2, true, 4, 3, false)).isTrue();    // 다리 끝(같은 높이)으로는 간다
+		assertThat(tiles).isEqualTo(45);
+		for (int dir : new int[] { -1, 1 }) {
+			h.x = 4.5;
+			h.y = 2.5;
+			h.z = GameMap.UPPER_HEIGHT;
+			h.vz = 0;
+			h.grounded = true;
+			long seq = h.lastSeq() + 1;
+			for (int i = 0; i < 30; i++) {
+				w.setInput(1, seq + i, dir, 0, 0, false, Double.NaN, Double.NaN, i % 2 == 0);
+				w.step(1 + i * Rules.DT);
+			}
+			assertThat(h.x()).as("옆으로 밀어도 다리 위").isBetween(4.0, 5.0);
+			assertThat(h.z()).isGreaterThanOrEqualTo(GameMap.UPPER_HEIGHT - 0.01);
+		}
+		long seq = h.lastSeq() + 1;
+		for (int i = 0; i < 20; i++) {
+			w.setInput(1, seq + i, 0, 1, 0, false);
+			w.step(5 + i * Rules.DT);
+		}
+		assertThat(h.y()).as("다리 끝으로는 나간다").isGreaterThan(3.0);
 	}
 
 	// ---------------------------------------------------------------- 실제 맵을 끝까지 달려 본다

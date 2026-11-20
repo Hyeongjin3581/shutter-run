@@ -993,6 +993,13 @@ export class Renderer {
           }
           break;
         }
+        case 'rail': {
+          // 다리 난간: 다리 둘레에 밝은 줄(여기서는 옆으로 떨어지지 않는다)
+          ctx.strokeStyle = 'rgba(235, 225, 190, 0.9)';
+          ctx.lineWidth = 0.09;
+          ctx.strokeRect(z.x + 0.05, z.y + 0.05, z.w - 0.1, z.h - 0.1);
+          break;
+        }
         case 'tele': {
           ctx.strokeStyle = `rgba(200, 130, 255, ${0.6 + 0.3 * Math.sin(t * 4)})`;
           ctx.lineWidth = 0.08;

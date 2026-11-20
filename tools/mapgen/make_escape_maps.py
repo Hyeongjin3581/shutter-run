@@ -529,6 +529,7 @@ def _pretzel(f, high):
         f.level(10, -5, 11, -4, 's')
         f.level(10, -3, 11, -3, top)
     f.level(10, -2, 11, 1, 'w' if high else 'u')   # 방금 지나온 아래 길 위를 다리로 건너고
+    f.zone((10, -2, 11, 1), 'rail')                # 난간: 다리 옆으로 떨어져 아래 길로 돌아가지 않게
     f.carve(10, 2, 11, 2)
     f.level(10, 2, 11, 2, top)
     f.carve(8, 3, 17, 6)              # 남쪽 길로 뛰어내려
@@ -772,6 +773,7 @@ class Turtle:
                 f.level(0, -1, 1, 0, 's')
                 f.level(2, -1, 2, 0, top)
             f.level(3, -1, 6, 0, 'w' if high else 'u')   # 옛 길의 바닥이어야 한다(아니면 여기서 멈춘다)
+            f.zone((3, -1, 6, 0), 'rail')                # 난간: 다리 옆으로 떨어져 아까 지나온 길로 돌아가지 않게
             f.carve(7, -1, 7, 0)
             f.level(7, -1, 7, 0, top)
             f.carve(8, -2, 8, 1)
