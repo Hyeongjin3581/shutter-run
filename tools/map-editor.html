@@ -105,7 +105,7 @@
   <h2>도구</h2>
   <div class="tools" id="tools"></div>
   <p class="hint">마우스 오른쪽 버튼: 그 칸과 같은 것을 고릅니다. 맨 바깥 테두리는 항상 벽입니다.</p>
-  <p class="hint"><b>점프 규칙</b>: 한 번에 한 단(0.8)씩만 오릅니다 — 땅 → 낮은 상자·울타리(1단) → 2층·문(2단) → 큰 상자(3단) → 3층(4단). 내려가는 것은 어디서든 됩니다. 사다리 칸에서는 벽이 아닌 옆 칸이면 높이와 상관없이 오릅니다. <b>건물 안</b> 칸은 바닥이 1층이고 그 위가 2층(또는 3층) 바닥입니다 — 땅에서 걸어 들어가면 안, 같은 높이에서 걸어가거나 한 단 아래에서 뛰어오르면 지붕 위입니다. 지붕으로 가는 길은 옆에 2층 바닥·계단·사다리나 낮은 상자를 두어 만듭니다(검사는 건물 안쪽 길만 확인합니다).
+  <p class="hint"><b>점프 규칙</b>: 한 번에 한 단(0.8)씩만 오릅니다 — 땅 → 낮은 상자·울타리(1단) → 2층·문(2단) → 큰 상자(3단) → 3층(4단). 내려가는 것은 어디서든 됩니다. 사다리 칸에서는 벽이 아닌 옆 칸이면 높이와 상관없이 오릅니다. 같은 단의 상자를 2×2나 3×3으로 붙여 칠하면(사각형 도구) 게임에서 큰 상자 하나로 그려집니다. <b>건물 안</b> 칸은 바닥이 1층이고 그 위가 2층(또는 3층) 바닥입니다 — 땅에서 걸어 들어가면 안, 같은 높이에서 걸어가거나 한 단 아래에서 뛰어오르면 지붕 위입니다. 지붕으로 가는 길은 옆에 2층 바닥·계단·사다리나 낮은 상자를 두어 만듭니다(검사는 건물 안쪽 길만 확인합니다).
     2층·3층 가장자리에는 난간이 없어서 걸어 나가면 아래로 떨어집니다(좀비도 같음).
     1인칭 화면을 생각해 통로는 2칸 이상으로 그려 주세요.</p>
 
@@ -159,11 +159,12 @@ const BRUSHES = [
   { id: 'floor', label: '1층 바닥', key: '2', t: '.', l: '0', color: '#3b3a36' },
   { id: 'upper', label: '2층 바닥', key: '3', t: '.', l: '1', color: '#6f86b3' },
   { id: 'stairs', label: '계단 (1층↔2층)', key: '4', t: '.', l: 's', color: '#c9b458' },
-  { id: 'box', label: '낮은 상자 (1단, 뛰어서 오름)', key: '8', t: '.', l: 'b', color: '#a9783f' },
+  { id: 'box', label: '상자 1단 (흰색, 0.8)', key: '8', t: '.', l: 'b', color: '#d9d2c0' },
+  { id: 'box2', label: '상자 2단 (빨강, 1.6)', key: "'", t: '.', l: 'c', color: '#d99a94' },
   { id: 'third', label: '3층 바닥', key: '9', t: '.', l: '2', color: '#a9c4e8' },
   { id: 'fence', label: '울타리 (1단)', key: '0', t: '.', l: 'f', color: '#d9d4c4' },
   { id: 'door', label: '문 (2단)', key: '-', t: '.', l: 'd', color: '#8a6a48' },
-  { id: 'bigbox', label: '큰 상자 (3단)', key: '=', t: '.', l: 'B', color: '#4f6a94' },
+  { id: 'bigbox', label: '상자 3단 (파랑, 2.4)', key: '=', t: '.', l: 'B', color: '#94b4dc' },
   { id: 'ladder', label: '사다리 (어디든 오름)', key: '[', t: '.', l: 'l', color: '#5d6b4a' },
   { id: 'under2', label: '건물 안 (위는 2층 바닥)', key: ']', t: '.', l: 'u', color: '#6b4a2e' },
   { id: 'under3', label: '건물 안 (위는 3층 바닥)', key: ';', t: '.', l: 'w', color: '#3f4f66' },
@@ -175,7 +176,7 @@ const BRUSH_BY_ID = Object.fromEntries(BRUSHES.map((b) => [b.id, b]));
 /** levels 글자 → 붓(바닥 칸에만 쓰는 것들) */
 const BRUSH_BY_LEVEL = Object.fromEntries(BRUSHES.filter((b) => b.t === '.').map((b) => [b.l, b]));
 /** levels에 쓸 수 있는 글자(서버 GameMap.LEVEL_CHARS) */
-const LEVEL_CHARS = '01sbfdB2luw';
+const LEVEL_CHARS = '01sbfdB2luwc';
 const TOOLS = [
   { id: 'brush', label: '붓', key: 'B' },
   { id: 'rect', label: '사각형', key: 'R' },
@@ -183,7 +184,7 @@ const TOOLS = [
   { id: 'note', label: '메모', key: 'N' },
 ];
 const PRESET_DIR = '../server/src/main/resources/maps/';
-const PRESETS = ['warehouse', 'subway', 'villa', 'italy', 'rooftops', 'yard'];
+const PRESETS = ['warehouse', 'subway', 'villa', 'italy', 'rooftops', 'yard', 'piazza', 'mine', 'harbor'];
 const STORE_KEY = 'shutter-run:map-editor';
 const RULER = 20; // 위·왼쪽 눈금 자리(px)
 
@@ -239,7 +240,7 @@ function toJson() {
   };
   if (levels.some((r) => /[^0]/.test(r))) {
     out.levelLegend = { 0: '1층(땅)', 1: '2층(1.6)', s: '계단' };
-    const more = { 2: '3층(3.2)', b: '낮은 상자(0.8)', f: '울타리(0.8)', d: '문(1.6)', B: '큰 상자(2.4)', l: '사다리', u: '2층 건물의 1층 안(지붕 1.6)', w: '3층 높이 건물의 1층 안(지붕 3.2)' };
+    const more = { 2: '3층(3.2)', b: '낮은 상자(0.8)', f: '울타리(0.8)', d: '문(1.6)', B: '큰 상자(2.4)', l: '사다리', u: '2층 건물의 1층 안(지붕 1.6)', w: '3층 높이 건물의 1층 안(지붕 3.2)', c: '2단 상자(1.6)' };
     for (const [c, text] of Object.entries(more)) if (levels.some((r) => r.includes(c))) out.levelLegend[c] = text;
     out.levels = levels;
   }
@@ -527,14 +528,14 @@ function drawBase() {
         bg.fillRect(x * T + T * 0.22, y * T, Math.max(1, T / 10), T);
         bg.fillRect(x * T + T * 0.7, y * T, Math.max(1, T / 10), T);
         for (let k = 0; k < 4; k++) bg.fillRect(x * T + T * 0.22, y * T + (k + 0.5) * T / 4, T * 0.5, Math.max(1, T / 12));
-      } else if (b.id === 'door' || b.id === 'bigbox') { // 문·큰 상자: 테두리 + 단 수
+      } else if (b.id === 'door' || b.id === 'bigbox' || b.id === 'box2') { // 문·2단·3단 상자: 테두리 + 단 수
         bg.strokeStyle = 'rgba(244, 241, 232, 0.85)';
         bg.lineWidth = Math.max(1, T / 9);
         bg.strokeRect(x * T + bg.lineWidth / 2, y * T + bg.lineWidth / 2, T - bg.lineWidth, T - bg.lineWidth);
         if (T >= 12) {
           bg.fillStyle = 'rgba(244, 241, 232, 0.95)';
           bg.font = `bold ${Math.round(T * 0.6)}px monospace`;
-          bg.fillText(b.id === 'door' ? '2' : '3', x * T + T / 2, y * T + T / 2 + 1);
+          bg.fillText(b.id === 'bigbox' ? '3' : '2', x * T + T / 2, y * T + T / 2 + 1);
         }
       } else if (b.id === 'box') { // 낮은 상자: 나무 상자처럼 테두리 + 대각선 띠
         const m = Math.max(1, T * 0.1);
@@ -629,7 +630,7 @@ function showPos() {
 const UPPER_H = 1.6; // 2층 바닥
 const BOX_H = 0.8; // 낮은 상자
 /** 평평한 칸의 높이: 2층, 3층, 낮은 상자, 울타리, 문, 큰 상자 */
-const FLAT_H = { 1: 1.6, 2: 3.2, b: 0.8, f: 0.8, d: 1.6, B: 2.4, u: 0, w: 0 };
+const FLAT_H = { 1: 1.6, 2: 3.2, b: 0.8, f: 0.8, d: 1.6, c: 1.6, B: 2.4, u: 0, w: 0 };
 const CLIMB = 0.9; // 뛰어서 오를 수 있는 높이 차(칸 중심끼리)
 const DIRS4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 

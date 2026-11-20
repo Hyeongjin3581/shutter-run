@@ -37,6 +37,69 @@ public final class GameMap implements Solid {
 		}
 	}
 
+	/**
+	 * 좀비탈출 모드의 철문. (x, y, w, h) 칸이 닫혀 있는 동안 벽처럼 막고, 사람이 발판 (tx, ty, tw, th)을 밟으면
+	 * hold초 뒤에 열린다(그동안 좀비를 막아 내며 버틴다).
+	 * kind(없으면 hold): hold = 닫혀 있다가 발판을 밟고 hold초 버티면 열리는 철문,
+	 * shut = 열려 있다가 발판을 밟으면 hold초 동안 닫히는 셔터(뒤따라오는 좀비를 막는다),
+	 * collapse = 발판을 밟고 hold초 뒤에 무너져 끝까지 막히는 다리(좀비는 먼 길로 돌아와야 한다),
+	 * break = collapse와 같지만 부서지는 상자 더미 앞(그림만 다르다),
+	 * ladder = hold와 같지만 사다리 칸 위에 놓는다(hold초 뒤에 사다리가 내려온다),
+	 * cycle = 발판 없이 hold초마다 열렸다 닫혔다 하는 문(문 번호가 홀수면 반 박자 어긋난다).
+	 */
+	public record Gate(int x, int y, int w, int h, int tx, int ty, int tw, int th, double hold, String kind) {
+
+		public static final String HOLD = "hold";
+		public static final String SHUT = "shut";
+		public static final String COLLAPSE = "collapse";
+		public static final String BREAK = "break";
+		public static final String LADDER = "ladder";
+		public static final String CYCLE = "cycle";
+
+		public Gate(int x, int y, int w, int h, int tx, int ty, int tw, int th, double hold) {
+			this(x, y, w, h, tx, ty, tw, th, hold, HOLD);
+		}
+
+		public Gate {
+			kind = kind == null ? HOLD : kind;
+		}
+
+		public boolean isHold() {
+			return HOLD.equals(kind);
+		}
+
+		/** 닫힌 채로 시작해 시간이 지나면 열리는 것(철문, 내려오는 사다리) */
+		public boolean opens() {
+			return HOLD.equals(kind) || LADDER.equals(kind);
+		}
+
+		/** 열린 채로 시작해 시간이 지나면 끝까지 막히는 것(다리, 부서지는 상자) */
+		public boolean falls() {
+			return COLLAPSE.equals(kind) || BREAK.equals(kind);
+		}
+
+		public boolean cycles() {
+			return CYCLE.equals(kind);
+		}
+
+		public boolean known() {
+			return opens() || falls() || cycles() || SHUT.equals(kind);
+		}
+
+		public boolean covers(int px, int py) {
+			return px >= x && px < x + w && py >= y && py < y + h;
+		}
+
+		public boolean triggers(int px, int py) {
+			return px >= tx && px < tx + tw && py >= ty && py < ty + th;
+		}
+	}
+
+	/** 맵의 모드: 웨이브 + 탈출 셔터(기본) */
+	public static final String MODE_STAGE = "stage";
+	/** 맵의 모드: 좀비탈출(규칙서 docs/escape-spec.md) */
+	public static final String MODE_ESCAPE = "escape";
+
 	/** 칸의 층: 1층(땅) */
 	public static final int LEVEL_GROUND = 0;
 	/** 칸의 층: 2층(높은 곳, 높이 1.6). 계단이나 낮은 상자를 밟고 올라간다. */
@@ -60,7 +123,9 @@ public final class GameMap implements Solid {
 	public static final int LEVEL_UNDER2 = 9;
 	/** 칸의 층: 3층 높이 건물의 1층 안(바닥 0, 지붕 3.2) */
 	public static final int LEVEL_UNDER3 = 10;
-	public static final String LEVEL_CHARS = "01sbfdB2luw";
+	/** 칸의 층: 2단 상자(높이 1.6). 낮은 상자·울타리를 밟고 뛰어오른다. */
+	public static final int LEVEL_BOX2 = 11;
+	public static final String LEVEL_CHARS = "01sbfdB2luwc";
 
 	/** 2층 바닥 높이, 낮은 상자 높이(타일) */
 	public static final double UPPER_HEIGHT = Heights.UPPER_H;
@@ -93,6 +158,10 @@ public final class GameMap implements Solid {
 	private final Heights heights;
 	/** 지붕이 있는 칸(건물 안)이 하나라도 있는가 */
 	private final boolean hasRoofs;
+	private final String mode;
+	/** 한 판의 길이(초). 맵 파일에 없으면 Rules.ROUND_SECONDS. 길이 긴 좀비탈출 맵은 더 길게 둔다 */
+	private final int roundSeconds;
+	private final List<Gate> gates;
 
 	GameMap(String id, String name, String description, int width, int height, List<String> rows, boolean[] walls,
 			List<Tile> humanSpawns, List<Tile> zombieSpawns, List<Tile> exits, List<ExitZone> exitZones) {
@@ -103,6 +172,17 @@ public final class GameMap implements Solid {
 	GameMap(String id, String name, String description, int width, int height, List<String> rows, boolean[] walls,
 			List<Tile> humanSpawns, List<Tile> zombieSpawns, List<Tile> exits, List<ExitZone> exitZones,
 			byte[] levels) {
+		this(id, name, description, width, height, rows, walls, humanSpawns, zombieSpawns, exits, exitZones, levels,
+				MODE_STAGE, List.of(), Rules.ROUND_SECONDS);
+	}
+
+	/** mode: MODE_STAGE 또는 MODE_ESCAPE, gates: 좀비탈출 모드의 철문들(순서 = 번호) */
+	GameMap(String id, String name, String description, int width, int height, List<String> rows, boolean[] walls,
+			List<Tile> humanSpawns, List<Tile> zombieSpawns, List<Tile> exits, List<ExitZone> exitZones,
+			byte[] levels, String mode, List<Gate> gates, int roundSeconds) {
+		this.roundSeconds = roundSeconds;
+		this.mode = mode;
+		this.gates = List.copyOf(gates);
 		this.levels = new byte[width * height];
 		boolean any = false;
 		if (levels != null) {
@@ -150,6 +230,23 @@ public final class GameMap implements Solid {
 			return true;
 		}
 		return walls[ty * width + tx];
+	}
+
+	/** 좀비탈출 모드 맵인가 */
+	public boolean isEscape() {
+		return MODE_ESCAPE.equals(mode);
+	}
+
+	public int roundSeconds() {
+		return roundSeconds;
+	}
+
+	public String mode() {
+		return mode;
+	}
+
+	public List<Gate> gates() {
+		return gates;
 	}
 
 	/** 2층·계단·낮은 상자가 있는 맵인가 */

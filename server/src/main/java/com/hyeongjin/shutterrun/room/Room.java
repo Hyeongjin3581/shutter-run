@@ -125,7 +125,8 @@ public final class Room {
 				Rules.REVIVE_SECONDS, Rules.MAX_BARRICADES_HELD,
 				Arrays.stream(Gun.values())
 						.map(g -> new ServerMessage.GunView(g.name(), g.label(), g.price(), g.damage(), g.interval(),
-								g.range(), g.magazine(), g.reserve(), g.reloadSeconds(), g.pierce()))
+								g.range(), g.magazine(), g.reserve(), g.reloadSeconds(), g.pierce(), g.moveFactor(),
+									g.maxHits(), g.knockback()))
 						.toList(),
 				Arrays.stream(ItemType.values())
 						.map(t -> new ServerMessage.ItemView(t.name(), t.label(), t.description(), t.chance()))
@@ -438,6 +439,10 @@ public final class Room {
 			each.earned = 0;
 			if (each.isConnected()) {
 				world.spawn(each.id);
+				if (world.isEscape()) {
+					world.setKit(each.id, each.kit); // 좀비탈출: 고른 총 하나만. 미리 산 총은 쓰지 않고 남겨 둔다
+					continue;
+				}
 				for (Gun g : each.loadout) {
 					world.giveGun(each.id, g);
 				}
@@ -472,6 +477,16 @@ public final class Room {
 			return;
 		}
 		Gun gun = w.gun();
+		if (world.isEscape() || gun.escape()) {
+			// 좀비탈출: 총은 사지 않고 고른다. 대기실과 카운트다운 중에만 바꿀 수 있다
+			if (world.isEscape() && gun.escape() && (phase == RoomPhase.LOBBY || phase == RoomPhase.COUNTDOWN)
+					&& p.kit != gun) {
+				p.kit = gun;
+				world.setKit(p.id, gun);
+				lobbyDirty = true;
+			}
+			return;
+		}
 		Human h = world.human(p.id);
 		boolean alive = phase != RoomPhase.LOBBY && phase != RoomPhase.RESULT && h != null && h.isTargetable();
 		if (alive && world.equip(p.id, gun)) {
@@ -616,7 +631,7 @@ public final class Room {
 					}
 				}
 				case "escaped" -> {
-					int reward = escapeReward(world.human(p.id));
+					int reward = world.isEscape() ? Rules.ESCAPE_REWARD : escapeReward(world.human(p.id));
 					p.credits += reward;
 					p.earned += reward;
 					profileDirty.add(p);
@@ -635,7 +650,7 @@ public final class Room {
 		int reward = Rules.CREDITS_ESCAPE_BONUS;
 		if (h != null) {
 			for (Gun g : Gun.values()) {
-				if (g != Gun.PISTOL && h.owns(g)) {
+				if (g != Gun.PISTOL && !g.escape() && h.owns(g)) {
 					reward += g.price();
 				}
 			}
@@ -672,7 +687,7 @@ public final class Room {
 
 	/** 시간이 다 됐거나, 맵에 남은(쓰러지지도 탈출하지도 않은) 사람이 없으면 라운드 종료 */
 	private void checkRoundEnd() {
-		boolean timeUp = currentTick - playStartTick >= ROUND_TICKS;
+		boolean timeUp = currentTick - playStartTick >= (long) world.map().roundSeconds() * TICK_RATE;
 		if (timeUp || world.targetableHumanCount() == 0) {
 			endRound();
 		}
@@ -800,7 +815,9 @@ public final class Room {
 	static ServerMessage.MapView mapView(GameMap map) {
 		List<int[]> exits = map.exitZones().stream().map(z -> new int[] { z.x(), z.y(), z.w(), z.h() }).toList();
 		return new ServerMessage.MapView(map.id(), map.name(), map.width(), map.height(), map.rows(), exits,
-				map.levels());
+				map.levels(), map.isEscape() ? map.mode() : null,
+				map.roundSeconds() == Rules.ROUND_SECONDS ? null : map.roundSeconds(),
+				map.gates().isEmpty() ? null : map.gates());
 	}
 
 	private ServerMessage.Me me(Player p) {
@@ -821,7 +838,7 @@ public final class Room {
 	private ServerMessage.Lobby lobbyMessage() {
 		List<ServerMessage.LobbyPlayer> list = new ArrayList<>(players.size());
 		for (Player p : players.values()) {
-			list.add(new ServerMessage.LobbyPlayer(p.id, p.name, p.isConnected(), p.color, p.skin));
+			list.add(new ServerMessage.LobbyPlayer(p.id, p.name, p.isConnected(), p.color, p.skin, p.kit.name()));
 		}
 		return new ServerMessage.Lobby(phase.name(), hostId, difficulty.name(), world.map().id(), list);
 	}
@@ -861,6 +878,26 @@ public final class Room {
 			b.add(index / w);
 			b.add((int) Math.ceil(terrain.barricadeHealth(index) * 100));
 		}
+		// 좀비탈출의 닫힌 철문: 바리케이드와 같은 칸 목록에 체력 200(닫힘) 또는 200 + 남은 초(버티는 중)로 싣는다
+		List<GameMap.Gate> gates = world.map().gates();
+		for (int i = 0; i < gates.size(); i++) {
+			int code = world.gateCode(i, time);
+			if (code == 0) {
+				continue;
+			}
+			GameMap.Gate g = gates.get(i);
+			for (int gy = g.y(); gy < g.y() + g.h(); gy++) {
+				for (int gx = g.x(); gx < g.x() + g.w(); gx++) {
+					b.add(gx);
+					b.add(gy);
+					b.add(code);
+				}
+			}
+		}
+		List<Integer> gs = new ArrayList<>(gates.size());
+		for (int i = 0; i < gates.size(); i++) {
+			gs.add(world.gateState(i));
+		}
 		List<Double> sp = new ArrayList<>(world.spits().size() * 2);
 		for (Spit s : world.spits()) {
 			sp.add(round2(s.x()));
@@ -873,7 +910,7 @@ public final class Room {
 			ac.add(Math.round(a.remaining(time) * 10) / 10.0);
 		}
 		return new ServerMessage.Snapshot(currentTick, phase.name(), round2(time), world.wave(), world.isExitOpen(),
-				world.isExitOpen() ? world.exitIndex() : -1, paused, list, z, it, b, sp, ac);
+				world.isExitOpen() ? world.exitIndex() : -1, paused, list, z, it, b, sp, ac, gs);
 	}
 
 	/** 전송량을 줄이기 위해 소수 둘째 자리까지만 보낸다(설계 문서 5.2). */

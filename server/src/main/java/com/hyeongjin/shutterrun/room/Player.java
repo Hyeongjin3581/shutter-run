@@ -42,6 +42,9 @@ final class Player {
 	/** 캐릭터가 없을 때(대기실·관전·쓰러짐) 산 총. 다음 판을 시작할 때 들려 주고 비운다. */
 	final EnumSet<Gun> loadout = EnumSet.noneOf(Gun.class);
 
+	/** 좀비탈출 모드에서 들고 시작할 총(대기실·카운트다운 중에 고른다) */
+	Gun kit = Gun.E_SMG;
+
 	// 이번 판 기록(결과 화면용)
 	int kills;
 	int earned;

@@ -1,12 +1,22 @@
 // 서버와 주고받는 메시지 형식(설계 문서 5장). 서버의 ClientMessage/ServerMessage record와 같은 모양이어야 한다.
 // 판별 유니온이라서 switch (msg.t)로 나누면 각 분기에서 필드 타입이 자동으로 좁혀진다.
 
-export type GunId = 'PISTOL' | 'SMG' | 'RIFLE' | 'MINIGUN' | 'BAZOOKA';
+export type BaseGunId = 'PISTOL' | 'SMG' | 'RIFLE' | 'MINIGUN' | 'BAZOOKA';
+/** 좀비탈출 모드에서 시작할 때 고르는 총(docs/escape-spec.md 3장). 살 수 없고(price -1) 하나만 든다 */
+export type EscapeGunId = 'E_MARSHAL' | 'E_SMG' | 'E_PISTOL' | 'E_MINIGUN' | 'E_FLAMER';
+export type GunId = BaseGunId | EscapeGunId;
 export type DifficultyId = 'NORMAL' | 'HARD' | 'VERY_HARD';
 export type ItemId = 'SMG' | 'RIFLE' | 'MINIGUN' | 'BAZOOKA' | 'MEDKIT' | 'AMMO' | 'BARRICADE';
 
 /** 서버 Gun enum 순서. 스냅숏의 o(가진 총 비트)를 풀 때 쓴다. */
-export const GUN_ORDER: GunId[] = ['PISTOL', 'SMG', 'RIFLE', 'MINIGUN', 'BAZOOKA'];
+export const GUN_ORDER: GunId[] = ['PISTOL', 'SMG', 'RIFLE', 'MINIGUN', 'BAZOOKA', 'E_MARSHAL', 'E_SMG', 'E_PISTOL', 'E_MINIGUN', 'E_FLAMER'];
+/** 좀비탈출 모드의 총(고르는 화면과 1~5 키 순서) */
+export const ESCAPE_GUNS: EscapeGunId[] = ['E_MARSHAL', 'E_SMG', 'E_PISTOL', 'E_MINIGUN', 'E_FLAMER'];
+const GUN_LOOK: Record<EscapeGunId, BaseGunId> = { E_MARSHAL: 'RIFLE', E_SMG: 'SMG', E_PISTOL: 'PISTOL', E_MINIGUN: 'MINIGUN', E_FLAMER: 'SMG' };
+/** 그림·소리에 쓰는 총: 좀비탈출의 총은 닮은 기본 총의 그림과 소리를 쓴다 */
+export function gunLook(g: GunId): BaseGunId {
+  return (GUN_LOOK as Record<string, BaseGunId>)[g] ?? (g as BaseGunId);
+}
 
 export type ClientMsg =
   | { t: 'join'; room: string; name: string; token: string | null; profile: string | null; skin: number | null }
@@ -34,6 +44,8 @@ export interface LobbyPlayer {
   color: number;
   /** 캐릭터 그림 번호(0~7) */
   skin: number;
+  /** 좀비탈출 모드에서 들고 시작할 총 */
+  kit?: EscapeGunId;
 }
 
 export interface MapView {
@@ -50,6 +62,13 @@ export interface MapView {
   levels?: string[] | null;
   /** 탈출구 후보 [x, y, w, h]. 셔터가 열릴 때 이 중 하나(snap.ex)가 공개된다. */
   exits: [number, number, number, number][];
+  /** 'escape'면 좀비탈출 모드 맵(없으면 웨이브 + 탈출 셔터) */
+  mode?: string;
+  /** 한 판의 길이(초). 없으면 rules.roundSeconds */
+  round?: number;
+  /** 좀비탈출의 장치들. kind: hold(버티면 열리는 철문) · shut(밟으면 잠깐 닫히는 셔터) · collapse(밟고 나면 무너지는 다리)
+   * · break(밟고 나면 부서지는 상자 앞) · ladder(한참 뒤 내려오는 사다리) · cycle(발판 없이 열렸다 닫혔다 하는 문) */
+  gates?: { x: number; y: number; w: number; h: number; tx: number; ty: number; tw: number; th: number; hold: number; kind?: string }[];
 }
 
 export interface GunInfo {
@@ -66,6 +85,12 @@ export interface GunInfo {
   reload: number;
   /** 관통(줄지어 선 좀비를 최대 2회 뚫는다 = 한 발에 최대 3마리) */
   pierce: boolean;
+  /** 이 총을 들었을 때의 이동 속도 배수(없으면 1) */
+  speed?: number;
+  /** 한 발이 맞힐 수 있는 좀비 수 */
+  hits?: number;
+  /** 맞은 좀비가 밀려나는 거리(타일) */
+  knockback?: number;
 }
 
 export interface ItemInfo {
@@ -155,6 +180,7 @@ export interface Snap {
   pa: boolean;
   p: SnapPlayer[];
   /**
+   * (바리케이드 b의 체력이 200 이상이면 좀비탈출의 닫힌 철문 칸이다: 200 = 닫힘, 200 + n = n초 뒤 열림)
    * 좀비: 한 마리에 6개 [id, x, y, 종류, 상태, z, ...]. 종류 0 일반 · 1 러너 · 2 탱커 · 3 부머 · 4 스피터 · 5 비명 · 6 돌격 · 7 원피스.
    * 상태 비트(docs/survival-spec.md 3장): 1 달리기(러너), 2 돌진 준비, 4 돌진 중, 8 방어(탱커), 16 비명 중. z = 발 높이
    */
@@ -167,6 +193,8 @@ export interface Snap {
   sp: number[];
   /** 산성액(부머가 쓰러진 자리): [x, y, 남은 초, ...] */
   ac?: number[];
+  /** 좀비탈출의 장치 상태(맵의 gates 순서): 0 아직 안 밟음 · 1 세는 중 · 2 끝남 · 3 무너짐 */
+  gs?: number[];
 }
 
 export interface GameEventMsg {
@@ -192,7 +220,13 @@ export interface GameEventMsg {
     /** 비명 좀비의 소리에 그 사람(player)이 sec초 동안 소리를 제대로 못 듣는다 */
     | 'deaf'
     /** 산성액이 생겼다(x1, y1) */
-    | 'acid';
+    | 'acid'
+    /** 좀비탈출: 철문 앞 버티기 시작(count = 철문 번호, sec = 열릴 때까지 초) */
+    | 'gate'
+    /** 좀비탈출: 철문 열림 */
+    | 'gateOpen'
+    /** 좀비탈출: 좀비가 풀려남(count = 마릿수) */
+    | 'released';
   type?: string;
   player?: number;
   zombie?: number;

@@ -18,10 +18,14 @@ public final class Terrain implements Solid {
 	/** 바리케이드가 있는 타일 인덱스(세운 순서). 스냅숏을 만들 때 맵 전체를 훑지 않으려고 따로 둔다. */
 	private final Set<Integer> barricades = new LinkedHashSet<>();
 	private int version;
+	/** 닫힌 철문 칸(좀비탈출 모드). 부서지지 않는 바리케이드처럼 막는다 */
+	private final boolean[] gate;
 
 	public Terrain(GameMap map) {
 		this.map = map;
 		this.barricadeHp = new double[map.width() * map.height()];
+		this.gate = new boolean[map.width() * map.height()];
+		closeGates();
 	}
 
 	public GameMap map() {
@@ -37,7 +41,38 @@ public final class Terrain implements Solid {
 		if (tx < 0 || ty < 0 || tx >= map.width() || ty >= map.height()) {
 			return false;
 		}
-		return barricadeHp[ty * map.width() + tx] > 0;
+		return barricadeHp[ty * map.width() + tx] > 0 || gate[ty * map.width() + tx];
+	}
+
+	/** 닫힌 철문 칸인가 */
+	public boolean isGate(int tx, int ty) {
+		return tx >= 0 && ty >= 0 && tx < map.width() && ty < map.height() && gate[ty * map.width() + tx];
+	}
+
+	private void closeGates() {
+		for (GameMap.Gate g : map.gates()) {
+			setGate(g, g.opens()); // 셔터·다리·여닫이 문은 열린 채로 시작한다
+		}
+	}
+
+	private void setGate(GameMap.Gate g, boolean closed) {
+		for (int y = g.y(); y < g.y() + g.h(); y++) {
+			for (int x = g.x(); x < g.x() + g.w(); x++) {
+				gate[y * map.width() + x] = closed;
+			}
+		}
+	}
+
+	/** 셔터를 닫거나 다리를 무너뜨린다(길찾기가 다시 계산된다) */
+	void closeGate(GameMap.Gate g) {
+		setGate(g, true);
+		version++;
+	}
+
+	/** 철문을 연다(길찾기가 다시 계산된다) */
+	void openGate(GameMap.Gate g) {
+		setGate(g, false);
+		version++;
 	}
 
 	/** 빈 바닥이면 바리케이드를 세운다. 사람·좀비와 겹치는지는 World가 먼저 확인한다. */
@@ -54,8 +89,8 @@ public final class Terrain implements Solid {
 
 	/** 바리케이드를 amount만큼 깎는다. 이번에 부서졌으면 true */
 	boolean damage(int tx, int ty, double amount) {
-		if (!isBarricade(tx, ty)) {
-			return false;
+		if (!isBarricade(tx, ty) || isGate(tx, ty)) {
+			return false; // 철문은 부서지지 않는다
 		}
 		int i = ty * map.width() + tx;
 		barricadeHp[i] -= amount;
@@ -71,6 +106,7 @@ public final class Terrain implements Solid {
 	void clear() {
 		Arrays.fill(barricadeHp, 0);
 		barricades.clear();
+		closeGates();
 		version++;
 	}
 

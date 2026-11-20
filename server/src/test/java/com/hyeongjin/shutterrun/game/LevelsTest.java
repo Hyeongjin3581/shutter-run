@@ -737,6 +737,14 @@ class LevelsTest {
 		assertThat(TOWER.floorAt(5.5, 1.5)).isEqualTo(2.4); // 큰 상자
 		assertThat(TOWER.floorAt(6.5, 1.5)).isEqualTo(3.2); // 3층
 		assertThat(TOWER.floorAt(8.5, 1.5)).isZero(); // 사다리 칸의 바닥 = 맞닿은 칸 가운데 가장 낮은 곳
+		// 2단 상자('c')는 문과 같은 높이이고, 지붕이 있는 칸으로 잘못 읽히지 않는다
+		GameMap boxes = MapLoader.parse(new MapLoader.MapFile("x", "boxes", 8, 3,
+				List.of("########", "#S...ZE#", "########"), List.of("00000000", "00bcB000", "00000000")));
+		assertThat(boxes.floorAt(2.5, 1.5)).isEqualTo(0.8);
+		assertThat(boxes.floorAt(3.5, 1.5)).isEqualTo(1.6);
+		assertThat(boxes.floorAt(4.5, 1.5)).isEqualTo(2.4);
+		assertThat(boxes.hasRoofs()).isFalse();
+		assertThat(boxes.roofAt(3, 1)).isZero();
 		assertThat(TOWER.isLadder(8, 1)).isTrue();
 		assertThat(TOWER.isLadder(7, 1)).isFalse();
 		assertThat(TOWER.levels().get(1)).isEqualTo("000fdB22l00000"); // 화면에 그대로 보낸다

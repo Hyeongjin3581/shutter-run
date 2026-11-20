@@ -35,7 +35,8 @@ public sealed interface ServerMessage {
 	 * levels: 칸마다의 층(rows와 같은 크기의 문자열들. '0' = 1층, '1' = 2층, 's' = 계단). 층이 없는 맵은 null이고 JSON에서 빠진다.
 	 */
 	@JsonInclude(JsonInclude.Include.NON_NULL)
-	record MapView(String id, String name, int w, int h, List<String> rows, List<int[]> exits, List<String> levels) {
+	record MapView(String id, String name, int w, int h, List<String> rows, List<int[]> exits, List<String> levels,
+			String mode, Integer round, List<com.hyeongjin.shutterrun.game.GameMap.Gate> gates) {
 	}
 
 	/**
@@ -49,7 +50,7 @@ public sealed interface ServerMessage {
 
 	/** price: 크레딧 가격(권총 0), reserve가 -1이면 예비 탄 무한(최대치), pierce: 관통 */
 	record GunView(String id, String label, int price, int damage, double interval, double range, int magazine,
-			int reserve, double reload, boolean pierce) {
+			int reserve, double reload, boolean pierce, double speed, int hits, double knockback) {
 	}
 
 	/** chance: 일반 좀비 한 마리가 떨어뜨릴 확률(특수좀비는 더 높다) */
@@ -64,7 +65,7 @@ public sealed interface ServerMessage {
 			implements ServerMessage {
 	}
 
-	record LobbyPlayer(int id, String name, boolean conn, int color, int skin) {
+	record LobbyPlayer(int id, String name, boolean conn, int color, int skin, String kit) {
 	}
 
 	/** 나에게만 보내는 내 정보. credits: 크레딧, loadout: 다음 판 시작 때 들고 갈 산 총. 바뀔 때마다 보낸다. */
@@ -83,7 +84,14 @@ public sealed interface ServerMessage {
 	 * ac: 산성액 [x, y, 남은 초(소수 첫째 자리), ...] 한 개에 3개
 	 */
 	record Snapshot(long tick, String phase, double time, int wave, boolean exit, int ex, boolean pa, List<SnapPlayer> p,
-			List<Number> z, List<Number> it, List<Integer> b, List<Double> sp, List<Double> ac) implements ServerMessage {
+			List<Number> z, List<Number> it, List<Integer> b, List<Double> sp, List<Double> ac, List<Integer> gs)
+			implements ServerMessage {
+
+		/** gs(좀비탈출의 장치 상태, 맵의 gates 순서: 0 아직 안 밟음 · 1 세는 중 · 2 끝남 · 3 무너짐) 없이 만드는 테스트용 */
+		public Snapshot(long tick, String phase, double time, int wave, boolean exit, int ex, boolean pa, List<SnapPlayer> p,
+				List<Number> z, List<Number> it, List<Integer> b, List<Double> sp, List<Double> ac) {
+			this(tick, phase, time, wave, exit, ex, pa, p, z, it, b, sp, ac, List.of());
+		}
 	}
 
 	/**

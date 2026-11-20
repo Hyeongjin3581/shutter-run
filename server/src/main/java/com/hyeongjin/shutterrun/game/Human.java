@@ -33,6 +33,8 @@ public final class Human extends Body {
 	double kvx;
 	double kvy;
 	Gun gun = Gun.PISTOL;
+	/** 좀비탈출 모드에서 고른 총. 이 총 하나만 들고, 쓰러졌다 일어나도 그대로다. 다른 모드에서는 null */
+	Gun kit;
 	double nextFireAt;
 
 	/** 총별 탄창 안의 탄, 예비 탄(Gun.ordinal로 찾음). 총을 바꿔도 각 총의 탄은 그대로 남는다. */
@@ -66,6 +68,11 @@ public final class Human extends Body {
 
 	/** 탈락하면 주운 총을 모두 잃고 권총만 남는다. 바리케이드도 잃는다. */
 	void loseItems() {
+		if (kit != null) {
+			reloadUntil = 0;
+			reloadRequested = false;
+			return; // 좀비탈출: 고른 총과 남은 탄을 그대로 둔다
+		}
 		java.util.Arrays.fill(owned, false);
 		owned[Gun.PISTOL.ordinal()] = true;
 		gun = Gun.PISTOL;
@@ -73,6 +80,17 @@ public final class Human extends Body {
 		reloadRequested = false;
 		barricades = 0;
 		refill(Gun.PISTOL);
+	}
+
+	/** 좀비탈출 모드: 고른 총 하나만 든다(탄 가득) */
+	void setKit(Gun g) {
+		java.util.Arrays.fill(owned, false);
+		owned[g.ordinal()] = true;
+		kit = g;
+		gun = g;
+		reloadUntil = 0;
+		reloadRequested = false;
+		refill(g);
 	}
 
 	public boolean owns(Gun g) {

@@ -8,7 +8,7 @@ import json, sys
 UPPER_H = 1.6
 BOX_H = 0.8
 # 그 밖의 평평한 칸: 울타리 f, 문 d, 큰 상자 B, 3층 2
-FLAT_H = {'1': 1.6, 'b': 0.8, 'f': 0.8, 'd': 1.6, 'B': 2.4, '2': 3.2, 'u': 0.0, 'w': 0.0}
+FLAT_H = {'1': 1.6, 'b': 0.8, 'f': 0.8, 'd': 1.6, 'c': 1.6, 'B': 2.4, '2': 3.2, 'u': 0.0, 'w': 0.0}
 # 건물 안(바닥 0) 위에 한 겹 더 있는 바닥(지붕)의 높이
 ROOF_H = {'u': 1.6, 'w': 3.2}
 DIRS = [(1, 0), (-1, 0), (0, 1), (0, -1)]
@@ -27,7 +27,7 @@ class Heights:
                 if rows[y][x] == '#':
                     continue
                 c = lv[y][x] if lv else '0'
-                self.kind[y][x] = c if c in '1sbfdB2luw' else '0'
+                self.kind[y][x] = c if c in '1sbfdB2luwc' else '0'
         # lift: 1층·상자 0, 2층 1, 계단은 0~1 사이
         lift = [[1.0 if self.kind[y][x] == '1' else 0.0 for x in range(w)] for y in range(h)]
 
@@ -141,7 +141,7 @@ if __name__ == '__main__':
                     if hs.kind[y][x] in '1b' and seen < 6 and (x * 7 + y * 13) % 11 == 0:
                         pts.append([x + 0.5, y + 0.5, round(hs.floor_at(x + 0.5, y + 0.5), 6)])
                         seen += 1
-                    elif hs.kind[y][x] in 'fdB2luw':  # 새 종류는 모두 넣는다
+                    elif hs.kind[y][x] in 'fdB2luwc':  # 새 종류는 모두 넣는다
                         pts.append([x + 0.5, y + 0.5, round(hs.floor_at(x + 0.5, y + 0.5), 6)])
                         seen += 1
             pts.append([1.5, 1.5, round(hs.floor_at(1.5, 1.5), 6)])

@@ -136,6 +136,25 @@ public final class Rules {
 	/** 크레딧: 좀비 한 마리를 쓰러뜨리면 그 판에 참가한 팀원 모두가 받는다(종류와 상관없이 같음). 총을 사는 데 쓴다. */
 	public static final int CREDITS_PER_KILL = 10;
 
+	// 좀비탈출 모드(규칙서 docs/escape-spec.md)
+	/** 사람이 먼저 달아나는 시간. 이 뒤에 좀비가 풀려난다 */
+	public static final double ESCAPE_HEAD_START = 8.0;
+	/** 러너 좀비 속도(사람 기본 4.0보다 조금 느리지만 달리기 때는 더 빠르다). 난이도 속도 보너스를 더한다 */
+	public static final double ESCAPE_ZOMBIE_SPEED = 3.4;
+	/** 처음 풀려나는 좀비 수 = BASE + PER_HUMAN × 인원. 그 뒤 REINFORCE_EVERY초마다 인원 수만큼 늘어난다(전체 ESCAPE_MAX_ZOMBIES까지) */
+	public static final int ESCAPE_BASE_ZOMBIES = 2;
+	public static final int ESCAPE_ZOMBIES_PER_HUMAN = 2;
+	public static final double ESCAPE_REINFORCE_EVERY = 45.0;
+	public static final int ESCAPE_MAX_ZOMBIES = 60;
+	/** 좀비에게 한 번 맞으면 닳는 체력(세 번이면 쓰러진다) */
+	public static final int ESCAPE_ZOMBIE_DAMAGE = 34;
+	/** 가장 뒤의 사람보다 이 걸음 수 넘게 뒤처진 좀비는 사람 뒤쪽 출현 지점으로 옮겨 온다 */
+	public static final int ESCAPE_LAG_STEPS = 120;
+	/** 출현 지점은 가장 뒤의 사람보다 이 걸음 수 이상 뒤여야 한다 */
+	public static final int ESCAPE_SPAWN_BEHIND = 50;
+	/** 탈출한 사람이 받는 크레딧 */
+	public static final int ESCAPE_REWARD = 150;
+
 	private Rules() {
 	}
 

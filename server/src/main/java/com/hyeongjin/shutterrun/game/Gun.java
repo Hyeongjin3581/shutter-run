@@ -30,7 +30,20 @@ public enum Gun {
 	/** MG3(기관총). 프로토콜 id와 enum 이름은 예전 그대로 MINIGUN이다(화면·저장 형식과 맞추려고). */
 	MINIGUN("MG3", 3, 0.07, 13, 0, 0.3, 100, 100 * Gun.RESERVE_MAGAZINES, 3.0, false, 1500, 0, 20),
 	/** 탄창 3발, 전부 16발(탄창 3 + 예비 13). 맞은 곳 6×6 타일 안의 좀비 모두에게 피해. 소총보다 느리게 쏜다 */
-	BAZOOKA("바주카포", 12, 1.0, 14, 0, 1.5, 3, 13, 2.5, false, 2000, 3.0, 2);
+	BAZOOKA("바주카포", 12, 1.0, 14, 0, 1.5, 3, 13, 2.5, false, 2000, 3.0, 2),
+
+	// 좀비탈출 모드 전용 총(규칙서 docs/escape-spec.md 3장). 좀비가 죽지 않으므로 피해는 뜻이 없고 넉백·연사·이동 속도가 성능이다.
+	// 가격 -1 = 살 수 없음(시작할 때 하나를 고른다). 탄은 줍지 못하므로 예비 탄이 전부다.
+	/** 마샬(저격총): 가장 빨리 달리고 멀리 쏘지만 느리게 쏜다(넉백 1.0). 한 발에 한 마리 */
+	E_MARSHAL("마샬", 1, 1.1, 22, 0, 1.0, 5, 20, 2.2, false, -1, 0, 1, 1.3, 1),
+	/** 기관단총: 이동·연사 모두 보통 */
+	E_SMG("기관단총", 1, 0.12, 12, 0, 0.45, 30, 150, 1.5, false, -1, 0, 1, 1.0, 1),
+	/** 권총: 빨리 달리고 잘 쏘지만 탄이 적다 */
+	E_PISTOL("권총", 1, 0.2, 10, 0, 0.6, 12, 60, 1.0, false, -1, 0, 1, 1.15, 1),
+	/** 미니건: 탄이 아주 많고 아주 빨리 쏘지만 느리게 걷는다(뒤를 막아 주는 희생 역할) */
+	E_MINIGUN("미니건", 1, 0.05, 13, 0, 0.35, 100, 400, 4.0, false, -1, 0, 1, 0.7, 1),
+	/** 화염방사기: 짧은 거리에서 한 번에 세 마리까지 멈춰 세우지만 거의 밀어내지 못한다 */
+	E_FLAMER("화염방사기", 1, 0.08, 5.5, 0, 0.05, 50, 100, 2.5, true, -1, 0, 1, 1.0, 3);
 
 	/** 예비 탄이 무한함을 뜻하는 값 */
 	public static final int INFINITE = -1;
@@ -52,9 +65,20 @@ public enum Gun {
 	private final int price;
 	private final double blastHalf;
 	private final int barricadeShots;
+	/** 이 총을 들었을 때의 이동 속도 배수(보통 1.0) */
+	private final double moveFactor;
+	/** 한 발이 맞힐 수 있는 좀비 수 */
+	private final int maxHits;
 
 	Gun(String label, int damage, double interval, double range, double spread, double knockback, int magazine,
 			int reserve, double reloadSeconds, boolean pierce, int price, double blastHalf, int barricadeShots) {
+		this(label, damage, interval, range, spread, knockback, magazine, reserve, reloadSeconds, pierce, price,
+				blastHalf, barricadeShots, 1.0, pierce ? 1 + 2 : 1);
+	}
+
+	Gun(String label, int damage, double interval, double range, double spread, double knockback, int magazine,
+			int reserve, double reloadSeconds, boolean pierce, int price, double blastHalf, int barricadeShots,
+			double moveFactor, int maxHits) {
 		this.label = label;
 		this.damage = damage;
 		this.interval = interval;
@@ -68,6 +92,17 @@ public enum Gun {
 		this.price = price;
 		this.blastHalf = blastHalf;
 		this.barricadeShots = barricadeShots;
+		this.moveFactor = moveFactor;
+		this.maxHits = maxHits;
+	}
+
+	/** 좀비탈출 모드 전용 총인가(살 수 없고, 그 모드에서 시작할 때 고른다) */
+	public boolean escape() {
+		return price < 0;
+	}
+
+	public double moveFactor() {
+		return moveFactor;
 	}
 
 	public double blastHalf() {
@@ -88,7 +123,7 @@ public enum Gun {
 
 	/** 한 발이 맞힐 수 있는 좀비 수: 관통 총은 1 + PIERCE_LIMIT(3마리), 나머지는 1마리 */
 	public int maxHits() {
-		return pierce ? 1 + PIERCE_LIMIT : 1;
+		return maxHits;
 	}
 
 	public String label() {

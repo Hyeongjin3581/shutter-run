@@ -1,7 +1,7 @@
-import { Heights, UPPER_H, KIND_WALL, KIND_FENCE, KIND_DOOR, KIND_BIGBOX, KIND_THIRD, KIND_LADDER, KIND_UNDER2 } from '../game/heights';
+import { Heights, UPPER_H, KIND_WALL, KIND_FENCE, KIND_DOOR, KIND_BIGBOX, KIND_THIRD, KIND_LADDER, KIND_UNDER2, KIND_BOX, KIND_BOX2 } from '../game/heights';
 import { buildLift } from './levels';
 import type { ViewItem, ViewPlayer, ViewZombie } from '../game/snapshotBuffer';
-import type { MapView } from '../net/protocol';
+import { gunLook, type GunId, type MapView } from '../net/protocol';
 
 /**
  * Canvas 그리기는 이 파일에 모은다(설계 문서 9-(c)). 서버와 무관하게 이 파일만 바꾸면 화면이 바뀐다.
@@ -53,7 +53,7 @@ const RIFLE_IMG = {
  * 2·3번은 나중에 추가할 맵용으로 남겨 둔다(여기에 맵 id → 번호만 넣으면 된다).
  */
 const FLOOR_FILES = ['floor1.jpg', 'floor2.jpg', 'floor3.jpg'];
-const MAP_FLOOR: Record<string, number> = { warehouse: 0, subway: 0, villa: 2, italy: 2, rooftops: 1, yard: 0 };
+const MAP_FLOOR: Record<string, number> = { warehouse: 0, subway: 0, villa: 2, italy: 2, rooftops: 1, yard: 0, mine: 1, harbor: 0 };
 
 /** 맵마다 벽 색(위·아래 그라데이션)과 바닥에 맞닿은 테두리 색. 없으면 철판 벽(회색 + 주황 테두리) */
 const MAP_WALL: Record<string, { top: string; bottom: string; edge: string }> = {
@@ -375,6 +375,8 @@ interface Tracer {
   x2: number;
   y2: number;
   at: number;
+  /** 화염방사기의 불줄기인가 */
+  fl?: boolean;
 }
 
 /** 탄 궤적이 보이는 시간(ms) */
@@ -396,6 +398,9 @@ export class Renderer {
   private heights: Heights | null = null;
   // 효과(서버 판정과 무관한 그림). event 메시지로 받아 잠깐 그린다.
   private tracers: Tracer[] = [];
+  private guide: { x: number; y: number; label: string } | null = null;
+  /** 좀비탈출의 장치 칸 → 종류(닫힌 칸을 종류에 맞게 그린다) */
+  private gateKinds = new Map<number, string>();
   private readonly hitAt = new Map<number, number>();
   /** 걸음 상태: 'p'+플레이어 id, 'z'+좀비 id */
   private readonly motions = new Map<string, Motion>();
@@ -456,9 +461,19 @@ export class Renderer {
   }
 
   /** 맵은 바뀌지 않으므로 한 번만 별도 캔버스에 그려 두고 매 프레임 통째로 복사한다. */
+  /** 좀비탈출: 화면 밖 유도 화살표가 가리킬 다음 장치(없으면 탈출구를 가리킨다) */
+  setGuide(guide: { x: number; y: number; label: string } | null): void {
+    this.guide = guide;
+  }
+
   setMap(map: MapView): void {
     if (this.map === map) return;
     this.map = map;
+    this.guide = null;
+    this.gateKinds.clear();
+    for (const g of map.gates ?? []) {
+      for (let y = g.y; y < g.y + g.h; y++) for (let x = g.x; x < g.x + g.w; x++) this.gateKinds.set(y * map.w + x, g.kind ?? 'hold');
+    }
     this.mapLayer = null;
     this.roofLayer = null;
     const lift = buildLift(map);
@@ -517,8 +532,8 @@ export class Renderer {
 
   // ---------------------------------------------------------------- 효과
 
-  addShot(x1: number, y1: number, x2: number, y2: number, now: number): void {
-    this.tracers.push({ x1, y1, x2, y2, at: now });
+  addShot(x1: number, y1: number, x2: number, y2: number, now: number, flame = false): void {
+    this.tracers.push({ x1, y1, x2, y2, at: now, fl: flame });
     const d = Math.hypot(x2 - x1, y2 - y1) || 1;
     const dx = (x2 - x1) / d;
     const dy = (y2 - y1) / d;
@@ -732,6 +747,7 @@ export class Renderer {
     }
     const exit = this.map && f.exitIndex >= 0 ? this.map.exits[f.exitIndex] : undefined;
     if (exit) this.drawOpenExit(exit, now);
+    this.drawPads();
 
     // 핏자국·그을음(바닥에 남는 그림)
     ctx.fillStyle = 'rgba(120, 20, 20, 0.55)';
@@ -855,6 +871,16 @@ export class Renderer {
     const ctx = this.ctx;
     for (let i = 0; i + 2 < b.length; i += 3) {
       const [tx, ty, hp] = [b[i], b[i + 1], b[i + 2]];
+      if (hp >= 300) {
+        // 곧 무너질 다리: 빨갛게 깜빡인다(아직 지나갈 수 있다)
+        ctx.fillStyle = `rgba(255, 60, 40, ${0.25 + 0.3 * Math.abs(Math.sin(performance.now() / 120))})`;
+        ctx.fillRect(tx, ty, 1, 1);
+        continue;
+      }
+      if (hp >= 200) {
+        this.drawGateTile(tx, ty, hp > 200, this.gateKinds.get(ty * (this.map?.w ?? 0) + tx) ?? 'hold');
+        continue;
+      }
       // 드럼통(위에서 본 뚜껑) + 발밑 그림자. 많이 깎이면 살짝 찌그러진 듯 기울고 어두워진다
       drawShadow(ctx, tx + 0.5, ty + 0.52, 0.42);
       if (barrel) {
@@ -879,6 +905,80 @@ export class Renderer {
         ctx.fillRect(tx + 0.1, ty + 0.82, 0.8 * (hp / 100), 0.1);
       }
     }
+  }
+
+  /** 좀비탈출의 장치 발판: 바닥에 색 테두리와 빗금(노랑 = 버티면 열리는 철문, 하늘색 = 뒤를 막는 셔터, 빨강 = 무너지는 다리) */
+  private drawPads(): void {
+    const gates = this.map?.gates;
+    if (!gates) return;
+    const ctx = this.ctx;
+    for (const g of gates) {
+      const rgb = g.kind === 'shut' ? '80, 200, 255' : g.kind === 'collapse' ? '255, 90, 70' : '255, 200, 60';
+      ctx.fillStyle = `rgba(${rgb}, 0.1)`;
+      ctx.fillRect(g.tx, g.ty, g.tw, g.th);
+      ctx.strokeStyle = `rgba(${rgb}, 0.75)`;
+      ctx.lineWidth = 0.08;
+      ctx.setLineDash([0.35, 0.25]);
+      ctx.strokeRect(g.tx + 0.06, g.ty + 0.06, g.tw - 0.12, g.th - 0.12);
+      ctx.setLineDash([]);
+      if (g.kind && g.kind !== 'hold') {
+        // 셔터·다리 자리도 옅게 표시한다(열려 있을 때는 그냥 바닥이라 어디가 막힐지 알 수 없으므로)
+        ctx.strokeStyle = `rgba(${rgb}, 0.45)`;
+        ctx.strokeRect(g.x + 0.05, g.y + 0.05, g.w - 0.1, g.h - 0.1);
+      }
+    }
+  }
+
+  /** 좀비탈출의 닫힌 철문 한 칸: 강철판 + 세로 창살 + 노란 경고 띠. 버티는 중(counting)이면 테두리가 주황으로 깜빡인다 */
+  private drawGateTile(tx: number, ty: number, counting: boolean, kind = 'hold'): void {
+    const ctx = this.ctx;
+    if (kind === 'collapse') {
+      // 무너진 다리: 검은 구덩이와 부러진 널빤지
+      ctx.fillStyle = '#06080b';
+      ctx.fillRect(tx, ty, 1, 1);
+      ctx.fillStyle = 'rgba(120, 86, 50, 0.55)';
+      ctx.fillRect(tx + 0.1, ty + 0.15 + ((tx * 7 + ty * 3) % 5) * 0.12, 0.5, 0.09);
+      return;
+    }
+    if (kind === 'break') {
+      // 부서진 상자: 잔해 더미(지나갈 수 없다)
+      ctx.fillStyle = '#3a2a1a';
+      ctx.fillRect(tx, ty, 1, 1);
+      ctx.fillStyle = '#8a6238';
+      for (let k = 0; k < 4; k++) {
+        const ox = ((tx * 13 + ty * 7 + k * 5) % 7) / 10;
+        const oy = ((tx * 5 + ty * 11 + k * 3) % 7) / 10;
+        ctx.fillRect(tx + ox, ty + oy, 0.32, 0.12);
+        ctx.fillRect(tx + oy * 0.8, ty + ox * 0.9, 0.1, 0.3);
+      }
+      return;
+    }
+    if (kind === 'ladder') {
+      // 아직 안 내려온 사다리: 접힌 채 위에 걸려 있다(어둡게) + 내려올 때가 가까우면 깜빡임
+      ctx.fillStyle = 'rgba(10, 12, 16, 0.82)';
+      ctx.fillRect(tx, ty, 1, 1);
+      ctx.strokeStyle = `rgba(255, 200, 60, ${counting ? 0.45 + 0.4 * Math.abs(Math.sin(performance.now() / 200)) : 0.35})`;
+      ctx.lineWidth = 0.06;
+      ctx.beginPath();
+      for (let k = 0; k < 3; k++) {
+        ctx.moveTo(tx + 0.2, ty + 0.25 + k * 0.25);
+        ctx.lineTo(tx + 0.8, ty + 0.25 + k * 0.25);
+      }
+      ctx.stroke();
+      return;
+    }
+    ctx.fillStyle = '#1d222b';
+    ctx.fillRect(tx, ty, 1, 1);
+    ctx.fillStyle = '#4a5463';
+    for (let k = 0; k < 4; k++) ctx.fillRect(tx + 0.08 + k * 0.24, ty + 0.06, 0.12, 0.88);
+    ctx.fillStyle = '#e0b020';
+    ctx.fillRect(tx, ty + 0.42, 1, 0.16);
+    ctx.fillStyle = '#1d222b';
+    for (let k = 0; k < 4; k++) ctx.fillRect(tx + 0.06 + k * 0.25, ty + 0.42, 0.1, 0.16);
+    const pulse = counting ? 0.55 + 0.45 * Math.sin(performance.now() / 140) : 0.5;
+    ctx.strokeStyle = counting ? `rgba(255, 150, 40, ${pulse})` : 'rgba(150, 165, 185, 0.7)';
+    ctx.lineWidth = 0.06;
+    ctx.strokeRect(tx + 0.03, ty + 0.03, 0.94, 0.94);
   }
 
   /** 설치 모드의 미리보기 바리케이드: 반투명 상자 + 초록(세울 수 있음)/빨강(없음) 테두리가 숨 쉬듯 깜빡인다 */
@@ -1251,7 +1351,7 @@ export class Renderer {
     if (alive) {
       ctx.translate((f0.hx - f0.px) * k - 0.25 - 0.06 * recoil, (f0.hy - f0.py) * k - 0.18);
       ctx.rotate(-0.12 * recoil); // 총구가 살짝 들린다
-      drawGun(ctx, p.g);
+      drawGun(ctx, gunLook(p.g as GunId));
     }
     ctx.restore();
     ctx.filter = 'none';
@@ -1270,6 +1370,28 @@ export class Renderer {
       const len = Math.hypot(t.x2 - t.x1, t.y2 - t.y1) || 1;
       const dx = (t.x2 - t.x1) / len;
       const dy = (t.y2 - t.y1) / len;
+      if (t.fl) {
+        // 화염방사기: 총구에서 끝으로 갈수록 넓어지는 불줄기(겹쳐서 밝아진다)
+        const nx = -dy;
+        const ny = dx;
+        const sx = t.x1 + dx * 0.55;
+        const sy = t.y1 + dy * 0.55;
+        const wEnd = 0.55 + 0.25 * k;
+        ctx.fillStyle = `rgba(255, 110, 20, ${0.38 * k})`;
+        ctx.beginPath();
+        ctx.moveTo(sx + nx * 0.08, sy + ny * 0.08);
+        ctx.lineTo(t.x2 + nx * wEnd, t.y2 + ny * wEnd);
+        ctx.lineTo(t.x2 - nx * wEnd, t.y2 - ny * wEnd);
+        ctx.lineTo(sx - nx * 0.08, sy - ny * 0.08);
+        ctx.fill();
+        ctx.strokeStyle = `rgba(255, 225, 120, ${0.7 * k})`;
+        ctx.lineWidth = 0.14;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(t.x1 + dx * (0.55 + (len - 0.55) * 0.7), t.y1 + dy * (0.55 + (len - 0.55) * 0.7));
+        ctx.stroke();
+        continue;
+      }
       // 탄 궤적: 바깥 번짐 + 밝은 심
       ctx.strokeStyle = `rgba(255, 170, 60, ${0.35 * k})`;
       ctx.lineWidth = 0.16;
@@ -1555,7 +1677,11 @@ export class Renderer {
       const dist = Math.round(Math.hypot(p.x - from.x, p.y - from.y));
       this.drawEdgeMarker(cam, p.x, p.y, color, dead ? `✚ ${name} ${dist}m` : `${name} ${dist}m`, dead, f.now);
     }
-    if (exit) {
+    if (this.guide) {
+      // 좀비탈출: 탈출구가 아니라 다음에 밟을 장치를 가리킨다
+      const dist = Math.round(Math.hypot(this.guide.x - from.x, this.guide.y - from.y));
+      this.drawEdgeMarker(cam, this.guide.x, this.guide.y, '#ffc83c', `${this.guide.label} ${dist}m`, true, f.now);
+    } else if (exit) {
       const ex = exit[0] + exit[2] / 2;
       const ey = exit[1] + exit[3] / 2;
       const dist = Math.round(Math.hypot(ex - from.x, ey - from.y));
@@ -2274,11 +2400,11 @@ const EDGE_LIGHT = 'rgba(244, 241, 232, 0.6)';
  * - 3층('2', 높이 3.2): 2층(따뜻한 색)과 구분되게 차갑고 더 밝은 바닥 + 굵은 줄눈(글자는 넣지 않는다). 낮은 곳과 맞닿은 가장자리는 흰 난간,
  *   남쪽은 높이 차만큼 긴 앞면과 그림자.
  * - 울타리('f', 0.8): 흰 가로대 두 줄과 기둥(이웃 울타리 쪽으로 이어진다).
- * - 구조물 색은 오르는 층의 색에 맞춘다: 낮은 상자·울타리·문은 2층 바닥의 따뜻한 색, 큰 상자는 3층 바닥의 차가운 색.
+ * - 상자는 drawBoxes가 그린다(1단 흰색·2단 빨강·3단 파랑, 2×2·3×3은 큰 상자 하나로). 울타리·문은 2층 바닥의 따뜻한 색.
  * - 문('d', 1.6): 문틀과 문짝. 큰 상자('B', 2.4): 칸을 꽉 채운 상자 + 긴 그림자. 둘 다 흰 테두리(숫자는 넣지 않는다).
  * - 사다리('l'): 가장 높은 이웃의 벽면에 기대 세우고 위 끝을 그 칸 가장자리에 걸친다(혼자 떠 보이지 않게).
  */
-function drawStructures(g: CanvasRenderingContext2D, map: MapView, hs: Heights, T: number, sprites: Sprites): void {
+function drawStructures(g: CanvasRenderingContext2D, map: MapView, hs: Heights, T: number): void {
   const kind = (x: number, y: number) => hs.kindAt(x, y);
   const H = (x: number, y: number) => hs.tileCenter(x, y);
   const px = Math.max(1, Math.round(T * 0.03));
@@ -2404,23 +2530,6 @@ function drawStructures(g: CanvasRenderingContext2D, map: MapView, hs: Heights, 
         g.strokeStyle = WHITE;
         g.lineWidth = Math.max(2, T * 0.06);
         g.strokeRect(X + T * 0.03 + g.lineWidth / 2, Y + T * 0.03 + g.lineWidth / 2, T * 0.94 - g.lineWidth, T * 0.94 - g.lineWidth);
-      } else if (k === KIND_BIGBOX) {
-        g.fillStyle = 'rgba(0, 0, 0, 0.5)';
-        g.fillRect(X + T * 0.14, Y + T * 0.2, T, T * 1.15);
-        g.drawImage(sprites.crate, X, Y, T, T);
-        g.fillStyle = 'rgba(150, 190, 240, 0.5)'; // 3층 바닥과 같은 차가운 색(큰 상자를 밟고 3층으로 간다)
-        g.fillRect(X, Y, T, T);
-        g.strokeStyle = WHITE;
-        g.lineWidth = Math.max(2, T * 0.06);
-        g.strokeRect(X + g.lineWidth / 2, Y + g.lineWidth / 2, T - g.lineWidth, T - g.lineWidth);
-        g.strokeStyle = 'rgba(244, 241, 232, 0.5)'; // 뚜껑의 X자 띠
-        g.lineWidth = Math.max(1, T * 0.04);
-        g.beginPath();
-        g.moveTo(X + T * 0.12, Y + T * 0.12);
-        g.lineTo(X + T * 0.88, Y + T * 0.88);
-        g.moveTo(X + T * 0.88, Y + T * 0.12);
-        g.lineTo(X + T * 0.12, Y + T * 0.88);
-        g.stroke();
       } else if (k === KIND_LADDER) {
         // 가장 높은 이웃 쪽으로 걸친다(없으면 위쪽)
         let ux = 0;
@@ -2475,11 +2584,17 @@ function drawStructures(g: CanvasRenderingContext2D, map: MapView, hs: Heights, 
  * 'u'(지붕 1.6)는 2층 바닥과 같은 따뜻한 색, 'w'(지붕 3.2)는 3층 바닥과 같은 차가운 색. 낮은 곳과 맞닿은 가장자리는 흰 난간,
  * 남쪽 가장자리 아래에는 건물 앞면(벽면)과 그림자를 그린다. 건물 안이 비쳐 보이지 않게 바닥은 불투명하게 칠한다.
  */
+/** 미리 그리는 맵 그림의 타일 크기(px). 큰 맵일수록 낮춰 메모리를 아낀다(200×200이면 20px = 4000×4000) */
+function mapTilePx(map: MapView): number {
+  const tiles = map.w * map.h;
+  return tiles > 12000 ? 20 : tiles > 2500 ? 32 : 48;
+}
+
 function buildRoofLayer(map: MapView, hs: Heights): HTMLCanvasElement | null {
   let any = false;
   for (let y = 0; y < map.h && !any; y++) for (let x = 0; x < map.w && !any; x++) any = hs.roofAt(x, y) > 0;
   if (!any) return null;
-  const T = map.w * map.h > 2500 ? 32 : 48;
+  const T = mapTilePx(map);
   const layer = document.createElement('canvas');
   layer.width = map.w * T;
   layer.height = map.h * T;
@@ -2542,6 +2657,63 @@ function buildRoofLayer(map: MapView, hs: Heights): HTMLCanvasElement | null {
   return layer;
 }
 
+/** 상자의 단마다 옅은 색: 1단(0.8) 흰색, 2단(1.6) 빨강, 3단(2.4) 파랑 */
+const BOX_TINT: Record<number, string> = {
+  [KIND_BOX]: 'rgba(250, 248, 240, 0.66)',
+  [KIND_BOX2]: 'rgba(255, 176, 170, 0.62)',
+  [KIND_BIGBOX]: 'rgba(170, 205, 255, 0.62)',
+};
+
+/**
+ * 올라설 수 있는 상자를 그린다. 단(높이)은 색으로 구분한다: 1단 흰색, 2단 빨강, 3단 파랑(모두 옅은 색 + 흰 테두리).
+ * 같은 단의 칸이 3×3이나 2×2로 모여 있으면 큰 상자 하나로 그린다(왼쪽 위부터 3×3 → 2×2 → 한 칸 순서로 묶는다).
+ * 단이 높을수록 그림자가 길다.
+ */
+function drawBoxes(g: CanvasRenderingContext2D, map: MapView, hs: Heights, T: number, sprites: Sprites): void {
+  const used = new Uint8Array(map.w * map.h);
+  const free = (x: number, y: number, k: number) => x < map.w && y < map.h && hs.kindAt(x, y) === k && !used[y * map.w + x];
+  const block = (x: number, y: number, n: number, k: number) => {
+    for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) if (!free(x + dx, y + dy, k)) return false;
+    return true;
+  };
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      const k = hs.kindAt(x, y);
+      const tint = BOX_TINT[k];
+      if (!tint || used[y * map.w + x]) continue;
+      const n = block(x, y, 3, k) ? 3 : block(x, y, 2, k) ? 2 : 1;
+      for (let dy = 0; dy < n; dy++) for (let dx = 0; dx < n; dx++) used[(y + dy) * map.w + x + dx] = 1;
+      const level = k === KIND_BOX ? 1 : k === KIND_BOX2 ? 2 : 3;
+      const pad = T * (n === 1 ? 0.07 : 0.05);
+      const X = x * T + pad;
+      const Y = y * T + pad;
+      const S = n * T - pad * 2;
+      // 그림자: 단이 높을수록 길게
+      g.fillStyle = `rgba(0, 0, 0, ${0.3 + 0.07 * level})`;
+      g.fillRect(X + T * 0.06 * level, Y + T * 0.08 * level, S, S);
+      g.drawImage(sprites.crate, X, Y, S, S);
+      g.fillStyle = tint;
+      g.fillRect(X, Y, S, S);
+      g.strokeStyle = WHITE;
+      g.lineWidth = Math.max(2, T * 0.07);
+      g.strokeRect(X + g.lineWidth / 2, Y + g.lineWidth / 2, S - g.lineWidth, S - g.lineWidth);
+      if (n > 1) {
+        // 큰 상자: 뚜껑의 X자 띠와 가운데 띠로 한 덩어리임을 보인다
+        g.strokeStyle = 'rgba(244, 241, 232, 0.55)';
+        g.lineWidth = Math.max(2, T * 0.05);
+        const m = S * 0.1;
+        g.beginPath();
+        g.moveTo(X + m, Y + m);
+        g.lineTo(X + S - m, Y + S - m);
+        g.moveTo(X + S - m, Y + m);
+        g.lineTo(X + m, Y + S - m);
+        g.stroke();
+        g.strokeRect(X + m, Y + m, S - m * 2, S - m * 2);
+      }
+    }
+  }
+}
+
 function findWallTiles(map: MapView): boolean[] {
   const wall = new Array<boolean>(map.w * map.h).fill(false);
   const seen = new Array<boolean>(map.w * map.h).fill(false);
@@ -2581,7 +2753,7 @@ function findWallTiles(map: MapView): boolean[] {
 
 function buildMapLayer(map: MapView, sprites: Sprites, lift: Float32Array | null): HTMLCanvasElement {
   // 큰 맵은 미리 그리는 해상도를 낮춰 메모리를 아낀다(80×56 × 48px이면 약 4천만 화소).
-  const T = map.w * map.h > 2500 ? 32 : 48;
+  const T = mapTilePx(map);
   const layer = document.createElement('canvas');
   layer.width = map.w * T;
   layer.height = map.h * T;
@@ -2674,24 +2846,10 @@ function buildMapLayer(map: MapView, sprites: Sprites, lift: Float32Array | null
   if (lift) drawLevels(g, map, lift, T);
 
   // 1-3b) 3층 바닥, 울타리·문·큰 상자, 사다리
-  if (map.levels) drawStructures(g, map, new Heights(map), T, sprites);
+  if (map.levels) drawStructures(g, map, new Heights(map), T);
 
-  // 1-4) 낮은 상자(levels의 'b'): 뛰어서 올라설 수 있는 높이 0.8의 상자. 길을 막는 벽 상자와 구분되게 조금 작고 밝게, 밝은 테두리를 두른다
-  for (let y = 0; y < map.h; y++) {
-    for (let x = 0; x < map.w; x++) {
-      if (at(x, y) === '#' || map.levels?.[y]?.[x] !== 'b') continue;
-      const pad = T * 0.08;
-      const size = T - pad * 2;
-      g.fillStyle = 'rgba(0, 0, 0, 0.32)';
-      g.fillRect(x * T + pad + T * 0.07, y * T + pad + T * 0.09, size, size);
-      g.drawImage(sprites.crate, x * T + pad, y * T + pad, size, size);
-      g.fillStyle = 'rgba(196, 176, 138, 0.6)'; // 2층 바닥과 비슷한 따뜻한 색(상자를 밟고 2층으로 간다)
-      g.fillRect(x * T + pad, y * T + pad, size, size);
-      g.strokeStyle = '#f4f1e8';
-      g.lineWidth = Math.max(2, T * 0.08);
-      g.strokeRect(x * T + pad + g.lineWidth / 2, y * T + pad + g.lineWidth / 2, size - g.lineWidth, size - g.lineWidth);
-    }
-  }
+  // 1-4) 상자(1단 흰색·2단 빨강·3단 파랑). 같은 단이 2×2·3×3으로 모여 있으면 큰 상자 하나로 그린다
+  if (map.levels) drawBoxes(g, map, new Heights(map), T, sprites);
 
   // 2) 시작 지점
   for (let y = 0; y < map.h; y++) {

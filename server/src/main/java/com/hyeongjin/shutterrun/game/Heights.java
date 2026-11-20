@@ -30,6 +30,8 @@ final class Heights {
 	private static final byte UNDER2 = 10;
 	/** 건물 안: 바닥은 1층(0)이고 그 위에 3층 바닥(지붕, 3.2)이 한 겹 더 있다 */
 	private static final byte UNDER3 = 11;
+	/** 2단 상자(높이 1.6). 문과 높이가 같고 모양만 다르다 */
+	private static final byte BOX2 = 12;
 
 	/** 이웃을 보는 순서(규칙서 2장 3번): (1,0), (-1,0), (0,1), (0,-1) */
 	private static final int[] DX = { 1, -1, 0, 0 };
@@ -168,7 +170,7 @@ final class Heights {
 	/** 지붕이 있는 칸이 하나라도 있는가 */
 	boolean hasRoofs() {
 		for (byte k : kind) {
-			if (k >= UNDER2) {
+			if (k == UNDER2 || k == UNDER3) {
 				return true;
 			}
 		}
@@ -196,7 +198,7 @@ final class Heights {
 					int nx = x + DX[k];
 					int ny = y + DY[k];
 					if (nx >= 0 && ny >= 0 && nx < w && ny < h && (kind[ny * w + nx] == target
-							|| (target == GROUND && kind[ny * w + nx] >= UNDER2))) {
+							|| (target == GROUND && (kind[ny * w + nx] == UNDER2 || kind[ny * w + nx] == UNDER3)))) {
 						d[i] = 1;
 						queue[tail++] = i;
 						break;
@@ -244,7 +246,7 @@ final class Heights {
 			return 0.0;
 		}
 		byte k = kindAt(tx, ty);
-		if (k == WALL || k == GROUND || k >= UNDER2) {
+		if (k == WALL || k == GROUND || k == UNDER2 || k == UNDER3) {
 			return 0.0;
 		}
 		switch (k) {
@@ -254,6 +256,7 @@ final class Heights {
 			case FENCE:
 				return BOX_H;
 			case DOOR:
+			case BOX2:
 				return DOOR_H;
 			case BIGBOX:
 				return BIGBOX_H;

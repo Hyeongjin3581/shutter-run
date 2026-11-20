@@ -149,7 +149,7 @@ class GameWebSocketTest {
 		assertThat(codex.get("zombies").get(0).get("firstWave").asInt()).isEqualTo(1);
 		assertThat(codex.get("zombies").get(6).get("firstWave").asInt()).isEqualTo(5); // 돌격
 		assertThat(codex.get("zombies").get(2).get("damage").asInt()).isEqualTo(33);
-		assertThat(codex.get("maps").size()).isEqualTo(6);
+		assertThat(codex.get("maps").size()).isEqualTo(8);
 		assertThat(codex.get("maps").get(5).get("id").asString()).isEqualTo("yard");
 		assertThat(codex.get("maps").get(4).get("id").asString()).isEqualTo("rooftops");
 		assertThat(codex.get("maps").get(3).get("id").asString()).isEqualTo("italy");

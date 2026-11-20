@@ -368,6 +368,10 @@ describe('3층·구조물·사다리(서버와 같은 규칙)', () => {
     const hs = towerGrid().heights;
     expect([3.5, 4.5, 5.5, 6.5, 8.5].map((x) => hs.floorAt(x, 1.5))).toEqual([0.8, 1.6, 2.4, 3.2, 0]);
     expect(hs.isLadder(8, 1)).toBe(true);
+    // 2단 상자('c')는 문과 같은 높이이고 지붕이 있는 칸이 아니다
+    const boxes = new WallGrid({ w: 8, h: 3, rows: ['########', '#S...ZE#', '########'], levels: ['00000000', '00bcB000', '00000000'] }).heights;
+    expect([2.5, 3.5, 4.5].map((x) => boxes.floorAt(x, 1.5))).toEqual([0.8, 1.6, 2.4]);
+    expect(boxes.roofAt(3, 1)).toBe(0);
   });
 
   it('한 단씩 차례로 뛰어 3층까지 오른다', () => {

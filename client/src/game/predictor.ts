@@ -66,6 +66,7 @@ export class WallGrid {
     for (let i = 0; i + 2 < flat.length; i += 3) {
       const tx = flat[i];
       const ty = flat[i + 1];
+      if (flat[i + 2] >= 300) continue; // 곧 무너질 다리(아직 지나갈 수 있다)
       if (tx >= 0 && ty >= 0 && tx < this.map.w && ty < this.map.h) this.barricades[ty * this.map.w + tx] = 1;
     }
   }

@@ -55,6 +55,21 @@ public record GameEvent(String kind, Integer player, Integer zombie, Integer hp,
 		return new GameEvent("exitOpened", null, null, null, null, zoneIndex, null, null, null, null, null, null, null);
 	}
 
+	/** 좀비탈출: 철문 앞 발판을 밟아 버티기가 시작됐다(count = 철문 번호, sec = 열릴 때까지 초) */
+	public static GameEvent gate(int index, double seconds, String kind) {
+		return new GameEvent("gate", null, null, null, null, index, null, null, null, null, kind, null, seconds);
+	}
+
+	/** 좀비탈출: 철문이 열렸다(count = 철문 번호) */
+	public static GameEvent gateOpen(int index, String kind) {
+		return new GameEvent("gateOpen", null, null, null, null, index, null, null, null, null, kind, null, null);
+	}
+
+	/** 좀비탈출: 좀비가 풀려났다(count = 마릿수) */
+	public static GameEvent released(int count) {
+		return new GameEvent("released", null, null, null, null, count, null, null, null, null, null, null, null);
+	}
+
 	public static GameEvent revived(int playerId, int byId) {
 		return of("revived", playerId, null, null, null, null, null, null, null, byId, null);
 	}

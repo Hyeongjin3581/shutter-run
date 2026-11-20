@@ -643,6 +643,16 @@ body.in-game .brand {
   gap: 10px;
 }
 
+/* 맵 묶음 제목(생존맵 / 탈출맵): 격자 한 줄을 다 차지한다 */
+.map-group {
+  grid-column: 1 / -1;
+  margin: 6px 0 0;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--amber);
+}
+
 .map-card {
   display: flex;
   flex-direction: column;
@@ -653,6 +663,20 @@ body.in-game .brand {
   background: #12151b;
   border: 2px solid var(--line);
   border-radius: 10px;
+}
+
+/* 탈출맵 카드의 대표 이미지 */
+.map-card img.map-poster,
+.codex-map img.map-poster {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 6px;
+}
+
+.codex-map img.map-poster {
+  max-width: 640px;
 }
 
 .map-card canvas {

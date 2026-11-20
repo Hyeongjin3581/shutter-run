@@ -5,8 +5,10 @@ import { SnapshotBuffer } from './game/snapshotBuffer';
 import { ApiError, createRoom, getCodex, getRoom, type Codex } from './net/api';
 import { GameConnection, loadOwnedSkins, loadSkin, saveOwnedSkins, saveSkin, type ConnectionStatus } from './net/connection';
 import {
+  ESCAPE_GUNS,
   GUN_ORDER,
   MAX_PLAYERS,
+  gunLook,
   type DifficultyId,
   type GameEventMsg,
   type GunId,
@@ -78,6 +80,8 @@ const els = {
   difficulty: $<HTMLDivElement>('#difficulty'),
   gameGuns: $<HTMLDivElement>('#game-guns'),
   lobbyGuns: $<HTMLDivElement>('#lobby-guns'),
+  shopTitle: $<HTMLSpanElement>('#shop-title'),
+  shopHelp: $<HTMLParagraphElement>('#shop-help'),
   lobbyCredits: $<HTMLSpanElement>('#lobby-credits'),
   skinCredits: $<HTMLSpanElement>('#skin-credits'),
   mapSelect: $<HTMLDivElement>('#map-select'),
@@ -136,6 +140,8 @@ let hostId = 0;
 /** 고를 수 있는 맵(welcome)과 지금 방의 맵 id(lobby) */
 let maps: MapView[] = [];
 let currentMapId = '';
+/** 좀비탈출 모드에서 내가 고른 총(대기실 목록으로 온다) */
+let myKit: GunId = 'E_SMG';
 let solo = false;
 const names = new Map<number, string>();
 /** 플레이어 id → 색 번호(서버가 방 안에서 겹치지 않게 정함) */
@@ -405,13 +411,24 @@ function hasLevels(levels?: string[] | null): boolean {
 function renderMapCodex(c: Codex): HTMLElement {
   const wrap = document.createElement('div');
   wrap.className = 'codex-map';
-  for (const m of c.maps) {
+  // 생존맵(웨이브 + 탈출 셔터)을 먼저, 탈출맵(좀비탈출 모드)을 뒤에 묶어서 보여 준다
+  const ordered = [...c.maps.filter((m) => m.mode !== 'escape'), ...c.maps.filter((m) => m.mode === 'escape')];
+  let group = '';
+  for (const m of ordered) {
+    const g = m.mode === 'escape' ? '탈출맵 — 좀비탈출 모드' : '생존맵 — 웨이브를 버티고 셔터로 탈출';
+    if (g !== group) {
+      group = g;
+      const head = document.createElement('h2');
+      head.className = 'map-group';
+      head.textContent = g;
+      wrap.append(head);
+    }
     const title = document.createElement('h3');
     title.textContent = m.name;
     const desc = document.createElement('p');
     desc.textContent = m.description;
     // 맵 파일의 타일을 그대로 작은 그림으로 그린다(서버가 쓰는 맵과 같다).
-    const canvas = miniMap(m.rows, m.w, m.h, 10, m.levels);
+    const canvas = mapPicture(m, 10);
     const legend = document.createElement('div');
     legend.className = 'legend';
     const legendItems = [...Object.values(TILE_COLORS), ...(hasLevels(m.levels) ? Object.values(LEVEL_COLORS) : [])];
@@ -601,9 +618,12 @@ function handleMessage(msg: ServerMsg): void {
       difficulty = msg.difficulty;
       hostId = msg.host;
       useMap(msg.map);
+      myKit = msg.players.find((p) => p.id === myId)?.kit ?? myKit;
       renderLobby(msg.host, msg.players);
       renderDifficulty();
       renderMaps();
+      renderShop();
+      gunsKey = '';
       setPhase(msg.phase);
       break;
     case 'me':
@@ -883,12 +903,13 @@ function handleEvent(e: GameEventMsg): void {
   const now = performance.now();
   switch (e.kind) {
     case 'shot': {
-      renderer.addShot(e.x1!, e.y1!, e.x2!, e.y2!, now);
+      const shotGun = e.player !== undefined ? buffer?.latestPlayer(e.player)?.g : undefined;
+      renderer.addShot(e.x1!, e.y1!, e.x2!, e.y2!, now, shotGun === 'E_FLAMER');
       if (e.player !== undefined) renderer.addRecoil(e.player, now);
       if (e.zombie !== undefined) renderer.markHit(e.zombie, now);
       // 사격음: 쏜 사람이 지금 든 총(최신 스냅숏)으로. 내 총은 그대로, 남의 총은 작게. 맞았으면 맞는 소리도
       const gun = e.player !== undefined ? buffer?.latestPlayer(e.player)?.g : undefined;
-      gunshot(gun ?? 'PISTOL', hearDist(e.x1, e.y1), { mine: e.player !== undefined && e.player === myId, shooter: e.player });
+      gunshot(gunLook(gun ?? 'PISTOL'), hearDist(e.x1, e.y1), { mine: e.player !== undefined && e.player === myId, shooter: e.player });
       if (e.zombie !== undefined) zombieHit(zombieDist(e.zombie, e.x2, e.y2));
       break;
     }
@@ -961,6 +982,25 @@ function handleEvent(e: GameEventMsg): void {
       break;
     case 'wave':
       pushFeed(`웨이브 ${e.wave} — 좀비 ${e.count}마리`, 'wave');
+      break;
+    case 'released':
+      showCenter(`좀비 ${e.count}마리가 풀려났습니다 — 달리세요!`, 3000);
+      break;
+    case 'gate': {
+      const sec = Math.round(e.sec ?? 0);
+      if (e.type === 'ladder') break; // 상자 알림과 같이 온다
+      if (e.type === 'break') showCenter(`상자가 ${sec}초 뒤에 부서집니다 — 사다리는 한참 뒤에 내려옵니다`, 3500);
+      else if (e.type === 'shut') showCenter(`셔터가 내려왔습니다 — ${sec}초 동안 좀비가 못 넘어옵니다. 지금 벌리세요!`, 3500);
+      else if (e.type === 'collapse') showCenter(`다리가 ${sec}초 뒤에 무너집니다 — 건너가세요!`, 3500);
+      else showCenter(`철문이 ${sec}초 뒤에 열립니다 — 좀비를 막으며 버티세요!`, 4000);
+      break;
+    }
+    case 'gateOpen':
+      if (e.type === 'shut') pushFeed('셔터가 다시 열렸습니다', 'wave');
+      else if (e.type === 'break') pushFeed('상자 계단이 부서졌습니다', 'wave');
+      else if (e.type === 'ladder') pushFeed('사다리가 내려왔습니다 — 좀비가 올라옵니다', 'wave');
+      else if (e.type === 'collapse') showCenter('다리가 무너졌습니다 — 좀비는 먼 길로 돌아와야 합니다', 3000);
+      else showCenter('철문이 열렸습니다 — 달리세요!', 2500);
       break;
     case 'exitOpened':
       showCenter('셔터가 열렸습니다! 초록 EXIT 화살표를 따라 탈출하세요 — 좀비가 점점 늘어납니다', 5000);
@@ -1111,8 +1151,14 @@ function renderDifficulty(): void {
 /** 맵 버튼. 방장만 바꿀 수 있다. */
 function renderMaps(): void {
   const iAmHost = hostId === myId;
-  els.mapSelect.replaceChildren(
-    ...maps.map((m) => {
+  // 생존맵과 탈출맵을 두 묶음으로 나눠 보여 준다(탈출맵을 고르면 그 방은 좀비탈출 모드로 돈다)
+  const groupHead = (text: string) => {
+    const h = document.createElement('div');
+    h.className = 'map-group';
+    h.textContent = text;
+    return h;
+  };
+  const card = (m: MapView) => {
       // 맵 카드: 작은 지도 + 이름·크기. 방장만 누를 수 있다.
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1124,13 +1170,21 @@ function renderMaps(): void {
       const size = document.createElement('span');
       size.className = 'map-size';
       size.textContent = `${m.w}×${m.h}`;
-      btn.append(miniMap(m.rows, m.w, m.h, 4, m.levels), name, size);
+      btn.append(mapPicture(m, 4), name, size);
       btn.addEventListener('click', () => connection?.selectMap(m.id));
       return btn;
-    }),
+  };
+  const survival = maps.filter((m) => m.mode !== 'escape');
+  const escape = maps.filter((m) => m.mode === 'escape');
+  els.mapSelect.replaceChildren(
+    groupHead('생존맵'),
+    ...survival.map(card),
+    ...(escape.length ? [groupHead('탈출맵'), ...escape.map(card)] : []),
   );
   const current = maps.find((m) => m.id === currentMapId);
-  els.mapDesc.textContent = current ? `셔터가 열릴 때(${formatTime(rules?.exitOpenAt ?? 150)}) 탈출구 후보 ${current.exits.length}곳 중 한 곳이 공개됩니다.` : '';
+  els.mapDesc.textContent = current?.mode === 'escape'
+    ? '좀비탈출 모드: 끝의 탈출구까지 달립니다. 좀비는 러너뿐이고 죽지 않습니다(쏘면 밀려나고 멈칫합니다). 철문 앞 발판을 밟으면 문이 열릴 때까지 버텨야 합니다(문 앞 2층 단은 한 줄 계단으로만 오를 수 있어 버티기 좋습니다). 막힌 구간의 가운데 틈은 지름길입니다. 세 번 맞으면 쓰러집니다.'
+    : current ? `셔터가 열릴 때(${formatTime(rules?.exitOpenAt ?? 150)}) 탈출구 후보 ${current.exits.length}곳 중 한 곳이 공개됩니다.` : '';
 }
 
 function renderCredits(): void {
@@ -1143,13 +1197,83 @@ function renderCredits(): void {
 
 /** 숫자 키: 가진 총이면 바꿔 들고, 없으면 크레딧으로 산다(판단은 서버가 한다). */
 input.onGunKey = (index) => {
-  const gun = GUN_ORDER[index];
+  const gun = escapeMode() ? ESCAPE_GUNS[index] : GUN_ORDER[index];
   if (gun) connection?.selectGun(gun);
 };
+
+
+/** 유도 화살표에 붙는 장치 이름 */
+const GATE_LABELS: Record<string, string> = { hold: '철문', shut: '셔터', collapse: '다리', break: '상자 계단' };
+
+/** 탈출맵의 대표 이미지(public/assets/art/maps). 없으면 작은 지도로 대신한다 */
+function mapPicture(m: { id: string; mode?: string; rows: string[]; w: number; h: number; levels?: string[] | null }, px: number): HTMLElement {
+  if (m.mode !== 'escape') return miniMap(m.rows, m.w, m.h, px, m.levels);
+  const img = document.createElement('img');
+  img.className = 'map-poster';
+  img.alt = '';
+  img.src = `/assets/art/maps/${m.id}.jpg`;
+  img.addEventListener('error', () => img.replaceWith(miniMap(m.rows, m.w, m.h, px, m.levels)), { once: true });
+  return img;
+}
+
+/** 지금 고른 맵이 좀비탈출 모드인가(docs/escape-spec.md). 그 모드에서는 총을 사지 않고 하나를 고른다 */
+function escapeMode(): boolean {
+  return maps.find((m) => m.id === currentMapId)?.mode === 'escape';
+}
+
+/** 좀비탈출의 총 설명(한 줄) */
+const KIT_NOTES: Record<string, string> = {
+  E_MARSHAL: '저격총 · 가장 빠른 발, 느린 연사, 한 발에 한 마리를 크게 밀어낸다',
+  E_SMG: '이동도 연사도 보통',
+  E_PISTOL: '빠른 발과 좋은 연사, 탄이 적다',
+  E_MINIGUN: '느린 발, 엄청난 연사와 탄 — 뒤를 막는 역할',
+  E_FLAMER: '짧은 불줄기가 세 마리까지 멈춰 세운다, 거의 밀어내지 못한다',
+};
+const SHOP_HELP = els.shopHelp.textContent ?? '';
+
+/** 좀비탈출 대기실: 총 다섯 가운데 하나를 고른다(카운트다운이 끝나기 전까지 1~5 키로도 바꾼다) */
+function renderKits(): void {
+  if (!rules) return;
+  els.lobbyGuns.replaceChildren(
+    ...ESCAPE_GUNS.map((id, i) => {
+      const g = rules!.guns.find((x) => x.id === id);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `shop-item${myKit === id ? ' owned' : ''}`;
+      const icon = document.createElement('canvas');
+      icon.width = 88;
+      icon.height = 88;
+      const itemIndex = rules!.items.findIndex((it) => it.id === gunLook(id));
+      if (itemIndex >= 0) renderer.drawItemIcon(icon, itemIndex);
+      const text = document.createElement('span');
+      const label = document.createElement('span');
+      label.className = 'shop-name';
+      label.textContent = `${i + 1}. ${g?.label ?? id}${myKit === id ? ' ✓' : ''}`;
+      const note = document.createElement('span');
+      note.className = 'price';
+      const speed = Math.round((g?.speed ?? 1) * 100);
+      const ammo = g ? g.magazine + Math.max(0, g.reserve) : 0;
+      note.textContent = `${KIT_NOTES[id]} (이동 ${speed}% · 탄 ${ammo}발)`;
+      text.append(label, note);
+      btn.append(icon, text);
+      btn.addEventListener('click', () => connection?.selectGun(id));
+      return btn;
+    }),
+  );
+}
 
 /** 대기실 상점: 권총 말고 세 총. 산 총은 다음 판 시작 때 들고 들어간다. */
 function renderShop(): void {
   if (!rules) return;
+  const escape = escapeMode();
+  els.shopTitle.textContent = escape ? '들고 갈 총 고르기' : '총 상점';
+  els.shopHelp.textContent = escape
+    ? '좀비탈출 모드에서는 총을 사지 않고 하나를 골라 들고 갑니다(무료). 탄은 줍지 못하니 아껴 쓰세요. 시작 카운트다운이 끝나기 전까지 1~5 키로도 바꿀 수 있습니다.'
+    : SHOP_HELP;
+  if (escape) {
+    renderKits();
+    return;
+  }
   els.lobbyGuns.replaceChildren(
     ...rules.guns
       .filter((g) => g.price > 0)
@@ -1187,7 +1311,8 @@ function renderShop(): void {
 let gunsKey = '';
 function renderGuns(owned: number, current: GunId | null, walls: number): void {
   if (!rules) return;
-  const key = `${owned}:${current}:${me.credits}:${walls}`;
+  const escape = escapeMode();
+  const key = `${owned}:${current}:${me.credits}:${walls}:${escape}`;
   if (key === gunsKey) return;
   gunsKey = key;
   const wallSlot = document.createElement('button');
@@ -1204,22 +1329,23 @@ function renderGuns(owned: number, current: GunId | null, walls: number): void {
   wallSlot.append(wallKey, wallLabel, wallState);
   els.gameGuns.replaceChildren(
     ...rules.guns.map((g, i) => {
+      if (g.price < 0 !== escape) return null; // 좀비탈출의 총은 그 모드에서만 보인다
       const has = ((owned >> i) & 1) === 1;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `gun${has ? ' owned' : ''}${!has && me.credits < g.price ? ' locked' : ''}${current === g.id ? ' selected' : ''}`;
       const keyEl = document.createElement('span');
       keyEl.className = 'key';
-      keyEl.textContent = `${i + 1}`;
+      keyEl.textContent = `${escape ? ESCAPE_GUNS.indexOf(g.id as (typeof ESCAPE_GUNS)[number]) + 1 : i + 1}`;
       const label = document.createElement('span');
       label.textContent = g.label;
       const state = document.createElement('span');
       state.className = 'price';
-      state.textContent = has ? (current === g.id ? '사용 중' : '보유') : `${g.price} 크레딧`;
+      state.textContent = has ? (current === g.id ? '사용 중' : '보유') : escape ? '' : `${g.price} 크레딧`;
       btn.append(keyEl, label, state);
       return btn;
-    }),
-    wallSlot,
+    }).filter((b): b is HTMLButtonElement => b !== null),
+    ...(escape ? [] : [wallSlot]),
   );
 }
 
@@ -1258,6 +1384,10 @@ function onSnapForPrediction(snap: Snap): void {
     else if (!p.rl) reloadStarted.delete(p.id);
   }
   wallGrid?.setBarricades(snap.b ?? []);
+  // 좀비탈출: 유도 화살표는 아직 안 밟은 다음 장치(여닫이 문은 발판이 없어 건너뛴다)를 가리키고, 다 밟았으면 탈출구로 돌아간다
+  const gateDefs = maps.find((m) => m.id === currentMapId)?.gates;
+  const nextGate = gateDefs && snap.gs ? gateDefs.find((g, i) => snap.gs![i] === 0 && g.kind !== 'cycle' && g.kind !== 'ladder') : undefined;
+  renderer.setGuide(nextGate ? { x: nextGate.tx + nextGate.tw / 2, y: nextGate.ty + nextGate.th / 2, label: GATE_LABELS[nextGate.kind ?? 'hold'] ?? '장치' } : null);
   if (!predictor) return;
   const controllable =
     !!serverMe && (serverMe.s === 'A' || serverMe.s === 'D') && (snap.phase === 'COUNTDOWN' || snap.phase === 'PLAYING');
@@ -1281,7 +1411,9 @@ function inputTick(): void {
   const jump = snapPhase === 'PLAYING' && input.jumping();
   const seq = connection.input(mx, my, currentAim, input.firing(), lastViewTime, currentAimDist, jump);
   // 카운트다운 중에는 서버가 움직이지 않으므로 예측도 제자리. 총과 상관없이 속도는 같다.
-  const step = snapPhase === 'PLAYING' ? rules.playerSpeed / rules.tickRate : 0;
+  // 좀비탈출의 총은 이동 속도가 다르다(서버 World.moveHumans와 같은 배수)
+  const gunSpeed = rules.guns.find((g) => g.id === serverMe!.g)?.speed ?? 1;
+  const step = snapPhase === 'PLAYING' ? (rules.playerSpeed * gunSpeed) / rules.tickRate : 0;
   predictor.apply(seq, mx, my, step, jump);
 }
 
@@ -1387,10 +1519,21 @@ function frame(now: number): void {
   els.countdown.textContent = view.time < 0 ? String(Math.ceil(-view.time)) : '';
   // 셔터가 열리기 전에는 셔터까지 남은 시간, 열린 뒤에는 라운드 끝까지 남은 시간(docs/stage-spec.md 1장)
   const t = Math.max(0, view.time);
-  els.hudTime.textContent = view.exit
-    ? `탈출 ${formatTime(rules.roundSeconds - t)}`
+  const escapeNow = escapeMode();
+  const roundSeconds = maps.find((m) => m.id === currentMapId)?.round ?? rules.roundSeconds;
+  els.hudTime.textContent = escapeNow
+    ? `남은 시간 ${formatTime(roundSeconds - t)}`
+    : view.exit
+    ? `탈출 ${formatTime(roundSeconds - t)}`
     : `셔터 ${formatTime((rules.exitOpenAt ?? 150) - t)}`;
-  els.hudWave.textContent = view.wave > 0 ? `웨이브 ${view.wave} · 좀비 ${view.zombies.length}` : '';
+  // 좀비탈출: 버티는 중인 철문이 있으면 남은 초(바리케이드 목록의 체력 200 + n)
+  let gateLeft = 0;
+  for (let i = 2; i < view.barricades.length; i += 3) {
+    if (view.barricades[i] < 300) gateLeft = Math.max(gateLeft, view.barricades[i] - 200);
+  }
+  els.hudWave.textContent = escapeNow
+    ? `${gateLeft > 0 ? `철문 ${gateLeft}초 · ` : ''}좀비 ${view.zombies.length}`
+    : view.wave > 0 ? `웨이브 ${view.wave} · 좀비 ${view.zombies.length}` : '';
   // 체력·탄약은 보간을 기다리지 않고 가장 최근 스냅숏 값을 바로 보여 준다.
   const meNow = serverMe ?? mineAny;
   renderHp(meNow ? meNow.hp : null, rules.playerHp || 100);

@@ -17,10 +17,20 @@ public final class MapLoader {
 
 	/**
 	 * JSON 파일 형식.
-	 * levels(선택): 칸마다의 층. rows와 같은 크기의 문자열들이고 '0' = 1층(땅), '1' = 2층, '2' = 3층, 's' = 계단, 'b' = 낮은 상자, 'f' = 울타리, 'd' = 문, 'B' = 큰 상자, 'l' = 사다리, 'u' = 2층 건물의 1층 안, 'w' = 3층 높이 건물의 1층 안. 없으면 모두 1층.
+	 * levels(선택): 칸마다의 층. rows와 같은 크기의 문자열들이고 '0' = 1층(땅), '1' = 2층, '2' = 3층, 's' = 계단, 'b' = 낮은 상자, 'f' = 울타리, 'd' = 문, 'B' = 큰 상자, 'l' = 사다리, 'u' = 2층 건물의 1층 안, 'w' = 3층 높이 건물의 1층 안, 'c' = 2단 상자. 없으면 모두 1층.
 	 * 벽 칸의 값은 무시한다.
 	 */
-	record MapFile(String id, String name, String description, int w, int h, List<String> rows, List<String> levels) {
+	record MapFile(String id, String name, String description, int w, int h, List<String> rows, List<String> levels,
+			String mode, List<GameMap.Gate> gates, Integer roundSeconds) {
+
+		MapFile(String id, String name, String description, int w, int h, List<String> rows, List<String> levels,
+				String mode, List<GameMap.Gate> gates) {
+			this(id, name, description, w, h, rows, levels, mode, gates, null);
+		}
+
+		MapFile(String id, String name, String description, int w, int h, List<String> rows, List<String> levels) {
+			this(id, name, description, w, h, rows, levels, null, null, null);
+		}
 
 		/** 설명·층 없이 만드는 테스트용 */
 		MapFile(String id, String name, int w, int h, List<String> rows) {
@@ -87,8 +97,33 @@ public final class MapLoader {
 		byte[] levels = parseLevels(f, walls);
 
 		List<GameMap.ExitZone> zones = exitZones(exits, w, h);
+		String mode = f.mode() == null ? GameMap.MODE_STAGE : f.mode();
+		if (!mode.equals(GameMap.MODE_STAGE) && !mode.equals(GameMap.MODE_ESCAPE)) {
+			throw new InvalidMapException("unknown mode " + mode);
+		}
+		List<GameMap.Gate> gates = f.gates() == null ? List.of() : f.gates();
+		for (GameMap.Gate g : gates) {
+			// 철문 칸은 1층 빈 바닥이어야 하고(닫힌 동안만 막힌다), 발판은 맵 안이어야 한다
+			if (g.w() < 1 || g.h() < 1 || g.tw() < 1 || g.th() < 1 || g.hold() < 0 || g.tx() < 0 || g.ty() < 0
+					|| g.tx() + g.tw() > w || g.ty() + g.th() > h) {
+				throw new InvalidMapException("bad gate " + g);
+			}
+			if (!g.known()) {
+				throw new InvalidMapException("unknown gate kind " + g.kind());
+			}
+			for (int y = g.y(); y < g.y() + g.h(); y++) {
+				for (int x = g.x(); x < g.x() + g.w(); x++) {
+					if (x < 0 || y < 0 || x >= w || y >= h || f.rows().get(y).charAt(x) != '.'
+							|| (levels == null ? 0 : levels[y * w + x]) != (GameMap.Gate.LADDER.equals(g.kind())
+									? GameMap.LEVEL_LADDER : GameMap.LEVEL_GROUND)) {
+						throw new InvalidMapException("gate tile must be ground floor (ladder for a ladder gate) at " + x + "," + y);
+					}
+				}
+			}
+		}
 		GameMap map = new GameMap(f.id(), f.name(), f.description() == null ? "" : f.description(), w, h, f.rows(),
-				walls, humans, zombies, exits, zones, levels);
+				walls, humans, zombies, exits, zones, levels, mode, gates,
+				f.roundSeconds() == null ? Rules.ROUND_SECONDS : Math.max(30, Math.min(900, f.roundSeconds())));
 		// 판마다 어느 후보가 열릴지 모르므로, 모든 시작 지점에서 모든 후보에 갈 수 있어야 한다(높이는 GameMap.canMove 규칙: 0.9까지 오르고, 내려가는 것은 자유).
 		for (GameMap.Tile s : humans) {
 			for (GameMap.ExitZone zone : zones) {

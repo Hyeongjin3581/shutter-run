@@ -4,7 +4,7 @@
  *
  * levels의 글자: '0' = 1층(높이 0), '1' = 2층(1.6), '2' = 3층(3.2), 's' = 계단(낮은 끝에서 높은 끝으로 기운 경사면),
  * 'b' = 낮은 상자(0.8), 'f' = 울타리(0.8), 'd' = 문(1.6), 'B' = 큰 상자(2.4), 'l' = 사다리(맞닿은 칸 가운데 가장 낮은 바닥),
- * 'u' = 2층 건물의 1층 안(바닥 0, 위에 지붕 1.6), 'w' = 3층 높이 건물의 1층 안(바닥 0, 지붕 3.2).
+ * 'u' = 2층 건물의 1층 안(바닥 0, 위에 지붕 1.6), 'w' = 3층 높이 건물의 1층 안(바닥 0, 지붕 3.2), 'c' = 2단 상자(1.6).
  * 벽 칸의 값은 무시한다. levels가 없으면 전부 1층.
  */
 
@@ -29,10 +29,12 @@ export const KIND_LADDER = 9;
 /** 건물 안: 바닥은 1층이고 그 위에 2층(1.6)·3층(3.2) 바닥이 지붕처럼 한 겹 더 있다 */
 export const KIND_UNDER2 = 10;
 export const KIND_UNDER3 = 11;
+/** 2단 상자(높이 1.6) */
+export const KIND_BOX2 = 12;
 /** levels 줄의 글자(위치 + 1 = 칸 종류). 서버 GameMap.LEVEL_CHARS */
-export const LEVEL_CHARS = '01sbfdB2luw';
+export const LEVEL_CHARS = '01sbfdB2luwc';
 /** 평평한 칸의 바닥 높이(칸 종류로 찾는다. 계단·사다리는 따로 계산) */
-const FLAT_H = [0, 0, UPPER_H, 0, BOX_H, BOX_H, DOOR_H, BIGBOX_H, THIRD_H, 0, 0, 0];
+const FLAT_H = [0, 0, UPPER_H, 0, BOX_H, BOX_H, DOOR_H, BIGBOX_H, THIRD_H, 0, 0, 0, DOOR_H];
 
 export interface HeightSource {
   w: number;
@@ -98,7 +100,7 @@ export class Heights {
             const ny = y + DY[k];
             const nk = nx >= 0 && nx < w && ny >= 0 && ny < h ? kind[ny * w + nx] : KIND_WALL;
             // 건물 안의 바닥도 1층으로 센다
-            if (nk === target || (target === KIND_GROUND && nk >= KIND_UNDER2)) {
+            if (nk === target || (target === KIND_GROUND && (nk === KIND_UNDER2 || nk === KIND_UNDER3))) {
               d[y * w + x] = 1;
               queue.push(y * w + x);
               break;

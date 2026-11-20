@@ -43,7 +43,7 @@ public class CodexController {
 	 */
 	@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
 	public record MapEntry(String id, String name, String description, int w, int h, List<String> rows,
-			int zombieSpawns, List<int[]> exits, List<String> levels) {
+			int zombieSpawns, List<int[]> exits, List<String> levels, String mode) {
 	}
 
 	/** price: 크레딧 가격, drop: 일반 좀비 한 마리가 이 총을 떨어뜨릴 확률(권총은 둘 다 0 = 기본 지급) */
@@ -64,9 +64,9 @@ public class CodexController {
 				.map(m -> new MapEntry(m.id(), m.name(), m.description(), m.width(), m.height(), m.rows(),
 						m.zombieSpawns().size(),
 						m.exitZones().stream().map(z -> new int[] { z.x(), z.y(), z.w(), z.h() }).toList(),
-						m.levels()))
+						m.levels(), m.isEscape() ? m.mode() : null))
 				.toList();
-		List<GunEntry> guns = Arrays.stream(Gun.values())
+		List<GunEntry> guns = Arrays.stream(Gun.values()).filter(g -> !g.escape())
 				.map(g -> {
 					ItemType item = ItemType.of(g);
 					return new GunEntry(g.name(), g.label(), g.price(), g.damage(), g.interval(), g.range(),
