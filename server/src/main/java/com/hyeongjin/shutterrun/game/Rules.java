@@ -13,14 +13,9 @@ public final class Rules {
 	/** 그냥 걸어 오르는 턱 높이 */
 	public static final double STEP_UP = 0.35;
 	/** 이보다 낮은 곳으로는 걸어서 못 내려간다(난간). 뛰어오른 상태면 넘어간다. */
-	public static final double LEDGE_DROP = 1.2;
+	public static final double LEDGE_DROP = 1.2; // 예전 난간 규칙의 값. 지금은 화면 그림(가장자리 표시)에서만 뜻이 남아 있다
 	/** 이 안쪽 내리막은 바닥에 붙어서 내려간다(계단). 더 낮아지면 떨어지기 시작한다. */
 	public static final double STICK_DOWN = 0.4;
-	/**
-	 * 몸이 이미 이만큼보다 깊이 걸쳐 있는 칸은 난간으로 막지 않는다. 0 = 조금이라도 걸쳐 있으면 막지 않는다
-	 * (조금 걸친 칸을 막으면 겹친 것을 푸느라 몸이 반대쪽으로 튕겨 같은 자리를 맴돈다).
-	 */
-	public static final double LEDGE_OVERLAP = 0.0;
 	public static final double GRAVITY = 22;
 	/** 점프 처음 속도. 정점 높이 약 0.96: 낮은 상자(0.8)에 오르고, 상자에서 2층(1.6)으로 오른다. 땅에서 2층으로 바로는 못 간다. */
 	public static final double JUMP_V = 6.5;
@@ -40,7 +35,7 @@ public final class Rules {
 	/** 좀비에게 맞은 뒤 이 시간 동안은 좀비에게 다시 맞지 않는다. 없으면 좀비와 겹친 채로 순식간에 쓰러진다. */
 	public static final double HURT_INVULNERABLE_SECONDS = 1.0;
 	/** 좀비 폭탄(스피터): 피해, 맞은 방향으로 밀리는 거리(타일), 연달아 맞지 않는 시간 */
-	public static final int BOMB_DAMAGE = 5;
+	public static final int BOMB_DAMAGE = 20;
 	public static final double BOMB_PUSH = 0.8;
 	public static final double BOMB_HIT_COOLDOWN = 0.3;
 	/** 산성액(부머가 쓰러진 자리): 반지름, 남는 시간, 피해(들어선 순간 + 이 간격마다) */

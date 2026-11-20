@@ -43,6 +43,8 @@ public final class World {
 	/** 좀비 자동 점프: 흐름장 방향으로 이만큼 앞의 바닥을 보고, 이 높이까지의 턱이면 뛰어오른다. */
 	private static final double JUMP_LOOKAHEAD = 0.6;
 	private static final double JUMP_REACH = 0.95;
+	/** 받치고 있는 칸을 찾을 때 발 높이와 바닥 높이를 같다고 보는 오차 */
+	private static final double SUPPORT_EPS = 0.05;
 	/** 좀비끼리 서로 미는 것은 발 높이 차가 이보다 작을 때만 */
 	private static final double SEPARATION_HEIGHT = 1.0;
 	/** 이 틱 수보다 오래 막혀 있으면(0.3초) 번호가 큰 좀비에게 밀리지 않는다 */
@@ -743,34 +745,17 @@ public final class World {
 		private double x;
 		private double y;
 		private double z;
-		private boolean grounded;
-		/** 지금 사다리 칸에 있는가(사다리에서는 난간 규칙을 쓰지 않는다) */
-		private boolean onLadder;
 		/** 지붕 아래(건물 안)에 있는가, 뛰어오르는 중인가 */
 		private boolean under;
 		private boolean rising;
-		private double radius;
 
 		MoverSolid of(Body b) {
 			x = b.x;
 			y = b.y;
 			z = b.z;
-			grounded = b.grounded;
-			onLadder = map.isLadder((int) Math.floor(x), (int) Math.floor(y));
 			under = map.isUnder(x, y, z);
 			rising = !b.grounded && b.vz > 0;
-			radius = b instanceof Zombie ? Rules.ZOMBIE_RADIUS : Rules.PLAYER_RADIUS;
 			return this;
-		}
-
-		/**
-		 * 몸이 이미 그 칸에 LEDGE_OVERLAP보다 깊이 걸쳐 있는가(가장자리에 반쯤 걸쳐 착지한 경우).
-		 * 그런 칸은 난간으로 막지 않는다 — 막으면 겹친 것을 푸느라 몸이 엉뚱한 쪽으로 밀려난다.
-		 */
-		private boolean overlapsDeep(int tx, int ty) {
-			double ox = Math.min(x + radius, tx + 1) - Math.max(x - radius, tx);
-			double oy = Math.min(y + radius, ty + 1) - Math.max(y - radius, ty);
-			return ox > Rules.LEDGE_OVERLAP && oy > Rules.LEDGE_OVERLAP;
 		}
 
 		@Override
@@ -782,8 +767,7 @@ public final class World {
 				return false;
 			}
 			double fh = tileFloorFor(tx, ty, x, y, z, under, rising);
-			return fh > z + Rules.STEP_UP || (grounded && !onLadder && fh < z - Rules.LEDGE_DROP
-					&& !map.isLadder(tx, ty) && !overlapsDeep(tx, ty));
+			return fh > z + Rules.STEP_UP; // 낮은 쪽은 막지 않는다(난간 없음: 가장자리에서 걸어 나가면 떨어진다)
 		}
 	}
 
@@ -805,6 +789,46 @@ public final class World {
 			return Double.POSITIVE_INFINITY;
 		}
 		return base;
+	}
+
+	/**
+	 * 몸을 실제로 받치고 있는 칸(길찾기용). 보통은 중심이 놓인 칸이지만, 가장자리에 걸터 서서 중심은 낮은 칸 위에 있고
+	 * 모서리만 높은 칸에 걸쳐 있으면 그 높은 칸을 돌려준다 — 그래야 좀비가 "아래 칸"이 아니라 그 사람이 서 있는 층으로 찾아온다.
+	 * 지붕이 있는 맵에서는 지붕 위이면 위 겹(타일 수 + 칸)으로 돌려준다. 공중에 있으면 중심 칸이다.
+	 */
+	int supportNode(Body b, double r) {
+		int w = map.width();
+		int cx = (int) Math.floor(b.x);
+		int cy = (int) Math.floor(b.y);
+		int tiles = w * map.height();
+		int center = cy * w + cx;
+		if (!map.hasLevels()) {
+			return center;
+		}
+		double roofC = map.roofAt(cx, cy);
+		if (roofC > 0 && !map.isUnder(b.x, b.y, b.z)) {
+			return tiles + center;
+		}
+		if (!b.grounded || Math.abs(map.floorAt(b.x, b.y) - b.z) <= Rules.STEP_UP) {
+			return center;
+		}
+		for (int k = 1; k < 5; k++) {
+			double sx = (k == 1 || k == 4) ? b.x - r : b.x + r;
+			double sy = (k == 1 || k == 2) ? b.y - r : b.y + r;
+			int tx = (int) Math.floor(sx);
+			int ty = (int) Math.floor(sy);
+			if (map.isWall(tx, ty)) {
+				continue;
+			}
+			double roof = map.roofAt(tx, ty);
+			if (roof > 0 && Math.abs(roof - b.z) <= SUPPORT_EPS) {
+				return tiles + ty * w + tx;
+			}
+			if (Math.abs(map.floorAt(sx, sy) - b.z) <= SUPPORT_EPS) {
+				return ty * w + tx;
+			}
+		}
+		return center;
 	}
 
 	/** 땅에 서 있으면 뛰어오른다(공중에서는 다시 뛰지 못한다). */
@@ -1418,7 +1442,7 @@ public final class World {
 		if (roof > 0 && z.pathUpper && !map.isUnder(z.x, z.y, z.z)) {
 			fh = roof; // 길찾기가 지붕 위로 가라고 했으면 지붕을 본다
 		}
-		if ((fh > z.z + Rules.STEP_UP && fh <= z.z + JUMP_REACH) || fh < z.z - Rules.LEDGE_DROP) {
+		if (fh > z.z + Rules.STEP_UP && fh <= z.z + JUMP_REACH) {
 			startJump(z);
 		}
 	}

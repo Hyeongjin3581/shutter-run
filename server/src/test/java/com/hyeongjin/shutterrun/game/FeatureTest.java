@@ -470,7 +470,7 @@ class FeatureTest {
 	}
 
 	@Test
-	void 스피터는_멈춰서_좀비_폭탄을_쏘고_맞으면_체력_5가_닳는다() {
+	void 스피터는_멈춰서_좀비_폭탄을_쏘고_맞으면_체력_20이_닳는다() {
 		World w = new World(ROOM, new Random(1));
 		Human h = w.spawn(1); // (1.5, 4.5)
 		Zombie s = w.placeZombie(6.5, 4.5, 2.0, ZombieType.SPITTER); // 5타일 앞
@@ -484,7 +484,7 @@ class FeatureTest {
 			events.addAll(w.drainEvents());
 		}
 		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP - Rules.BOMB_DAMAGE);
-		assertThat(Rules.BOMB_DAMAGE).isEqualTo(5);
+		assertThat(Rules.BOMB_DAMAGE).isEqualTo(20);
 		assertThat(w.spits()).isEmpty();
 		assertThat(events).anyMatch(e -> e.kind().equals("bomb") && e.player() == 1 && e.zombie() == s.id());
 		assertThat(events).contains(GameEvent.hurt(1, Rules.PLAYER_HP - Rules.BOMB_DAMAGE));

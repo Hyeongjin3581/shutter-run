@@ -182,29 +182,28 @@ describe('높이·점프(규칙서 3장, 서버와 같은 계산 순서)', () =>
     expect(p.grounded).toBe(true);
   });
 
-  it('2층 가장자리는 걸어서는 못 나간다(난간)', () => {
+  it('2층 가장자리에는 난간이 없어서 걸어 나가면 떨어진다', () => {
     const g = heightGrid();
     const p = standing(g, 6.5, 2.5);
     let seq = 0;
-    for (let i = 0; i < 10; i++) p.apply(++seq, 0, 1, STEP); // 아래 1층 쪽으로
-    expect(p.y).toBeCloseTo(3 - R, 5);
+    for (let i = 0; i < 3; i++) p.apply(++seq, 0, 1, STEP); // 아래 1층 쪽으로: 몸이 걸쳐 있는 동안은 2층
     expect(p.z).toBe(1.6);
-    for (let i = 0; i < 4; i++) p.apply(++seq, 1, 1, STEP); // 난간을 따라 미끄러진다(축 분리)
-    expect(p.x).toBeGreaterThan(6.9);
-    expect(p.y).toBeCloseTo(3 - R, 5);
+    expect(p.grounded).toBe(true);
+    for (let i = 0; i < 20; i++) p.apply(++seq, 0, 1, STEP);
+    expect(p.y).toBeGreaterThan(3 + R);
+    expect(p.z).toBe(0);
+    expect(p.grounded).toBe(true);
   });
 
-  it('뛰면 난간을 넘어 1층으로 떨어진다', () => {
+  it('가장자리에서 뛰어도 1층으로 떨어진다', () => {
     const g = heightGrid();
-    const p = standing(g, 6.5, 2.5);
+    const p = standing(g, 6.5, 2.6);
     let seq = 0;
-    for (let i = 0; i < 5; i++) p.apply(++seq, 0, 1, STEP);
-    expect(p.y).toBeCloseTo(3 - R, 5);
     p.apply(++seq, 0, 1, STEP, true); // 점프
     expect(p.grounded).toBe(false);
     expect(p.z).toBeGreaterThan(1.6);
     for (let i = 0; i < 25; i++) p.apply(++seq, 0, 1, STEP);
-    expect(p.y).toBeGreaterThan(3 + R); // 난간 너머
+    expect(p.y).toBeGreaterThan(3 + R);
     expect(p.z).toBe(0);
     expect(p.grounded).toBe(true);
   });
@@ -305,12 +304,11 @@ describe('높이·점프(규칙서 3장, 서버와 같은 계산 순서)', () =>
     expect(p.renderPos(1).z).toBeGreaterThan(0);
   });
 
-  it('서버 보정: 2층 난간에 붙은 위치가 반올림으로 겹쳐도 풀고 난간을 따라 움직인다', () => {
+  it('서버 보정: 2층 가장자리에 걸친 위치에서도 그대로 이어서 움직인다', () => {
     const g = heightGrid();
     const p = new Predictor(g, R);
-    p.reset(6.5, 2.65, 1.6, 0, true); // 서버 위치 3 - R - EPS가 2.65로 반올림돼 오면 아래 1층 칸과 닿는다
-    expect(Math.abs(p.y - 2.65)).toBeLessThanOrEqual(0.0100001);
-    expect(p.y).toBeLessThan(2.65);
+    p.reset(6.5, 2.8, 1.6, 0, true); // 몸의 아래쪽이 1층 칸 위에 걸쳐 있다(난간이 없으므로 막힌 곳이 아니다)
+    expect(p.y).toBe(2.8);
     p.apply(1, 1, 0, STEP);
     expect(p.x).toBeCloseTo(6.7, 10);
     expect(p.z).toBe(1.6);
@@ -393,13 +391,12 @@ describe('3층·구조물·사다리(서버와 같은 규칙)', () => {
     expect(p.y).toBeGreaterThanOrEqual(2 + R - 1e-3);
   });
 
-  it('3층에서 뛰어내리면 1층까지 떨어진다', () => {
+  it('3층에서 걸어 나가면 1층까지 떨어진다', () => {
     const g = towerGrid();
     const p = standing(g, 6.5, 1.5);
     let seq = 0;
-    for (let i = 0; i < 10; i++) p.apply(++seq, 0, 1, STEP);
-    expect(p.y).toBeCloseTo(2 - R, 3); // 난간
-    for (let i = 0; i < 31; i++) p.apply(++seq, 0, 1, STEP, i === 0);
+    for (let i = 0; i < 30; i++) p.apply(++seq, 0, 1, STEP);
+    expect(p.y).toBeGreaterThan(2);
     expect(p.z).toBe(0);
     expect(p.grounded).toBe(true);
   });
@@ -482,15 +479,14 @@ describe('건물 안과 지붕(서버와 같은 규칙)', () => {
     expect(q.x).toBeGreaterThan(4.3);
   });
 
-  it('지붕 가장자리는 난간이고 뛰어넘으면 땅으로 떨어진다', () => {
+  it('지붕 가장자리에서 걸어 나가면 땅으로 떨어진다', () => {
     const g = houseGrid();
     const p = new Predictor(g, R);
     p.reset(5.5, 2.5, 1.6);
     let seq = 0;
-    for (let i = 0; i < 10; i++) p.apply(++seq, 0, -1, STEP);
-    expect(p.y).toBeCloseTo(2 + R, 3);
+    for (let i = 0; i < 3; i++) p.apply(++seq, 0, -1, STEP);
     expect(p.z).toBe(1.6);
-    for (let i = 0; i < 26; i++) p.apply(++seq, 0, -1, STEP, i === 0);
+    for (let i = 0; i < 25; i++) p.apply(++seq, 0, -1, STEP);
     expect(p.y).toBeLessThan(2);
     expect(p.z).toBe(0);
   });

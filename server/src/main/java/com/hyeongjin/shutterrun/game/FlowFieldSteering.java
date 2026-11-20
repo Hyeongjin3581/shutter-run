@@ -49,9 +49,9 @@ public final class FlowFieldSteering implements ZombieSteering {
 		int i = 0;
 		for (Human h : world.humans()) {
 			if (h.isTargetable()) {
-				int tile = (int) Math.floor(h.y) * w + (int) Math.floor(h.x);
-				// 지붕이 있는 맵: 지붕 위에 서 있으면 위 겹
-				sources[i++] = onRoof(world.map(), h.x, h.y, h.z) ? w * world.map().height() + tile : tile;
+				// 몸을 받치고 있는 칸(가장자리에 걸터 서 있으면 그 높은 칸). 지붕이 있는 맵에서는 겹까지
+				int node = world.supportNode(h, Rules.PLAYER_RADIUS);
+				sources[i++] = world.map().hasRoofs() ? node : node % (w * world.map().height());
 			}
 		}
 		field.update(sources, terrain.version());
@@ -62,9 +62,12 @@ public final class FlowFieldSteering implements ZombieSteering {
 	public void desiredDirection(Zombie z, World world, double[] out) {
 		out[0] = 0;
 		out[1] = 0;
-		int tx = (int) Math.floor(z.x);
-		int ty = (int) Math.floor(z.y);
-		boolean up = onRoof(world.map(), z.x, z.y, z.z);
+		int tiles = world.map().width() * world.map().height();
+		int node = world.supportNode(z, Rules.ZOMBIE_RADIUS);
+		boolean up = node >= tiles;
+		int tile = up ? node - tiles : node;
+		int tx = tile % world.map().width();
+		int ty = tile / world.map().width();
 		z.pathUpper = up;
 		FlowField f = field;
 		int here = f.distAt(tx, ty, up);

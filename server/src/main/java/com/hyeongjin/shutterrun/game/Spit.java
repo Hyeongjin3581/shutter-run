@@ -7,7 +7,7 @@ package com.hyeongjin.shutterrun.game;
 public final class Spit {
 
 	/** 속도(타일/초), 사거리(타일), 맞는 거리(사람 반지름 + 침 반지름) */
-	static final double SPEED = 7.0 * 2 / 3; // 약 4.67(처음 7에서 2/3로 너프)
+	static final double SPEED = 3.75; // 처음 7 → 4.67 → 3.75(보고 피하기 쉽게 더 느리게)
 	static final double RANGE = 9.0;
 	static final double HIT_RADIUS = Rules.PLAYER_RADIUS + 0.2;
 

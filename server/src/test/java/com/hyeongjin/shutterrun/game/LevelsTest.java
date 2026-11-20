@@ -269,26 +269,27 @@ class LevelsTest {
 	}
 
 	@Test
-	void 위층_가장자리는_걸어서는_못_나간다() {
+	void 위층_가장자리에는_난간이_없어서_걸어_나가면_아래로_떨어진다() {
 		World w = world();
 		w.teleport(1, 8.5, 2.5); // 단상 위
 		Human h = w.human(1);
 		assertThat(h.z).isEqualTo(UP);
 
-		walk(w, 10, 1, 0);
-		assertThat(h.x).isCloseTo(10 - R, within(1e-3)); // 동쪽 난간
-		walk(w, 10, 0, 1);
-		assertThat(h.y).isCloseTo(4 - R, within(1e-3)); // 남쪽 난간
+		walk(w, 6, 1, 0); // 몸이 가장자리에 걸쳐 있는 동안은 위층에 서 있다
 		assertThat(h.z).isEqualTo(UP);
 		assertThat(h.grounded).isTrue();
+		walk(w, 20, 1, 0); // 계속 걸으면 몸이 다 벗어나 떨어진다
+		assertThat(h.x).isGreaterThan(10 + R);
+		assertThat(h.z).isZero();
+		assertThat(h.grounded).isTrue();
+		assertThat(h.hp()).isEqualTo(Rules.PLAYER_HP); // 낙하 피해는 없다
 	}
 
 	@Test
-	void 위층_가장자리에서_뛰면_난간을_넘어_아래로_떨어진다() {
+	void 위층_가장자리에서_뛰어도_아래로_떨어진다() {
 		World w = world();
-		w.teleport(1, 8.5, 2.5);
+		w.teleport(1, 9.4, 2.5);
 		Human h = w.human(1);
-		walk(w, 10, 1, 0); // 난간까지 걸어가서
 		assertThat(h.z).isEqualTo(UP);
 
 		walk(w, 1, 1, 0, true); // 뛴다
@@ -349,11 +350,11 @@ class LevelsTest {
 		assertThat(h.z).isEqualTo(BOX_H);
 
 		walk(w, 1, 1, 0, true);
-		walk(w, 14, 1, 0);
+		walk(w, 8, 1, 0);
 
 		assertThat(h.z).isEqualTo(UP);
 		assertThat(h.grounded).isTrue();
-		assertThat(h.x).isCloseTo(6 - R, within(1e-3)); // 2층 동쪽 난간에서 멈춘다
+		assertThat(h.x).isBetween(4.5, 6.0); // 2층 위에 올라섰다
 	}
 
 	@Test
@@ -467,7 +468,7 @@ class LevelsTest {
 	}
 
 	@Test
-	void 좀비는_서_있을_때도_밀려날_때도_난간_밖으로_걸어_나가지_않는다() {
+	void 좀비도_가장자리_밖으로_밀려나면_아래로_떨어진다() {
 		World w = world();
 		w.teleport(1, 1.5, 4.5); // 사람은 멀리
 		Zombie z = w.placeZombie(9.5, 2.5, 0); // 2층 동쪽 가장자리
@@ -479,8 +480,30 @@ class LevelsTest {
 			now += Rules.DT;
 		}
 
-		assertThat(z.x).isCloseTo(10 - Rules.ZOMBIE_RADIUS, within(1e-3));
-		assertThat(z.z).isEqualTo(UP);
+		assertThat(z.x).isGreaterThan(10 + Rules.ZOMBIE_RADIUS); // 난간이 없어 밖으로 나갔고
+		assertThat(z.z).isZero(); // 1층으로 떨어졌다
+	}
+
+	@Test
+	void 가장자리에_걸터_선_사람도_좀비가_그_층으로_찾아와_때린다() {
+		World w = world();
+		Human h = w.human(1);
+		w.teleport(1, 10.2, 2.5); // 중심은 단상 동쪽의 1층 칸 위, 몸의 왼쪽만 2층에 걸쳐 있다
+		h.z = UP;
+		Zombie z = w.placeZombie(1.5, 4.5, 3.0); // 서쪽 1층
+
+		w.step(now);
+		now += Rules.DT;
+		assertThat(h.z).isEqualTo(UP); // 걸터 선 채로 2층 높이에 있다
+		assertThat(w.supportNode(h, R)).isEqualTo(2 * DECK.width() + 9); // 받치고 있는 칸은 2층의 (9, 2)
+		boolean onDeck = false;
+		for (int i = 0; i < 600 && h.hp() == Rules.PLAYER_HP; i++) {
+			w.step(now);
+			now += Rules.DT;
+			onDeck |= z.grounded && z.z == UP;
+		}
+		assertThat(onDeck).isTrue(); // 아래에 모여 서 있지 않고 계단으로 올라왔다
+		assertThat(h.hp()).isLessThan(Rules.PLAYER_HP);
 	}
 
 	// ---------------------------------------------------------------- 사격·시야(규칙서 5장: 보이면 맞는다)
@@ -757,18 +780,13 @@ class LevelsTest {
 	}
 
 	@Test
-	void 삼층에서_뛰어내리면_1층까지_떨어지고_다치지_않는다() {
+	void 삼층에서_걸어_나가면_1층까지_떨어지고_다치지_않는다() {
 		World w = world(TOWER);
 		Human h = w.human(1);
 		w.teleport(1, 6.5, 1.5);
 		assertThat(h.z).isEqualTo(Heights.THIRD_H);
 
-		walk(w, 10, 0, 1); // 걸어서는 못 나간다(난간)
-		assertThat(h.y).isCloseTo(2 - R, within(1e-3));
-		assertThat(h.z).isEqualTo(Heights.THIRD_H);
-
-		walk(w, 1, 0, 1, true);
-		walk(w, 30, 0, 1);
+		walk(w, 30, 0, 1); // 난간이 없어 그대로 걸어 나간다
 		assertThat(h.z).isZero();
 		assertThat(h.grounded).isTrue();
 		assertThat(h.y).isGreaterThan(2.0);
@@ -937,17 +955,14 @@ class LevelsTest {
 	}
 
 	@Test
-	void 지붕_가장자리는_난간이고_뛰어넘으면_땅으로_떨어진다() {
+	void 지붕_가장자리에서_걸어_나가면_땅으로_떨어진다() {
 		World w = world(HOUSE);
 		Human h = w.human(1);
 		w.teleport(1, 5.5, 2.5);
 		h.z = UP; // 지붕 위
 
-		walk(w, 10, 0, -1);
-		assertThat(h.y).isCloseTo(2 + R, within(1e-3));
-		assertThat(h.z).isEqualTo(UP);
-
-		walk(w, 1, 0, -1, true);
+		walk(w, 3, 0, -1);
+		assertThat(h.z).isEqualTo(UP); // 걸쳐 있는 동안은 지붕 위
 		walk(w, 25, 0, -1);
 		assertThat(h.y).isLessThan(2.0);
 		assertThat(h.z).isZero();

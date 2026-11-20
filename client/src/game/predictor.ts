@@ -23,10 +23,6 @@ const MAX_PENDING = 100;
 export const STEP_UP = 0.35;
 export const LEDGE_DROP = 1.2;
 export const STICK_DOWN = 0.4;
-/** 몸이 이미 이만큼보다 깊이 걸쳐 있는 칸은 난간으로 막지 않는다(서버 Rules.LEDGE_OVERLAP). 0 = 조금이라도 걸쳐 있으면 막지 않는다 */
-export const LEDGE_OVERLAP = 0;
-/** 스냅숏 좌표의 반올림(0.01) 때문에 난간에 살짝 겹쳐 보이는 것은 '걸친 것'으로 치지 않고 풀어 준다(unround에서만 쓴다) */
-const ROUNDING_OVERLAP = 0.012;
 export const GRAVITY = 22;
 export const JUMP_V = 6.5;
 /** 사다리를 오르는 속도(타일/초)와, 오를 칸을 찾을 때 가려는 방향으로 내다보는 거리 */
@@ -104,12 +100,10 @@ type Solid = (tx: number, ty: number) => boolean;
  * 벽·바리케이드이거나, 그 칸에서 나와 가장 가까운 점의 바닥이 너무 높거나(z + STEP_UP 초과),
  * 땅에 서 있을 때 너무 낮은 곳(z - LEDGE_DROP 미만 = 난간).
  */
-function solidFor(grid: WallGrid, x: number, y: number, z: number, grounded: boolean, vz = 0, r = 0.35, ledgeOverlap = LEDGE_OVERLAP): Solid {
+function solidFor(grid: WallGrid, x: number, y: number, z: number, grounded: boolean, vz = 0): Solid {
   const hs = grid.heights;
   // 층이 없는 맵은 바닥이 어디든 0이라 높이로 막히는 칸이 없다(뛰어올라도 같다) → 벽·바리케이드만 본다(예전과 같은 경로)
   if (hs.flat) return (tx, ty) => grid.isWall(tx, ty);
-  // 사다리 칸에 있거나 사다리 칸으로 갈 때는 난간 규칙을 쓰지 않는다
-  const onLadder = hs.isLadder(Math.floor(x), Math.floor(y));
   // 지붕이 있는 칸(서버 World.tileFloorFor): 지붕 아래에 있으면 건물 안 바닥, 지붕에 닿을 높이면 지붕 위,
   // 그 사이에서 뛰어오르는 중이면 막힘, 그 밖에는 건물 안 바닥(걸어 들어간다)
   const under = hs.isUnder(x, y, z, STEP_UP);
@@ -122,12 +116,7 @@ function solidFor(grid: WallGrid, x: number, y: number, z: number, grounded: boo
       if (z + STEP_UP >= roof) fh = roof;
       else if (rising && z > fh + STEP_UP) return true;
     }
-    if (fh > z + STEP_UP) return true;
-    if (!(grounded && !onLadder && fh < z - LEDGE_DROP && !hs.isLadder(tx, ty))) return false;
-    // 난간: 몸이 이미 깊이 걸쳐 있는 칸은 막지 않는다(가장자리에 반쯤 걸쳐 착지한 경우)
-    const ox = Math.min(x + r, tx + 1) - Math.max(x - r, tx);
-    const oy = Math.min(y + r, ty + 1) - Math.max(y - r, ty);
-    return !(ox > ledgeOverlap && oy > ledgeOverlap);
+    return fh > z + STEP_UP; // 낮은 쪽은 막지 않는다(난간 없음: 가장자리에서 걸어 나가면 떨어진다)
   };
 }
 
@@ -206,7 +195,7 @@ export function stepBody(grid: WallGrid, b: Body, r: number, dx: number, dy: num
   }
   // 2. 수평 이동: 막힌 칸은 이동 전의 (x, y, z, grounded)로 정한다
   if (dx !== 0 || dy !== 0) {
-    const solid = solidFor(grid, b.x, b.y, b.z, b.grounded, b.vz, r);
+    const solid = solidFor(grid, b.x, b.y, b.z, b.grounded, b.vz);
     [b.x, b.y] = moveWith(solid, b.x, b.y, r, dx, dy);
   }
   // 3. 수직. 먼저 사다리: 사다리 칸에서 가려는 쪽의 칸이 너무 높아 막혀 있으면 그 높이까지 오른다(서버 World.climb)
@@ -421,7 +410,7 @@ export class Predictor {
    */
   private unround(x: number, y: number, z: number, grounded: boolean): [number, number] {
     // 막힌 칸은 받은 위치 기준으로 정한다(0.01 옮기는 동안 바뀌지 않게)
-    const solid = solidFor(this.grid, x, y, z, grounded, 0, this.radius, ROUNDING_OVERLAP);
+    const solid = solidFor(this.grid, x, y, z, grounded);
     if (!overlaps(solid, x, y, this.radius)) return [x, y];
     const d = 0.01;
     for (const [ox, oy] of [[-d, 0], [d, 0], [0, -d], [0, d], [-d, -d], [d, -d], [-d, d], [d, d]]) {

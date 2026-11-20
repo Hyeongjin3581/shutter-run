@@ -34,7 +34,7 @@ class StageFlowTest {
 		assertThat(Rules.ZOMBIE_DAMAGE).isEqualTo(33);
 		assertThat(Rules.REVIVE_HP).isEqualTo(40);
 		assertThat(Rules.MEDKIT_HEAL).isEqualTo(50);
-		assertThat(Rules.BOMB_DAMAGE).isEqualTo(5);
+		assertThat(Rules.BOMB_DAMAGE).isEqualTo(20);
 		assertThat(Rules.BOMB_PUSH).isEqualTo(0.8);
 		assertThat(World.SPIT_COOLDOWN).isEqualTo(3.5);
 		assertThat(World.GUARD_EVERY).isEqualTo(12.0);

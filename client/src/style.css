@@ -1261,12 +1261,12 @@ body.in-game .page {
   position: absolute;
   inset: 0 auto 0 0;
   width: 100%;
-  background: linear-gradient(#6fdc7a, #2f9d45);
+  background: linear-gradient(#ff6b5f, #c42a20);
   transition: width 0.15s ease-out;
 }
 
 .hp-bar.mid i {
-  background: linear-gradient(#f2cf5b, #c18f1e);
+  background: linear-gradient(#ff6b5f, #c42a20);
 }
 
 .hp-bar.low i {
