@@ -6,8 +6,12 @@
 구조물 글자: '#' 벽, '.' 1층 바닥, 그 밖에는 층 글자(docs/heights-spec.md): 1 2층, 2 3층, s 계단, b·c·B 상자 1·2·3단,
 f 울타리, d 문, l 사다리, u 2층 건물의 1층 안(지붕 1.6), w 3층 높이 건물의 1층 안(지붕 3.2)."""
 import json
+import os
 import random
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from no_jump import strip_jump  # noqa: E402
 
 STAMPS = {
     # 2층 집: 문 두 곳으로 1층 안에 들어가고, 바깥 계단으로 지붕(2층)에 올라 반대쪽 벽 구멍으로 뛰어내린다
@@ -60,13 +64,11 @@ STAMPS = {
              ".c."],
 }
 PLAN = {
-    'warehouse': ['compound', 'house', 'hall', 'skywalk', 'overpass', 'overpass', 'deck', 'tower', 'tower', 'fence', 'fence',
-                  'pile', 'pile', 'pile'],
+    'warehouse': ['compound', 'house', 'hall', 'skywalk', 'overpass', 'overpass', 'deck', 'tower', 'tower'],
     'subway': ['compound', 'compound', 'compound', 'house', 'house', 'hall', 'hall', 'skywalk', 'skywalk', 'skywalk',
-               'overpass', 'overpass', 'overpass', 'deck', 'deck', 'tower', 'tower', 'tower',
-               'fence', 'fence', 'fence', 'pile', 'pile', 'pile', 'pile', 'pile'],
+               'overpass', 'overpass', 'overpass', 'deck', 'deck', 'tower', 'tower', 'tower'],
 }
-NOTE = ' 2층 집(문으로 들어가고 계단으로 지붕에 오른다), 천장 높은 창고, 육교, 2층 단, 3층 탑, 울타리와 상자 더미가 곳곳에 있다.'
+NOTE = ' 2층 집(문으로 들어가고 계단으로 지붕에 오른다), 천장 높은 창고, 육교, 2층 단, 사다리로 오르는 3층 탑이 곳곳에 있다.'
 
 
 def connected(rows, w, h):
@@ -154,6 +156,7 @@ def attempt(mid, src, seed):
             props.append((x, y))
     m['rows'] = [''.join(r) for r in rows]
     m['levels'] = [''.join(l if r != '#' else '0' for r, l in zip(rr, ll)) for rr, ll in zip(rows, lv)]
+    m['levels'], _ = strip_jump(m['rows'], m['levels'])  # 점프 없음: 상자 발판은 사다리로, 나머지 상자·울타리는 없앤다
     m['levelLegend'] = {'0': '1층(땅)', '1': '2층(1.6)', '2': '3층(3.2)', 's': '계단', 'b': '상자 1단(0.8)', 'c': '상자 2단(1.6)',
                         'B': '상자 3단(2.4)', 'f': '울타리(0.8)', 'd': '문(1.6)', 'l': '사다리', 'u': '건물 안(지붕 1.6)',
                         'w': '건물 안(지붕 3.2)'}

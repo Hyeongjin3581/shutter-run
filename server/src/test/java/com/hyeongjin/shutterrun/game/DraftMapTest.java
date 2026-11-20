@@ -24,8 +24,10 @@ class DraftMapTest {
 			assertThat(m.hasLevels()).as(id).isTrue();
 			assertThat(m.hasRoofs()).as(id).isTrue();
 			String all = String.join("", m.levels());
-			assertThat(all).as(id).contains("1", "2", "s", "b", "c", "B", "f", "d", "l", "w", "u");
+			assertThat(all).as(id).contains("1", "2", "s", "l", "w", "u");
+			assertThat(all).as(id + ": 뛰어서 오르는 칸은 없다").doesNotContain("b", "c", "B", "f", "d");
 			World w = new World(m, new java.util.Random(3));
+			w.setJumpEnabled(false);
 			w.spawn(1);
 			for (int i = 0; i < 6; i++) {
 				GameMap.Tile z = m.zombieSpawns().get(i % m.zombieSpawns().size());

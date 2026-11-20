@@ -420,28 +420,22 @@ class RoomTest {
 	}
 
 	@Test
-	void 점프_입력을_보내면_뛰고_스냅숏에_높이가_실린다() {
+	void 점프는_없다_점프_입력을_보내도_뛰지_않는다() {
+		// 2026-11-20: 점프와 뛰어서 오르는 상자·울타리를 없앴다. 층 이동은 계단과 사다리로만 한다
 		FakeConnection a = join("a", "형진");
 		room.offer(new Command.Start(a));
 		ticks(1 + Room.COUNTDOWN_TICKS);
 		JsonNode before = a.last("snap").get("p").get(0);
 		assertThat(before.get("z").asDouble()).isZero();
-		assertThat(before.get("vz").asDouble()).isZero();
 		assertThat(before.get("gr").asInt()).isEqualTo(1);
 
-		// 스페이스를 누르고 있는 입력(j). 보던 시각·조준 거리는 없이
+		// 예전 화면이 보내던 점프 입력(j)이 와도 그대로 서 있다
 		room.offer(new Command.Input(a, 1, 0, 0, 0, false, Double.NaN, Double.NaN, true));
-		room.tick();
-		JsonNode air = a.last("snap").get("p").get(0);
-		assertThat(air.get("z").asDouble()).isEqualTo(0.27); // (6.5 - 22 × 0.05) × 0.05
-		assertThat(air.get("vz").asDouble()).isEqualTo(5.4);
-		assertThat(air.get("gr").asInt()).isZero();
-
-		room.offer(new Command.Input(a, 2, 0, 0, 0, false)); // 스페이스를 떼면 한 번만 뛰고 내려온다
-		ticks(15);
-		JsonNode landed = a.last("snap").get("p").get(0);
-		assertThat(landed.get("z").asDouble()).isZero();
-		assertThat(landed.get("gr").asInt()).isEqualTo(1);
+		ticks(3);
+		JsonNode after = a.last("snap").get("p").get(0);
+		assertThat(after.get("z").asDouble()).isZero();
+		assertThat(after.get("vz").asDouble()).isZero();
+		assertThat(after.get("gr").asInt()).isEqualTo(1);
 	}
 
 	@Test

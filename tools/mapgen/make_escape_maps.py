@@ -17,8 +17,12 @@
 - bridge   협곡의 다리. 건너서 발판을 밟으면 무너진다(좀비는 옆으로 멀리 돌아와야 한다)
 """
 import json
+import os
 import random
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from no_jump import strip_jump  # noqa: E402
 
 E, W, S, N = (1, 0), (-1, 0), (0, 1), (0, -1)
 
@@ -120,6 +124,10 @@ class Builder:
             'rows': [''.join(r) for r in self.rows],
             'levels': [''.join(l if r != '#' else '0' for r, l in zip(rr, ll)) for rr, ll in zip(self.rows, self.lv)],
         }
+        # 점프가 없으므로 뛰어서 오르던 상자·울타리는 맵에 남기지 않는다(올라가는 발판이던 칸은 사다리가 된다)
+        m['levels'], _ = strip_jump(m['rows'], m['levels'])
+        for c in 'bcBf':
+            m['levelLegend'].pop(c, None)
         json.dump(m, open(path, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 
 
@@ -346,12 +354,12 @@ def rockfall(f):
 
 
 def lever(f):
-    """높은 레버: 문을 여는 발판이 상자 두 단 위에 있다(한 명이 올라가 밟아야 4초 뒤 열린다)"""
+    """높은 레버: 문을 여는 발판이 사다리로 오르는 2층 단 위에 있다(한 명이 올라가 밟아야 4초 뒤 열린다)"""
     f.carve(0, -6, 11, 5)
     f.carve(14, -6, 17, 5)
     f.carve(12, -2, 13, 1)
-    f.level(3, 3, 4, 4, 'b')
-    f.level(5, 3, 6, 4, 'c')
+    f.level(5, 3, 6, 4, '1')
+    f.level(4, 3, 4, 4, 'l')
     f.gate((12, -2, 13, 1), (5, 3, 6, 4), 4, 'hold')
     f.level(8, -6, 8, -3, 'f')
 
@@ -940,7 +948,7 @@ def harbor(path):
     """같은 매듭을 눕힌 항만(가로세로를 맞바꾼다). 폐광에 없는 기믹 14종"""
     b = Builder(190, 170)
     t, sx, sy = knot(b, 9, {
-        'A': [(hurdles, 14), rockfall, lever, cycle, pretzel],                        # 돌아가는 길은 북쪽(눕히면 서쪽 바깥)
+        'A': [(wire, 10), rockfall, lever, cycle, pretzel],                        # 돌아가는 길은 북쪽(눕히면 서쪽 바깥)
         'B': [shaft],
         'C1': [hold_of(6)],
         'C2': [terraces],

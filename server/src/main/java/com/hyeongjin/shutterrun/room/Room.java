@@ -119,6 +119,7 @@ public final class Room {
 		this.onClose = onClose;
 		this.maps = List.copyOf(maps);
 		this.world = new World(this.maps.get(0));
+		this.world.setJumpEnabled(false); // 점프 없음(계단·사다리로만 오른다)
 		this.mapViews = this.maps.stream().map(Room::mapView).toList();
 		this.rulesView = new ServerMessage.RulesView(TICK_RATE, Rules.PLAYER_RADIUS, Rules.PLAYER_SPEED,
 				Rules.ROUND_SECONDS, Rules.PLAYER_HP, ZombieType.NORMAL.hp(), Rules.EXIT_OPEN_AT, Rules.REVIVE_RADIUS,
@@ -586,6 +587,7 @@ public final class Room {
 		for (GameMap map : maps) {
 			if (map.id().equals(m.mapId()) && map != world.map()) {
 				world = new World(map);
+				world.setJumpEnabled(false);
 				lobbyDirty = true;
 			}
 		}

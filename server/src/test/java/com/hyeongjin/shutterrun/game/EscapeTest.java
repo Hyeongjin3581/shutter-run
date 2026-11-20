@@ -488,7 +488,7 @@ class EscapeTest {
 			double dy = gy - h.y();
 			double len = Math.hypot(dx, dy);
 			w.setInput(1, seq++, len > 1e-6 ? dx / len : 0, len > 1e-6 ? dy / len : 0, 0, false, Double.NaN, Double.NaN,
-					true);
+					false);
 			w.step(t);
 			if (h.isEscaped()) {
 				return t;
@@ -506,8 +506,9 @@ class EscapeTest {
 			GameMap map = MapLoader.loadResource("maps/" + id + ".json");
 			World w = new World(map, new Random(3));
 			w.setEscapeZombies(false);
+			w.setJumpEnabled(false); // 실제 게임처럼 점프 없이(계단·사다리로만) 끝까지 갈 수 있어야 한다
 			w.spawn(1);
-			// 발판이 상자 위에 있는 문(높은 레버)은 시험 주자가 올라가 밟지 못하므로 미리 열어 둔다
+			// 발판이 2층 단 위에 있는 문(높은 레버)은 시험 주자가 올라가 밟지 못하므로 미리 열어 둔다
 			for (int i = 0; i < map.gates().size(); i++) {
 				GameMap.Gate g = map.gates().get(i);
 				if (g.opens() && map.levelAt(g.tx(), g.ty()) != GameMap.LEVEL_GROUND) {
@@ -532,6 +533,7 @@ class EscapeTest {
 		for (String id : List.of("mine", "harbor")) {
 			GameMap map = MapLoader.loadResource("maps/" + id + ".json");
 			World w = new World(map, new Random(5));
+			w.setJumpEnabled(false); // 좀비도 뛰지 않는다
 			w.spawn(1);
 			w.openAllGates();
 			int[] dist = exitDistance(map);

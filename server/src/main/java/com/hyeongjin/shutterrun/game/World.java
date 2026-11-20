@@ -131,6 +131,7 @@ public final class World {
 	/** 셔터: 닫아야 하는데 사람이 문 칸에 있어 기다리는 중 */
 	private final boolean[] gateClosing;
 	private final List<GameMap.Tile> spawnPicks = new ArrayList<>();
+	private boolean jumpEnabled = true;
 	private boolean released;
 	/** 좀비탈출: 시작 철창이 열리는 시각(없으면 0) */
 	private final double startCageSeconds;
@@ -647,6 +648,14 @@ public final class World {
 	public static final int GATE_OPEN = 2;
 	/** 무너진 다리(끝까지 막힘) */
 	public static final int GATE_FALLEN = 3;
+
+	/**
+	 * 점프를 쓰는가. 실제 게임(Room)은 끈다 — 2026-11-20부터 점프와 뛰어서 오르는 상자·울타리를 없앴다(층 이동은 계단과 사다리).
+	 * 엔진의 점프 계산은 남겨 두어서 켜면 예전처럼 동작한다(기본값 켬: 높이 규칙 테스트가 이 값을 쓴다).
+	 */
+	public void setJumpEnabled(boolean on) {
+		jumpEnabled = on;
+	}
 
 	public boolean isEscape() {
 		return escape;
@@ -1211,7 +1220,7 @@ public final class World {
 			}
 			double step = Rules.PLAYER_SPEED * h.gun.moveFactor() * zoneSpeed(h, true) * Rules.DT; // 좀비탈출의 총은 이동 속도가 다르다(화면 예측도 같은 값)
 			if (h.isTargetable()) {
-				if (h.jump) {
+				if (h.jump && jumpEnabled) {
 					startJump(h);
 				}
 				if (h.mx != 0 || h.my != 0) {
@@ -1950,6 +1959,9 @@ public final class World {
 	 * 흐름장은 0.9까지만 오르는 길을 고르므로(GameMap.canMove) 못 오를 턱 앞에서 헛뛰지 않는다.
 	 */
 	private void autoJump(Zombie z) {
+		if (!jumpEnabled) {
+			return;
+		}
 		if (!z.grounded || !map.hasLevels() || (dir[0] == 0 && dir[1] == 0)
 				|| map.isLadder((int) Math.floor(z.x), (int) Math.floor(z.y))) {
 			return; // 사다리에서는 뛰지 않고 오른다

@@ -1447,7 +1447,7 @@ function inputTick(): void {
   const { mx, my } = input.direction();
   // 화면이 지금 그리는 시각을 같이 보낸다: 서버는 그 시각의 좀비 위치로 명중을 판정한다(보이는 대로 맞게)
   // 점프: 스페이스를 누르고 있는 동안. 카운트다운 중에는 서버가 움직이지 않으므로 보내지도 예측하지도 않는다
-  const jump = snapPhase === 'PLAYING' && input.jumping();
+  const jump = false; // 점프는 없앴다(2026-11-20). 층 이동은 계단과 사다리로만 한다. 서버(Room)도 점프 입력을 받지 않는다
   const seq = connection.input(mx, my, currentAim, input.firing(), lastViewTime, currentAimDist, jump);
   // 카운트다운 중에는 서버가 움직이지 않으므로 예측도 제자리. 총과 상관없이 속도는 같다.
   // 좀비탈출의 총은 이동 속도가 다르다(서버 World.moveHumans와 같은 배수)
