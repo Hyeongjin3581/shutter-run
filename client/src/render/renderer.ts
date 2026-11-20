@@ -8,7 +8,7 @@ import type { MapView } from '../net/protocol';
  * 월드 좌표 단위는 타일이고, 맵은 1타일 = mapTilePx 해상도로 미리 그려 둔 뒤 화면 크기에 맞게 확대·축소한다.
  *
  * 그래픽: 생존자 8명은 직접 만든 AI 그림(public/assets/art/survivors, 메인 그림과 같은 그림체).
- * 좀비 7종도 직접 만든 AI 그림(public/assets/art/zombies). 8번째 원피스 좀비는 그림이 오기 전까지 일반 좀비 그림의 색만 바꿔 쓴다.
+ * 좀비 7종도 직접 만든 AI 그림(public/assets/art/zombies). 8번째 원피스 좀비도 같은 방식의 그림(z8.png)이다.
  * 바닥(public/assets/art/floors)·화물 상자·바리케이드 드럼통(public/assets/art/props)도 같은 그림체의 AI 그림.
  * 벽, 탈출 셔터, 아이템 아이콘, 화면 밖 표시는 코드로 직접 그린다.
  */
@@ -301,7 +301,7 @@ async function loadSprites(): Promise<Sprites> {
     loadPoses(),
     Promise.all([1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => loadImage(`${SURVIVOR_BASE}s${i}.png`))),
     Promise.all([1, 2, 3, 4, 5, 6, 7].map((i) => loadImage(`${ZOMBIE_BASE}z${i}.png`))).then(async (list): Promise<Pic[]> => {
-      // 원피스 좀비(종류 7): 탑뷰 그림(z8.png)이 오기 전까지 일반 좀비 그림을 밝고 누렇게 바꿔 쓴다
+      // 원피스 좀비(종류 7): z8.png. 못 불러오면 일반 좀비 그림을 밝고 누렇게 바꿔 쓴다
       const z8 = await loadImage(`${ZOMBIE_BASE}z8.png`).catch(() => null);
       return [...list, z8 ?? tintDress(list[0])];
     }),
@@ -332,7 +332,7 @@ function tintDress(img: Pic): HTMLCanvasElement {
 }
 
 /**
- * 좀비 종류별 모습(서버 ZombieType 순서). 종류마다 직접 만든 AI 그림 한 장(public/assets/art/zombies/z1~z7.png, 오른쪽을 봄).
+ * 좀비 종류별 모습(서버 ZombieType 순서). 종류마다 직접 만든 AI 그림 한 장(public/assets/art/zombies/z1~z8.png, 오른쪽을 봄).
  * 그림은 다리 없는 상체(머리·어깨·내민 팔)이고 다리는 코드로 그린다(upper).
  * px, py: 그림에서 몸 중심(px), span: 그림의 세로 폭(px, 어깨·팔 포함), scale: 화면 크기(일반 좀비 = 1 → 세로 폭 ZOMBIE_TILES).
  */
@@ -344,7 +344,7 @@ export const ZOMBIE_STYLES = [
   { px: 54, py: 56, span: 105, scale: 1.0, legs: { pants: '#3b3336', shoes: '#3a3234' }, upper: true }, // 스피터: 보라 독주머니 팔
   { px: 60, py: 63, span: 116, scale: 0.95, legs: { pants: '#2d2b2f', shoes: '#3b2c28' }, upper: true }, // 비명: 벌린 입
   { px: 68, py: 71, span: 134, scale: 1.15, legs: { pants: '#2c2c2f', shoes: '#3a2f2a' }, upper: true }, // 돌격: 어깨 보호대
-  { px: 60, py: 62, span: 117, scale: 1.0, legs: { pants: '#8d9580', shoes: '#7d8571' }, upper: true }, // 원피스: 맨다리·맨발(그림은 일반 좀비 색을 바꿔 씀)
+  { px: 58, py: 64, span: 117, scale: 1.0, legs: { pants: '#a79f8b', shoes: '#968e7b' }, upper: true }, // 원피스: 찢어진 흰 옷, 맨다리·맨발
 ] as { px: number; py: number; span: number; scale: number; legs: { pants: string; shoes: string }; upper?: boolean }[];
 
 /** 아이템 아이콘(서버 ItemType 순서) */
