@@ -102,7 +102,7 @@ class EscapeTest {
 	}
 
 	@Test
-	void 고른_총_하나만_들고_총마다_이동_속도가_다르다() {
+	void 총은_기관단총_하나뿐이고_이동_속도는_115퍼센트() {
 		World w = world();
 		w.setEscapeZombies(false);
 		Human h = w.human(1);
@@ -110,23 +110,17 @@ class EscapeTest {
 		assertThat(h.owns(Gun.PISTOL)).isFalse();
 		w.setKit(1, Gun.RIFLE); // 다른 모드의 총은 받지 않는다
 		assertThat(h.gun()).isEqualTo(Gun.E_SMG);
-		double[] moved = new double[2];
-		Gun[] kits = { Gun.E_MARSHAL, Gun.E_MINIGUN };
-		for (int k = 0; k < 2; k++) {
-			w.setKit(1, kits[k]);
-			w.teleport(1, 1.5, 1.5);
-			for (int i = 0; i < 20; i++) {
-				w.setInput(1, 1000L * (k + 1) + i, 1, 0, 0, false);
-				w.step(1 + i * Rules.DT);
-			}
-			moved[k] = h.x() - 1.5;
+		w.teleport(1, 1.5, 1.5);
+		for (int i = 0; i < 20; i++) {
+			w.setInput(1, 1000L + i, 1, 0, 0, false);
+			w.step(1 + i * Rules.DT);
 		}
-		assertThat(moved[0]).isCloseTo(Rules.PLAYER_SPEED * 1.3, org.assertj.core.data.Offset.offset(0.01));
-		assertThat(moved[1]).isCloseTo(Rules.PLAYER_SPEED * 0.7, org.assertj.core.data.Offset.offset(0.01));
-		assertThat(Gun.E_MARSHAL.maxHits()).isEqualTo(1);
-		assertThat(Gun.E_PISTOL.magazine() + Gun.E_PISTOL.reserve())
-				.isLessThan(Gun.E_SMG.magazine() + Gun.E_SMG.reserve());
-		assertThat(Gun.E_MINIGUN.interval()).isLessThan(Gun.E_SMG.interval());
+		assertThat(h.x() - 1.5).isCloseTo(Rules.PLAYER_SPEED * 1.15, org.assertj.core.data.Offset.offset(0.01));
+		// 탈출 모드의 총은 기관단총뿐이다(마샬·권총·미니건은 없앴다)
+		assertThat(java.util.Arrays.stream(Gun.values()).filter(Gun::escape)).containsExactly(Gun.E_SMG);
+		assertThat(Gun.parse("E_MARSHAL")).isNull();
+		assertThat(Gun.parse("E_PISTOL")).isNull();
+		assertThat(Gun.parse("E_MINIGUN")).isNull();
 	}
 
 	@Test
@@ -248,7 +242,7 @@ class EscapeTest {
 				List.of(new GameMap.Gate(11, 2, 1, 1, 8, 1, 3, 3, 5.0, "ladder")))))
 				.isInstanceOf(MapLoader.InvalidMapException.class);
 		assertThat(Gun.E_SMG.reserve()).isEqualTo(225);
-		assertThat(Gun.E_MINIGUN.magazine()).isEqualTo(100);
+		assertThat(Gun.E_SMG.magazine()).isEqualTo(30);
 		assertThat(Gun.parse("E_FLAMER")).isNull(); // 화염방사기는 없앴다
 	}
 
@@ -295,8 +289,8 @@ class EscapeTest {
 	void 진흙은_느리게_가속_레일은_빠르게_철조망은_좀비를_느리게_한다() {
 		World w = zoneWorld(new GameMap.Zone(4, 1, 3, 3, "mud", 0, 0), new GameMap.Zone(12, 1, 4, 3, "boost", 0, 0),
 				new GameMap.Zone(17, 1, 3, 3, "wire", 0, 0));
-		assertThat(walkEast(w, 4.5, 10)).isCloseTo(Rules.PLAYER_SPEED * 0.5 * World.ZONE_MUD, org.assertj.core.data.Offset.offset(0.01));
-		assertThat(walkEast(w, 12.5, 10)).isCloseTo(Rules.PLAYER_SPEED * 0.5 * World.ZONE_BOOST, org.assertj.core.data.Offset.offset(0.01));
+		assertThat(walkEast(w, 4.5, 10)).isCloseTo(Rules.PLAYER_SPEED * 1.15 * 0.5 * World.ZONE_MUD, org.assertj.core.data.Offset.offset(0.01));
+		assertThat(walkEast(w, 12.5, 10)).isCloseTo(Rules.PLAYER_SPEED * 1.15 * 0.5 * World.ZONE_BOOST, org.assertj.core.data.Offset.offset(0.01));
 		Human h = w.human(1);
 		w.teleport(1, 18.5, 2.5);
 		assertThat(w.zoneSpeed(h, true)).isEqualTo(World.ZONE_WIRE_HUMAN);

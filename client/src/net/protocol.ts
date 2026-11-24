@@ -2,17 +2,17 @@
 // 판별 유니온이라서 switch (msg.t)로 나누면 각 분기에서 필드 타입이 자동으로 좁혀진다.
 
 export type BaseGunId = 'PISTOL' | 'SMG' | 'RIFLE' | 'MINIGUN' | 'BAZOOKA';
-/** 좀비탈출 모드에서 시작할 때 고르는 총(docs/escape-spec.md 3장). 살 수 없고(price -1) 하나만 든다 */
-export type EscapeGunId = 'E_MARSHAL' | 'E_SMG' | 'E_PISTOL' | 'E_MINIGUN';
+/** 좀비탈출 모드의 총(docs/escape-spec.md 3장). 기관단총 하나로 고정이다(살 수 없고 price -1) */
+export type EscapeGunId = 'E_SMG';
 export type GunId = BaseGunId | EscapeGunId;
 export type DifficultyId = 'NORMAL' | 'HARD' | 'VERY_HARD';
 export type ItemId = 'SMG' | 'RIFLE' | 'MINIGUN' | 'BAZOOKA' | 'MEDKIT' | 'AMMO' | 'BARRICADE';
 
 /** 서버 Gun enum 순서. 스냅숏의 o(가진 총 비트)를 풀 때 쓴다. */
-export const GUN_ORDER: GunId[] = ['PISTOL', 'SMG', 'RIFLE', 'MINIGUN', 'BAZOOKA', 'E_MARSHAL', 'E_SMG', 'E_PISTOL', 'E_MINIGUN'];
-/** 좀비탈출 모드의 총(고르는 화면과 1~5 키 순서) */
-export const ESCAPE_GUNS: EscapeGunId[] = ['E_MARSHAL', 'E_SMG', 'E_PISTOL', 'E_MINIGUN'];
-const GUN_LOOK: Record<EscapeGunId, BaseGunId> = { E_MARSHAL: 'RIFLE', E_SMG: 'SMG', E_PISTOL: 'PISTOL', E_MINIGUN: 'MINIGUN' };
+export const GUN_ORDER: GunId[] = ['PISTOL', 'SMG', 'RIFLE', 'MINIGUN', 'BAZOOKA', 'E_SMG'];
+/** 좀비탈출 모드의 총(하나뿐) */
+export const ESCAPE_GUNS: EscapeGunId[] = ['E_SMG'];
+const GUN_LOOK: Record<EscapeGunId, BaseGunId> = { E_SMG: 'SMG' };
 /** 그림·소리에 쓰는 총: 좀비탈출의 총은 닮은 기본 총의 그림과 소리를 쓴다 */
 export function gunLook(g: GunId): BaseGunId {
   return (GUN_LOOK as Record<string, BaseGunId>)[g] ?? (g as BaseGunId);

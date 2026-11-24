@@ -2307,7 +2307,7 @@ function drawLevels(g: CanvasRenderingContext2D, map: MapView, lift: Float32Arra
   for (let y = 0; y < map.h; y++) {
     for (let x = 0; x < w; x++) {
       if (!isUp(x, y)) continue;
-      g.fillStyle = 'rgba(255, 232, 190, 0.3)'; // 1층보다 확실히 밝고 따뜻하게(높은 곳이 한눈에 보이게)
+      g.fillStyle = 'rgba(255, 226, 170, 0.36)'; // 1층보다 확실히 밝고 따뜻하게(높은 곳이 한눈에 보이게)
       g.fillRect(x * T, y * T, T, T);
       g.fillStyle = 'rgba(0, 0, 0, 0.14)'; // 포석 줄눈
       g.fillRect(x * T, y * T, T, px);
@@ -2426,6 +2426,7 @@ function drawLevels(g: CanvasRenderingContext2D, map: MapView, lift: Float32Arra
   }
   // 난간(뛰어서 넘을 수 있는 가장자리)은 끊기지 않은 밝은 흰색 띠로 그린다. 벽으로 막힌 가장자리에는 난간이 없다
   const DASH = 1;
+  // (예전 난간 그리기. 지금은 drawLevelEdge가 층 경계 띠를 그린다)
   const rail = (rx: number, ry: number, rw: number, rh: number, inward: -1 | 1) => {
     const wide = rw >= rh;
     const len = (wide ? rw : rh) / DASH;
@@ -2446,26 +2447,14 @@ function drawLevels(g: CanvasRenderingContext2D, map: MapView, lift: Float32Arra
       else g.fillRect(inward > 0 ? sx + sw : sx - px, sy, px, sh);
     }
   };
+  void rail;
+  void RW;
   const posts: [number, number][] = [];
   for (let y = 0; y < map.h; y++) {
     for (let x = 0; x < w; x++) {
       if (!isUp(x, y)) continue;
-      if (isGround(x, y + 1)) {
-        rail(x * T, (y + 1) * T - RW, T, RW, -1);
-        posts.push([x * T, (y + 1) * T - RW / 2], [(x + 1) * T, (y + 1) * T - RW / 2]);
-      }
-      if (isGround(x, y - 1)) {
-        rail(x * T, y * T, T, RW, 1);
-        posts.push([x * T, y * T + RW / 2], [(x + 1) * T, y * T + RW / 2]);
-      }
-      if (isGround(x + 1, y)) {
-        rail((x + 1) * T - RW, y * T, RW, T, -1);
-        posts.push([(x + 1) * T - RW / 2, y * T], [(x + 1) * T - RW / 2, (y + 1) * T]);
-      }
-      if (isGround(x - 1, y)) {
-        rail(x * T, y * T, RW, T, 1);
-        posts.push([x * T + RW / 2, y * T], [x * T + RW / 2, (y + 1) * T]);
-      }
+      // 1층과 맞닿은 가장자리마다 주황 띠(2층 경계)
+      for (const [dx, dy] of DIRS) if (isGround(x + dx, y + dy)) drawLevelEdge(g, x, y, dx, dy, T, EDGE_2F);
     }
   }
   posts.length = 0; // 난간이 없어져 기둥은 그리지 않는다
@@ -2482,8 +2471,28 @@ function drawLevels(g: CanvasRenderingContext2D, map: MapView, lift: Float32Arra
 /** 걸어서는 못 내려가는 높이 차(서버 Rules.LEDGE_DROP). 이보다 크게 낮은 곳과 맞닿은 가장자리에 흰 난간을 그린다 */
 const RAIL_DROP = 1.2;
 const WHITE = '#f4f1e8';
-/** 높이 차가 큰 가장자리의 테두리 색(예전의 흰 난간 자리. 지금은 막지 않으므로 가늘고 옅게) */
-const EDGE_LIGHT = 'rgba(244, 241, 232, 0.6)';
+/** 층 경계 띠: 2층 가장자리는 주황, 3층 가장자리는 하늘색(층마다 색이 달라 어디까지가 몇 층인지 한눈에 보인다) */
+const EDGE_2F = '#ffb347';
+const EDGE_3F = '#5fd0ff';
+/** 층 경계 띠의 두께(px) */
+const edgeWidth = (T: number) => Math.max(2, Math.round(T * 0.12));
+/** 칸 (x, y)의 (dx, dy)쪽 가장자리에 층 경계 띠를 그린다: 색 띠 + 안쪽의 짙은 선(바닥 색과 섞이지 않게) */
+function drawLevelEdge(g: CanvasRenderingContext2D, x: number, y: number, dx: number, dy: number, T: number, color: string): void {
+  const wd = edgeWidth(T);
+  const ln = Math.max(1, Math.round(wd / 3));
+  const X = x * T;
+  const Y = y * T;
+  g.fillStyle = 'rgba(0, 0, 0, 0.6)';
+  if (dy === -1) g.fillRect(X, Y + wd, T, ln);
+  else if (dy === 1) g.fillRect(X, Y + T - wd - ln, T, ln);
+  else if (dx === 1) g.fillRect(X + T - wd - ln, Y, ln, T);
+  else g.fillRect(X + wd, Y, ln, T);
+  g.fillStyle = color;
+  if (dy === -1) g.fillRect(X, Y, T, wd);
+  else if (dy === 1) g.fillRect(X, Y + T - wd, T, wd);
+  else if (dx === 1) g.fillRect(X + T - wd, Y, wd, T);
+  else g.fillRect(X, Y, wd, T);
+}
 
 /**
  * 3층 바닥과 높이가 있는 구조물을 그린다(docs/heights-spec.md 1장). 뛰어서 오르내리는 곳은 흰색으로 표시하는 규칙을 그대로 따른다.
@@ -2498,7 +2507,6 @@ function drawStructures(g: CanvasRenderingContext2D, map: MapView, hs: Heights, 
   const kind = (x: number, y: number) => hs.kindAt(x, y);
   const H = (x: number, y: number) => hs.tileCenter(x, y);
   const px = Math.max(1, Math.round(T * 0.03));
-  const RW = Math.max(1, Math.round(T * 0.05));
   const DIRS: [number, number][] = [[0, -1], [0, 1], [1, 0], [-1, 0]];
 
   // 0) 건물 안 바닥(지붕 아래): 나무 마루 느낌으로 어둡고 따뜻하게. 지붕은 buildRoofLayer가 따로 그린다
@@ -2517,7 +2525,7 @@ function drawStructures(g: CanvasRenderingContext2D, map: MapView, hs: Heights, 
   for (let y = 0; y < map.h; y++) {
     for (let x = 0; x < map.w; x++) {
       if (kind(x, y) !== KIND_THIRD) continue;
-      g.fillStyle = 'rgba(200, 226, 255, 0.46)';
+      g.fillStyle = 'rgba(180, 220, 255, 0.52)';
       g.fillRect(x * T, y * T, T, T);
       g.fillStyle = 'rgba(10, 20, 40, 0.3)';
       g.fillRect(x * T, y * T, T, px * 2);
@@ -2556,12 +2564,8 @@ function drawStructures(g: CanvasRenderingContext2D, map: MapView, hs: Heights, 
           g.fillRect((x + 1) * T, y * T, T * 0.5, T);
         }
         if (drop > RAIL_DROP && nk !== KIND_LADDER) {
-          // 높이 차가 큰 가장자리: 가는 밝은 테두리(난간은 없다)
-          g.fillStyle = EDGE_LIGHT;
-          if (dy === -1) g.fillRect(x * T, y * T, T, RW);
-          else if (dy === 1) g.fillRect(x * T, (y + 1) * T - RW, T, RW);
-          else if (dx === 1) g.fillRect((x + 1) * T - RW, y * T, RW, T);
-          else g.fillRect(x * T, y * T, RW, T);
+          // 더 낮은 층과 맞닿은 가장자리: 하늘색 띠(3층 경계)
+          drawLevelEdge(g, x, y, dx, dy, T, EDGE_3F);
         } else {
           g.fillStyle = 'rgba(10, 20, 40, 0.55)';
           if (dy === -1) g.fillRect(x * T, y * T, T, px * 2);
@@ -2690,7 +2694,6 @@ function buildRoofLayer(map: MapView, hs: Heights): HTMLCanvasElement | null {
   layer.height = map.h * T;
   const g = layer.getContext('2d')!;
   const px = Math.max(1, Math.round(T * 0.03));
-  const RW = Math.max(1, Math.round(T * 0.05));
   /** 위에서 본 겉면 높이: 지붕이 있으면 지붕, 없으면 바닥. 벽은 아주 높다고 본다 */
   const surface = (x: number, y: number) => {
     if (hs.kindAt(x, y) === KIND_WALL) return 99;
@@ -2726,7 +2729,7 @@ function buildRoofLayer(map: MapView, hs: Heights): HTMLCanvasElement | null {
       const second = hs.kindAt(x, y) === KIND_UNDER2;
       g.fillStyle = second ? '#7d7362' : '#7f8ea3';
       g.fillRect(x * T, y * T, T, T);
-      g.fillStyle = second ? 'rgba(255, 232, 190, 0.16)' : 'rgba(200, 226, 255, 0.2)';
+      g.fillStyle = second ? 'rgba(255, 214, 150, 0.24)' : 'rgba(170, 215, 255, 0.3)';
       g.fillRect(x * T, y * T, T, T);
       g.fillStyle = 'rgba(0, 0, 0, 0.2)'; // 줄눈
       g.fillRect(x * T, y * T, T, px);
@@ -2735,8 +2738,13 @@ function buildRoofLayer(map: MapView, hs: Heights): HTMLCanvasElement | null {
         const drop = r - surface(x + dx, y + dy);
         if (drop <= 0.01) continue;
         const rail = drop > RAIL_DROP && hs.kindAt(x + dx, y + dy) !== KIND_LADDER;
-        const wd = rail ? RW : px * 2;
-        g.fillStyle = rail ? EDGE_LIGHT : 'rgba(0, 0, 0, 0.5)';
+        if (rail) {
+          // 지붕 가장자리도 층 색 띠: 2층 지붕은 주황, 3층 지붕은 하늘색
+          drawLevelEdge(g, x, y, dx, dy, T, second ? EDGE_2F : EDGE_3F);
+          continue;
+        }
+        const wd = px * 2;
+        g.fillStyle = 'rgba(0, 0, 0, 0.5)';
         if (dy === -1) g.fillRect(x * T, y * T, T, wd);
         else if (dy === 1) g.fillRect(x * T, (y + 1) * T - wd, T, wd);
         else if (dx === 1) g.fillRect((x + 1) * T - wd, y * T, wd, T);

@@ -998,7 +998,7 @@ function handleEvent(e: GameEventMsg): void {
       const sec = Math.round(e.sec ?? 0);
       if (e.type === 'ladder') break; // 상자 알림과 같이 온다
       if (e.type === 'start') {
-        showCenter(`철창이 ${sec}초 뒤에 열립니다 — 총을 고르고 준비하세요`, sec * 1000);
+        showCenter(`철창이 ${sec}초 뒤에 열립니다 — 준비하세요`, sec * 1000);
         break;
       }
       if (e.type === 'break') showCenter(`상자가 ${sec}초 뒤에 부서집니다 — 사다리는 한참 뒤에 내려옵니다`, 3500);
@@ -1263,22 +1263,20 @@ function escapeMode(): boolean {
 
 /** 좀비탈출의 총 설명(한 줄) */
 const KIT_NOTES: Record<string, string> = {
-  E_MARSHAL: '저격총 · 가장 빠른 발, 느린 연사, 한 발에 한 마리를 크게 밀어낸다',
-  E_SMG: '이동도 연사도 보통',
-  E_PISTOL: '빠른 발과 좋은 연사, 탄이 적다',
-  E_MINIGUN: '느린 발, 엄청난 연사와 탄 — 뒤를 막는 역할',
+  E_SMG: '모두 같은 총 · 맞은 좀비를 밀어내고 잠깐 멈춘다',
 };
 const SHOP_HELP = els.shopHelp.textContent ?? '';
 
-/** 좀비탈출 대기실: 총 넷 가운데 하나를 고른다(카운트다운이 끝나기 전까지 1~4 키로도 바꾼다) */
+/** 좀비탈출 대기실: 들고 갈 총(기관단총 하나로 고정)을 보여 준다 */
 function renderKits(): void {
   if (!rules) return;
   els.lobbyGuns.replaceChildren(
-    ...ESCAPE_GUNS.map((id, i) => {
+    ...ESCAPE_GUNS.map((id) => {
       const g = rules!.guns.find((x) => x.id === id);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `shop-item${myKit === id ? ' owned' : ''}`;
+      btn.className = 'shop-item owned';
+      btn.disabled = true;
       const icon = document.createElement('canvas');
       icon.width = 88;
       icon.height = 88;
@@ -1287,7 +1285,7 @@ function renderKits(): void {
       const text = document.createElement('span');
       const label = document.createElement('span');
       label.className = 'shop-name';
-      label.textContent = `${i + 1}. ${g?.label ?? id}${myKit === id ? ' ✓' : ''}`;
+      label.textContent = `${g?.label ?? id} ✓`;
       const note = document.createElement('span');
       note.className = 'price';
       const speed = Math.round((g?.speed ?? 1) * 100);
@@ -1295,7 +1293,6 @@ function renderKits(): void {
       note.textContent = `${KIT_NOTES[id]} (이동 ${speed}% · 탄 ${ammo}발)`;
       text.append(label, note);
       btn.append(icon, text);
-      btn.addEventListener('click', () => connection?.selectGun(id));
       return btn;
     }),
   );
@@ -1305,9 +1302,9 @@ function renderKits(): void {
 function renderShop(): void {
   if (!rules) return;
   const escape = escapeMode();
-  els.shopTitle.textContent = escape ? '들고 갈 총 고르기' : '총 상점';
+  els.shopTitle.textContent = escape ? '들고 갈 총' : '총 상점';
   els.shopHelp.textContent = escape
-    ? '좀비탈출 모드에서는 총을 사지 않고 하나를 골라 들고 갑니다(무료). 탄은 줍지 못하니 아껴 쓰세요. 시작 카운트다운이 끝나기 전까지 1~4 키로도 바꿀 수 있습니다.'
+    ? '좀비탈출 모드에서는 모두 기관단총 하나만 들고 갑니다(무료, 이동 속도 115%). 탄은 줍지 못하니 아껴 쓰세요.'
     : SHOP_HELP;
   if (escape) {
     renderKits();
