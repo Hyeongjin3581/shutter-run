@@ -677,6 +677,86 @@ function handleStatus(status: ConnectionStatus, detail?: string): void {
   }
 }
 
+// ---------- 미니맵(게임 화면 오른쪽 맨 위. 소리·일시정지는 왼쪽 위에 있다) ----------
+const minimapEl = document.getElementById('minimap') as HTMLCanvasElement;
+/** 맵 전체를 미리 그려 둔 바탕 그림과, 타일 하나의 크기(바탕 그림의 px) */
+let minimapBase: HTMLCanvasElement | null = null;
+let minimapTile = 1;
+/** 유도 화살표가 가리키는 다음 장치(타일 좌표). 미니맵에도 찍는다 */
+let minimapGuide: { x: number; y: number } | null = null;
+/** 화면에 보이는 미니맵의 긴 변(CSS px) */
+const MINIMAP_SIZE = 190;
+
+/** 맵이 바뀔 때 바탕 그림을 다시 그린다: 벽·바닥·층(2층 주황, 3층 하늘색 — 게임 화면의 층 경계 색과 같다)·탈출구 */
+function buildMinimap(map: { rows: string[]; w: number; h: number; levels?: string[] | null }): void {
+  // 타일 하나를 2~8px로(작은 맵은 크게, 큰 맵은 촘촘하게). 화면에는 긴 변이 MINIMAP_SIZE가 되게 줄이거나 늘려 보여 준다
+  const T = Math.max(2, Math.min(8, Math.round((MINIMAP_SIZE * 2) / Math.max(map.w, map.h))));
+  const base = document.createElement('canvas');
+  base.width = map.w * T;
+  base.height = map.h * T;
+  const g = base.getContext('2d')!;
+  const FLOOR: Record<string, string> = {
+    '1': '#b98a4a', u: '#b98a4a', '2': '#5aa9cf', w: '#5aa9cf', s: '#d8c27a', l: '#e8e4d6',
+  };
+  for (let y = 0; y < map.h; y++) {
+    for (let x = 0; x < map.w; x++) {
+      const ch = map.rows[y][x];
+      const lv = map.levels?.[y]?.[x] ?? '0';
+      g.fillStyle = ch === '#' ? '#11141a' : ch === 'E' ? '#f2c94c' : ch === 'S' ? '#3f8f5a' : (FLOOR[lv] ?? '#5a606c');
+      g.fillRect(x * T, y * T, T, T);
+    }
+  }
+  minimapBase = base;
+  minimapTile = T;
+  const scale = MINIMAP_SIZE / Math.max(base.width, base.height);
+  minimapEl.width = base.width;
+  minimapEl.height = base.height;
+  minimapEl.style.width = `${Math.round(base.width * scale)}px`;
+  minimapEl.style.height = `${Math.round(base.height * scale)}px`;
+}
+
+/** 매 프레임: 바탕 위에 사람(나 = 노란 점 + 흰 테, 동료 = 하늘색, 쓰러진 사람 = 회색)과 다음 장치(주황 마름모)를 찍는다. 좀비는 찍지 않는다 */
+function drawMinimap(players: { id: number; x: number; y: number; s: string }[]): void {
+  if (!minimapBase) return;
+  const g = minimapEl.getContext('2d')!;
+  const T = minimapTile;
+  g.clearRect(0, 0, minimapEl.width, minimapEl.height);
+  g.drawImage(minimapBase, 0, 0);
+  // 점의 크기는 화면에서 늘 비슷하게(바탕 그림 px로 환산)
+  const unit = Math.max(minimapEl.width, minimapEl.height) / MINIMAP_SIZE;
+  if (minimapGuide) {
+    const gx = minimapGuide.x * T;
+    const gy = minimapGuide.y * T;
+    const r = 4.5 * unit;
+    g.fillStyle = '#ff8c2a';
+    g.strokeStyle = '#1a1206';
+    g.lineWidth = unit;
+    g.beginPath();
+    g.moveTo(gx, gy - r);
+    g.lineTo(gx + r, gy);
+    g.lineTo(gx, gy + r);
+    g.lineTo(gx - r, gy);
+    g.closePath();
+    g.fill();
+    g.stroke();
+  }
+  const dot = (x: number, y: number, r: number, fill: string, ring: string) => {
+    g.beginPath();
+    g.arc(x * T, y * T, r * unit, 0, Math.PI * 2);
+    g.fillStyle = fill;
+    g.fill();
+    g.lineWidth = 1.2 * unit;
+    g.strokeStyle = ring;
+    g.stroke();
+  };
+  for (const p of players) {
+    if (p.id === myId || (p.s !== 'A' && p.s !== 'D')) continue;
+    dot(p.x, p.y, 3, p.s === 'D' ? '#8a8f99' : '#5fd0ff', '#0b1a22');
+  }
+  const mine = players.find((p) => p.id === myId);
+  if (mine) dot(mine.x, mine.y, 3.8, mine.s === 'A' || mine.s === 'D' ? '#ffe14a' : '#8a8f99', '#ffffff');
+}
+
 /** 방의 맵이 바뀌면 그림과 예측기의 벽을 새 맵으로 바꾼다. */
 function useMap(id: string): void {
   if (id === currentMapId || !rules) return;
@@ -684,6 +764,7 @@ function useMap(id: string): void {
   if (!map) return;
   currentMapId = id;
   renderer.setMap(map);
+  buildMinimap(map);
   wallGrid = new WallGrid(map);
   predictor = new Predictor(wallGrid, rules.playerRadius);
   serverMe = null;
@@ -1423,6 +1504,7 @@ function onSnapForPrediction(snap: Snap): void {
   // 좀비탈출: 유도 화살표는 아직 안 밟은 다음 장치(여닫이 문은 발판이 없어 건너뛴다)를 가리키고, 다 밟았으면 탈출구로 돌아간다
   const gateDefs = maps.find((m) => m.id === currentMapId)?.gates;
   const nextGate = gateDefs && snap.gs ? gateDefs.find((g, i) => snap.gs![i] === 0 && g.kind !== 'cycle' && g.kind !== 'ladder' && g.kind !== 'start') : undefined;
+  minimapGuide = nextGate ? { x: nextGate.tx + nextGate.tw / 2, y: nextGate.ty + nextGate.th / 2 } : null;
   renderer.setGuide(nextGate ? { x: nextGate.tx + nextGate.tw / 2, y: nextGate.ty + nextGate.th / 2, label: GATE_LABELS[nextGate.kind ?? 'hold'] ?? '장치' } : null);
   if (!predictor) return;
   const controllable =
@@ -1526,6 +1608,7 @@ function frame(now: number): void {
     ? view.players.map((p) => (p.id === myId ? { ...p, x: predicted.x, y: predicted.y, z: predicted.z, a: currentAim } : p))
     : view.players;
   const mineAny = players.find((p) => p.id === myId);
+  drawMinimap(players);
   // 내가 조종할 수 있는 상태: 살아 있고 탈출하지 않음(최신 스냅숏 기준)
   const controllable = !!predicted && !!serverMe;
   // 관전자(게임 중에 들어온 사람, 탈락·탈출한 사람)는 남아 있는 첫 번째 플레이어를 따라간다.

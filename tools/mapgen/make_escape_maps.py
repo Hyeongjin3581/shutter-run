@@ -136,8 +136,11 @@ class Frame:
 
     def __init__(self, b, x, y, heading, flip):
         self.b, self.x, self.y, self.heading, self.flip = b, x, y, heading, flip
+        self.off = 0   # 기믹을 u 방향으로 이만큼 밀어 그린다(앞에 좁은 길목을 붙일 때)
+        self.pre = 0   # 기믹 앞에 붙는 2칸 폭 길목의 길이
 
     def P(self, u, v):
+        u += self.off
         if self.flip:
             v = -1 - v
         x, y = self.x, self.y
@@ -208,12 +211,11 @@ def catwalk(f):
 
 
 def shutter(f):
-    f.carve(0, -6, 4, 5)
+    f.carve(0, -1, 4, 0)   # 셔터까지는 2칸 폭 길
     f.carve(7, -6, 11, 5)
     # 문을 지나 발판을 밟으면 셔터가 12초 동안 내려온다
     f.carve(5, -1, 6, 0)
     f.gate((5, -1, 6, 0), (8, -6, 10, 5), 12, 'shut')
-    f.level(2, 3, 2, 5, 'f')
     f.level(9, -6, 10, -5, 'c')
     f.level(8, -5, 8, -5, 'b')
 
@@ -231,10 +233,9 @@ def cycle(f):
 
 def hold_of(seconds):
     def hold(f):
-        # 유리한 지형 1: 좁은 입구(2칸)와 바로 뒤의 울타리
-        f.carve(0, -1, 1, 0)
-        f.carve(2, -8, 21, 7)
-        f.level(4, -8, 4, 7, 'f')
+        # 유리한 지형 1: 2칸 폭의 긴 길목(6칸). 좀비가 한 줄로 몰려 들어온다
+        f.carve(0, -1, 5, 0)
+        f.carve(6, -8, 21, 7)
         # 유리한 지형 2: 한 줄 계단으로만 오르는 2층 단
         f.level(9, 4, 16, 6, '1')
         f.wall(7, 4, 8, 4)
@@ -250,7 +251,7 @@ def hold_of(seconds):
 
 
 def crate(f):
-    f.carve(0, -6, 8, 5)
+    f.carve(0, -1, 8, 0)   # 상자 길목까지는 2칸 폭 길
     f.carve(13, -6, 19, 5)
     f.level(13, -6, 19, 5, '1')
     # 상자 계단(0.8 → 1.6 → 2층 단). 양옆은 벽이라 앞에서만 오른다
@@ -263,8 +264,6 @@ def crate(f):
     f.level(12, 3, 12, 4, 'l')
     f.gate((12, 3, 12, 4), (13, -2, 15, 1), 11, 'ladder')
     f.carve(20, -2, 21, 1)
-    f.level(3, -6, 3, -3, 'f')
-    f.level(5, 4, 6, 5, 'b')
 
 
 def tower(f):
@@ -300,7 +299,7 @@ def bridge(f):
 
 def airlock(f):
     """에어록: 가운데 방에 들어서면 뒷문이 닫히고(7초) 앞문은 5초 뒤에 열린다"""
-    f.carve(0, -5, 5, 4)
+    f.carve(0, -1, 5, 0)   # 에어록까지는 2칸 폭 길
     f.carve(8, -4, 13, 3)
     f.carve(16, -5, 19, 4)
     f.carve(6, -1, 7, 0)
@@ -612,6 +611,13 @@ def hurdles(f):
         f.level_if(u, -9, u, 8, 'f' if k % 2 else 'b')
 
 
+APPROACH = 6  # 기다리는 문·무너지는 길 앞에 붙는 2칸 폭 길목의 길이(좀비가 한 줄로 몰려 견제가 통한다)
+
+
+def approach_of(fn):
+    return APPROACH if fn in NARROW else 0   # 버티는 철문(hold_of)은 제 안에 6칸 길목이 있다
+
+
 SPEC = {  # 길이, v 범위(벽으로 덮을 자리)
     catwalk: (26, -9, 8), shutter: (12, -7, 6), cycle: (14, -6, 5), crate: (22, -7, 6), tower: (20, -7, 6),
     bridge: (16, -14, 5), airlock: (20, -6, 5), domino: (21, -14, 5), press: (16, -5, 4), drawbridge: (16, -7, 6),
@@ -619,6 +625,7 @@ SPEC = {  # 길이, v 범위(벽으로 덮을 자리)
     steam: (16, -4, 3), zipline: (19, -14, 5), spring: (18, -7, 6), gastunnel: (18, -14, 5), squeeze: (18, -6, 5),
     beam: (20, -7, 6), shaft: (14, -6, 5), rooftop: (22, -8, 7), terraces: (22, -7, 6), loopover: (27, -8, 6), pretzel: (22, -9, 7), pretzel3: (22, -9, 7),
 }
+NARROW = {bridge, domino, drawbridge, rockfall, lever}   # 셔터·에어록·상자는 제 안의 앞쪽 방이 이미 2칸 폭 길이다
 NAMES = {catwalk: '2층 통로', shutter: '셔터', cycle: '여닫이 문', crate: '상자와 사다리', tower: '3층 망루', bridge: '무너지는 다리',
          airlock: '에어록', domino: '도미노 다리', press: '프레스기', drawbridge: '도개교', rockfall: '낙석', lever: '높은 레버',
          closing: '닫히는 지름길', maze: '회전문 미로', collapsing: '무너지는 방', steam: '증기 복도', zipline: '집라인',
@@ -668,7 +675,10 @@ class Turtle:
         self.neck()
         key = fn if fn in SPEC else None
         length, v0, v1 = SPEC[key] if key else (24, -9, 8)
-        self.stations.append((fn, Frame(self.b, self.x, self.y, self.h, flip), length, v0, v1, False))
+        frame = Frame(self.b, self.x, self.y, self.h, flip)
+        frame.pre = approach_of(fn)
+        length += frame.pre
+        self.stations.append((fn, frame, length, v0, v1, False))
         self.names.append(NAMES.get(fn, '철문'))
         self.x += self.h[0] * length
         self.y += self.h[1] * length
@@ -694,7 +704,7 @@ class Turtle:
                 need += it[1]
             else:
                 fn = it[0] if isinstance(it, tuple) else it
-                need += (SPEC[fn][0] if fn in SPEC else 24) + 4
+                need += (SPEC[fn][0] if fn in SPEC else 24) + approach_of(fn) + 4
         assert free >= need, ('no room', free, need, self.names[-3:])
         gaps = len(items) + 1
         base, extra = divmod(free - need, gaps)
@@ -762,7 +772,11 @@ class Turtle:
             for yy in range(y0, y1 + 1):
                 for xx in range(x0, x1 + 1):
                     b.keep.add((xx, yy))
+            if f.pre:
+                f.carve(0, -1, f.pre - 1, 0)   # 길목: 2칸 폭
+            f.off = f.pre
             fn(f)
+            f.off = 0
             f.carve(0, -1, 0, 0)            # 들어오는 곳과 나가는 곳은 반드시 뚫려 있다
             f.carve(length - 1, -1, length - 1, 0)
         # 교차로는 맨 나중에 놓는다(옛 길 위에 지붕을 덮어야 하므로)
@@ -948,7 +962,7 @@ def harbor(path):
     """같은 매듭을 눕힌 항만(가로세로를 맞바꾼다). 폐광에 없는 기믹 14종"""
     b = Builder(190, 170)
     t, sx, sy = knot(b, 9, {
-        'A': [(wire, 10), rockfall, lever, cycle, pretzel],                        # 돌아가는 길은 북쪽(눕히면 서쪽 바깥)
+        'A': [(wire, 8), rockfall, lever, cycle, pretzel],                        # 돌아가는 길은 북쪽(눕히면 서쪽 바깥)
         'B': [shaft],
         'C1': [hold_of(6)],
         'C2': [terraces],

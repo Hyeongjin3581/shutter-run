@@ -86,12 +86,12 @@ public enum Difficulty {
 		return null;
 	}
 
-	/** 좀비탈출 모드: 좀비 속도 = 사람 기본 속도 × 이 값(보통 1.4, 어려움 1.7, 매우 어려움 2.2). 사람은 기관단총을 들고 1.15배로 달린다 */
+	/** 좀비탈출 모드: 좀비 속도 = 사람 기본 속도 × 이 값. 사람(기관단총, 1.15배)과 견주어 보통은 같고, 어려움은 5%, 매우 어려움은 10% 빠르다 */
 	public double escapeSpeedFactor() {
 		return switch (this) {
-			case NORMAL -> 1.4;
-			case HARD -> 1.7;
-			case VERY_HARD -> 2.2;
+			case NORMAL -> 1.15;
+			case HARD -> 1.15 * 1.05;
+			case VERY_HARD -> 1.15 * 1.10;
 		};
 	}
 

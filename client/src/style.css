@@ -928,10 +928,29 @@ body.in-game .page {
   left: 12px;
   right: 12px;
   display: flex;
-  justify-content: space-between;
+  /* 시간·상태·소리·일시정지는 모두 왼쪽 위에 모은다(오른쪽 위는 미니맵 자리) */
+  justify-content: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding-right: 210px;
   font-size: 14px;
   pointer-events: none;
   text-shadow: 0 1px 2px #000;
+}
+
+/* 미니맵: 화면 오른쪽 맨 위(이 구석에는 미니맵만 둔다). 클릭은 게임 화면으로 통과시킨다 */
+.minimap {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 6px;
+  background: rgba(10, 12, 16, 0.72);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  opacity: 0.9;
+  pointer-events: none;
+  image-rendering: pixelated;
 }
 
 .hud-right {
@@ -1103,7 +1122,7 @@ body.in-game .page {
 /* 알림(몇 초 뒤 사라짐) */
 .feed {
   position: absolute;
-  top: 36px;
+  top: 50px;
   left: 12px;
   margin: 0;
   padding: 0;

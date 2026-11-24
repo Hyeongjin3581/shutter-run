@@ -139,7 +139,7 @@ public final class Rules {
 	// 좀비탈출 모드(규칙서 docs/escape-spec.md)
 	/** 사람이 먼저 달아나는 시간. 이 뒤에 좀비가 풀려난다 */
 	public static final double ESCAPE_HEAD_START = 8.0;
-	// 좀비 속도는 사람 기본 속도 × Difficulty.escapeSpeedFactor()(1.2 / 1.5 / 2). 달리기(러너 능력)는 이 모드에서 쓰지 않는다
+	// 좀비 속도는 사람 기본 속도 × Difficulty.escapeSpeedFactor()(사람과 같음 / +5% / +10%). 달리기(러너 능력)는 이 모드에서 쓰지 않는다
 	/** 처음 풀려나는 좀비 수 = BASE + PER_HUMAN × 인원. 그 뒤 REINFORCE_EVERY초마다 인원 수만큼 늘어난다(전체 ESCAPE_MAX_ZOMBIES까지) */
 	public static final int ESCAPE_BASE_ZOMBIES = 3;
 	public static final int ESCAPE_ZOMBIES_PER_HUMAN = 2;

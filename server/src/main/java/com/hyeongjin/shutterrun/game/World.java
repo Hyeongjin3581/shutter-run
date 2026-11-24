@@ -826,7 +826,7 @@ public final class World {
 			released = true;
 			emit(GameEvent.released(target));
 		}
-		double speed = Rules.PLAYER_SPEED * difficulty.escapeSpeedFactor(); // 늘 사람보다 빠르다
+		double speed = Rules.PLAYER_SPEED * difficulty.escapeSpeedFactor(); // 보통은 사람과 같고, 어려움 +5%, 매우 어려움 +10%
 		for (int i = 0; i < 2 && zombies.size() < target; i++) {
 			GameMap.Tile t = escapeSpawnTile(escapeSpawned < escapeZombieTarget(Rules.ESCAPE_HEAD_START));
 			if (t == null) {
