@@ -515,7 +515,8 @@ export class Renderer {
   /** CSS 크기에 맞춰 캔버스 해상도를 정한다. 고해상도 화면(devicePixelRatio)에서 흐려지지 않게 실제 픽셀 수를 늘린다. */
   resize(): void {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = window.devicePixelRatio || 1;
+    // 고해상도 화면에서도 실제 픽셀 수를 너무 키우지 않는다(배율 1.5, 가로 1920px까지): 4K·레티나에서 프레임이 떨어지지 않게
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5, 1920 / Math.max(1, rect.width));
     this.cssW = rect.width;
     this.cssH = rect.height;
     this.canvas.width = Math.round(rect.width * dpr);
@@ -1620,8 +1621,10 @@ export class Renderer {
    * 열린 탈출구, 총구 화염·폭발)만 지운 뒤 화면 위에 덮는다. 표지 그림처럼 어두운 창고에 빛 웅덩이가 생긴다.
    */
   private drawLighting(cam: Camera, f: Frame, exit: [number, number, number, number] | undefined, dpr: number, shx: number, shy: number, now: number): void {
-    const W = this.canvas.width;
-    const H = this.canvas.height;
+    // 조명 층은 부드러운 번짐뿐이라 절반 해상도로 그려 늘려 덮는다(칠할 픽셀이 1/4)
+    const LS = 0.5;
+    const W = Math.ceil(this.canvas.width * LS);
+    const H = Math.ceil(this.canvas.height * LS);
     if (W === 0 || H === 0) return;
     const L = this.lightLayer;
     if (L.width !== W || L.height !== H) {
@@ -1629,9 +1632,9 @@ export class Renderer {
       L.height = H;
     }
     const g = L.getContext('2d')!;
-    const unit = cam.scale * dpr;
-    const px = (x: number) => (x - cam.x) * unit + (this.cssW / 2) * dpr + shx;
-    const py = (y: number) => (y - cam.y) * unit + (this.cssH / 2) * dpr + shy;
+    const unit = cam.scale * dpr * LS;
+    const px = (x: number) => (x - cam.x) * unit + ((this.cssW / 2) * dpr + shx) * LS;
+    const py = (y: number) => (y - cam.y) * unit + ((this.cssH / 2) * dpr + shy) * LS;
     g.globalCompositeOperation = 'source-over';
     g.clearRect(0, 0, W, H);
     const light = LIGHT_BY_DIFFICULTY[f.difficulty ?? 'NORMAL'] ?? LIGHT_BY_DIFFICULTY.NORMAL;
@@ -1675,7 +1678,7 @@ export class Renderer {
     for (let i = 0; i + 2 < acid.length; i += 3) hole(acid[i], acid[i + 1], ACID_RADIUS * 1.2, 0.45 * Math.min(1, acid[i + 2] / 1.5));
     this.ctx.save();
     this.ctx.setTransform(1, 0, 0, 1, 0, 0);
-    this.ctx.drawImage(L, 0, 0);
+    this.ctx.drawImage(L, 0, 0, this.canvas.width, this.canvas.height);
     this.ctx.restore();
   }
 

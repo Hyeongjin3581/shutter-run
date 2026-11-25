@@ -682,6 +682,7 @@ const minimapEl = document.getElementById('minimap') as HTMLCanvasElement;
 /** 맵 전체를 미리 그려 둔 바탕 그림과, 타일 하나의 크기(바탕 그림의 px) */
 let minimapBase: HTMLCanvasElement | null = null;
 let minimapTile = 1;
+let minimapDrawnAt = 0;
 /** 유도 화살표가 가리키는 다음 장치(타일 좌표). 미니맵에도 찍는다 */
 let minimapGuide: { x: number; y: number } | null = null;
 /** 화면에 보이는 미니맵의 긴 변(CSS px) */
@@ -707,6 +708,7 @@ function buildMinimap(map: { rows: string[]; w: number; h: number; levels?: stri
     }
   }
   minimapBase = base;
+  minimapDrawnAt = 0;
   minimapTile = T;
   const scale = MINIMAP_SIZE / Math.max(base.width, base.height);
   minimapEl.width = base.width;
@@ -718,6 +720,10 @@ function buildMinimap(map: { rows: string[]; w: number; h: number; levels?: stri
 /** 매 프레임: 바탕 위에 사람(나 = 노란 점 + 흰 테, 동료 = 하늘색, 쓰러진 사람 = 회색)과 다음 장치(주황 마름모)를 찍는다. 좀비는 찍지 않는다 */
 function drawMinimap(players: { id: number; x: number; y: number; s: string }[]): void {
   if (!minimapBase) return;
+  // 1초에 10번만 다시 그린다(매 프레임 그릴 필요가 없다)
+  const nowMs = performance.now();
+  if (nowMs - minimapDrawnAt < 100) return;
+  minimapDrawnAt = nowMs;
   const g = minimapEl.getContext('2d')!;
   const T = minimapTile;
   g.clearRect(0, 0, minimapEl.width, minimapEl.height);
@@ -1143,7 +1149,7 @@ function showResult(winner: 'HUMANS' | 'ZOMBIES', rows: ResultPlayer[]): void {
 input.onReload = () => connection?.reload();
 // ---------------------------------------------------------------- 바리케이드 설치 모드(6 키)
 // 6을 누르면 마우스가 가리키는 칸에 반투명 바리케이드가 보이고(세울 수 있으면 초록, 없으면 빨강), 클릭하면 그 칸에 세운다.
-// 우클릭·Esc·6을 다시 누르면 그만둔다. 바리케이드가 다 떨어지면 저절로 끝난다. 최종 판단(거리·빈 칸)은 서버가 한다.
+// 세운 뒤에도 설치 모드가 이어져 다른 곳에 또 세울 수 있다. 총 키(1~5)·우클릭·Esc·6을 누르면 그만둔다. 바리케이드가 다 떨어지면 저절로 끝난다. 최종 판단(거리·빈 칸)은 서버가 한다.
 let buildMode = false;
 let ghost: { tx: number; ty: number; ok: boolean } | null = null;
 const BUILD_RANGE = 3;
@@ -1173,7 +1179,7 @@ input.onCanvasClick = (button) => {
   if (button !== 0) return true;
   if (ghost?.ok) {
     connection?.build(ghost.tx, ghost.ty);
-    if ((serverMe?.w ?? 0) <= 1) setBuildMode(false);
+    if ((serverMe?.w ?? 0) <= 1) setBuildMode(false); // 마지막 하나를 세웠으면 끝. 남아 있으면 계속 다른 곳에 세울 수 있다
   } else {
     pushFeed(`여기에는 세울 수 없습니다 — 내 위치에서 ${BUILD_RANGE}칸 안의 빈 바닥만`, 'bad');
   }
@@ -1295,6 +1301,7 @@ let pendingBuy: { gun: GunId | null; at: number } = { gun: null, at: 0 };
 input.onGunKey = (index) => {
   const gun = escapeMode() ? ESCAPE_GUNS[index] : GUN_ORDER[index];
   if (!gun) return;
+  if (buildMode) setBuildMode(false); // 설치 모드에서 총 키를 누르면 설치를 그만두고 그 총을 든다
   const inGame = snapPhase === 'PLAYING' || snapPhase === 'COUNTDOWN';
   const owned = !!serverMe && ((serverMe.o >> GUN_ORDER.indexOf(gun)) & 1) === 1;
   if (!escapeMode() && inGame && serverMe && !owned) {

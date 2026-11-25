@@ -43,6 +43,8 @@ public final class World {
 	/** 좀비 자동 점프: 흐름장 방향으로 이만큼 앞의 바닥을 보고, 이 높이까지의 턱이면 뛰어오른다. */
 	private static final double JUMP_LOOKAHEAD = 0.6;
 	private static final double JUMP_REACH = 0.95;
+	/** 좀비의 한 틱 걸음을 이 길이 이하로 나눠 옮긴다(가파른 계단에서 막히지 않게) */
+	private static final double SUBSTEP = 0.1;
 	/** 받치고 있는 칸을 찾을 때 발 높이와 바닥 높이를 같다고 보는 오차 */
 	private static final double SUPPORT_EPS = 0.05;
 	/** 좀비끼리 서로 미는 것은 발 높이 차가 이보다 작을 때만 */
@@ -151,6 +153,11 @@ public final class World {
 	private int escapeSpawned;
 	private boolean escapeZombies = true;
 	private double nextLagCheckAt;
+
+	/** 테스트·측정용: 길찾기(흐름장) */
+	FlowFieldSteering steering() {
+		return steering;
+	}
 
 	public World(GameMap map) {
 		this(map, new Random());
@@ -1940,9 +1947,27 @@ public final class World {
 		double step = speed * Rules.DT;
 		want[0] = mx;
 		want[1] = my;
-		double[] p = TileCollider.move(mover.of(z), z.x, z.y, Rules.ZOMBIE_RADIUS, mx * step, my * step);
+		// 빠른 좀비가 가파른 계단(한 칸에 1.6)을 오를 때: 한 틱의 걸음이 크면 그 사이에 오르는 높이가 STEP_UP을 넘어
+		// 계단 한가운데에서 벽처럼 막힌다. 걸음을 잘게 나누고(한 번에 0.1칸 이하) 그때마다 발밑 경사를 따라 올려 준다.
+		double fromX = z.x;
+		double fromY = z.y;
+		int parts = Math.max(1, (int) Math.ceil(step * Math.hypot(mx, my) / SUBSTEP));
+		double[] p = null;
+		for (int k = 0; k < parts; k++) {
+			p = TileCollider.move(mover.of(z), z.x, z.y, Rules.ZOMBIE_RADIUS, mx * step / parts, my * step / parts);
+			if (k < parts - 1) {
+				z.x = p[0];
+				z.y = p[1];
+				if (z.grounded && map.hasLevels()) {
+					double g = groundUnder(z.x, z.y, z.z, Rules.ZOMBIE_RADIUS, map.isUnder(z.x, z.y, z.z), z.z);
+					if (g > z.z) {
+						z.z = g; // 오르막만 따라간다(내리막·낙하는 settle이 한다)
+					}
+				}
+			}
+		}
 		// 가려던 거리의 30%도 못 갔으면 막힌 것으로 센다(사다리를 오르는 중은 빼고). 오래 막히면 위의 양보 규칙이 켜진다
-		double advanced = Math.hypot(p[0] - z.x, p[1] - z.y);
+		double advanced = Math.hypot(p[0] - fromX, p[1] - fromY);
 		if (advanced < 0.3 * step * Math.hypot(mx, my) && !map.isLadder(cx, cy)) {
 			z.stuckTicks++;
 		} else {
