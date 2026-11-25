@@ -1108,6 +1108,14 @@ body.in-game .page {
   pointer-events: none;
 }
 
+/* 꾹 누르는 장치 안내: 화면 가운데 아래쪽에 크게 */
+.use-hint {
+  top: auto;
+  bottom: 96px;
+  font-size: 15px;
+  padding: 8px 18px;
+}
+
 #hud-time {
   font-size: 18px;
   font-variant-numeric: tabular-nums;

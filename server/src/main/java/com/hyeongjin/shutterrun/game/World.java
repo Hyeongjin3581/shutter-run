@@ -132,6 +132,8 @@ public final class World {
 	private final double[] gateOpenAt;
 	/** 셔터: 닫아야 하는데 사람이 문 칸에 있어 기다리는 중 */
 	private final boolean[] gateClosing;
+	/** 꾹 누르는 장치의 진행(초) */
+	private final double[] gateCrank;
 	private final List<GameMap.Tile> spawnPicks = new ArrayList<>();
 	private boolean jumpEnabled = true;
 	private boolean released;
@@ -184,6 +186,7 @@ public final class World {
 		this.gateState = new int[map.gates().size()];
 		this.gateOpenAt = new double[map.gates().size()];
 		this.gateClosing = new boolean[map.gates().size()];
+		this.gateCrank = new double[map.gates().size()];
 		this.exitOpen = escape; // 좀비탈출: 탈출구는 처음부터 열려 있다(끝까지 달리면 된다)
 	}
 
@@ -675,7 +678,16 @@ public final class World {
 
 	/** 버티는 중인 철문이 열릴 때까지 남은 초(그 밖에는 0) */
 	public double gateRemaining(int i, double time) {
+		if (map.gates().get(i).cranks()) {
+			return gateState[i] == GATE_OPEN ? 0 : Math.max(0, map.gates().get(i).hold() - gateCrank[i]);
+		}
 		return gateState[i] == GATE_COUNTING ? Math.max(0, gateOpenAt[i] - time) : 0;
+	}
+
+	/** 꾹 누르는 장치의 진행(0~1). 그런 장치가 아니면 0 */
+	public double gateProgress(int i) {
+		GameMap.Gate g = map.gates().get(i);
+		return g.cranks() ? Math.min(1, gateCrank[i] / Math.max(1e-9, g.hold())) : 0;
 	}
 
 	/** 좀비탈출 모드: 고른 총 하나만 들려 준다(탄 가득). 그 모드의 총이 아니면 무시한다 */
@@ -887,6 +899,10 @@ public final class World {
 				gateState[i] = GATE_OPEN; // 밟을 발판이 없다(다음 장치 안내에서 빠진다)
 				continue;
 			}
+			if (g.cranks()) {
+				updateCrank(i, g);
+				continue;
+			}
 			if (gateState[i] == GATE_CLOSED && GameMap.Gate.START.equals(g.kind())) {
 				// 시작 철창: 밟을 발판 없이 판이 시작되자마자 세기 시작해 hold초에 열린다
 				gateState[i] = GATE_COUNTING;
@@ -924,6 +940,42 @@ public final class World {
 				gateClosing[i] = false;
 				terrain.openGate(g);
 			}
+			emit(GameEvent.gateOpen(i, g.kind()));
+		}
+	}
+
+	/**
+	 * 꾹 누르는 장치: 발판 위에서 상호작용 키(점프 키 자리)를 누르고 있는 사람이 있으면 진행이 쌓인다(여럿이 눌러도 한 사람 몫).
+	 * 아무도 누르지 않으면 종류에 따라 유지(crank)·되감김(winch, 절반 속도)·초기화(latch). 다 차면 열리고 그 뒤로는 열려 있다.
+	 */
+	private void updateCrank(int i, GameMap.Gate g) {
+		if (gateState[i] == GATE_OPEN) {
+			return;
+		}
+		boolean held = false;
+		for (Human h : humans.values()) {
+			if (h.isTargetable() && h.hp > 0 && h.jump && g.triggers((int) Math.floor(h.x), (int) Math.floor(h.y))) {
+				held = true;
+				break;
+			}
+		}
+		if (held) {
+			if (gateState[i] != GATE_COUNTING) {
+				gateState[i] = GATE_COUNTING;
+				emit(GameEvent.gate(i, g.hold() - gateCrank[i], g.kind()));
+			}
+			gateCrank[i] += Rules.DT;
+		} else {
+			gateState[i] = GATE_CLOSED;
+			if (GameMap.Gate.LATCH.equals(g.kind())) {
+				gateCrank[i] = 0;
+			} else if (GameMap.Gate.WINCH.equals(g.kind())) {
+				gateCrank[i] = Math.max(0, gateCrank[i] - Rules.DT * 0.5);
+			}
+		}
+		if (gateCrank[i] + TIME_EPS >= g.hold()) {
+			gateState[i] = GATE_OPEN;
+			terrain.openGate(g);
 			emit(GameEvent.gateOpen(i, g.kind()));
 		}
 	}
@@ -981,6 +1033,10 @@ public final class World {
 	public int gateCode(int i, double time) {
 		GameMap.Gate g = map.gates().get(i);
 		int left = (int) Math.ceil(gateRemaining(i, time));
+		if (g.cranks()) {
+			// 꾹 누르는 장치: 아직 손대지 않았으면 200(닫힘), 진행 중이거나 진행이 남아 있으면 200 + 남은 초
+			return gateState[i] == GATE_OPEN ? 0 : gateCrank[i] <= 0 && gateState[i] != GATE_COUNTING ? 200 : 200 + Math.max(1, left);
+		}
 		if (g.opens()) {
 			return gateState[i] == GATE_OPEN ? 0 : 200 + left;
 		}

@@ -101,6 +101,7 @@ const els = {
   resumeBtn: $<HTMLButtonElement>('#resume-btn'),
   abortBtn: $<HTMLButtonElement>('#abort-btn'),
   buildHint: $<HTMLDivElement>('#build-hint'),
+  useHint: $<HTMLDivElement>('#use-hint'),
   mapDesc: $<HTMLParagraphElement>('#map-desc'),
   result: $<HTMLDivElement>('#result'),
   resultTitle: $<HTMLHeadingElement>('#result-title'),
@@ -763,6 +764,33 @@ function drawMinimap(players: { id: number; x: number; y: number; s: string }[])
   if (mine) dot(mine.x, mine.y, 3.8, mine.s === 'A' || mine.s === 'D' ? '#ffe14a' : '#8a8f99', '#ffffff');
 }
 
+/**
+ * 꾹 누르는 장치의 발판에 서 있으면 안내를 띄운다: 누를 키, 남은 시간, 손을 놓았을 때의 처리.
+ * 남은 시간은 스냅숏의 문 칸 코드(200 + 남은 초)에서 읽는다.
+ */
+function renderUseHint(mine: { x: number; y: number; s: string } | undefined, barricades: number[]): void {
+  const gates = maps.find((m) => m.id === currentMapId)?.gates;
+  let text = '';
+  if (gates && mine && mine.s === 'A') {
+    const tx = Math.floor(mine.x);
+    const ty = Math.floor(mine.y);
+    for (const g of gates) {
+      if (g.kind !== 'crank' && g.kind !== 'winch' && g.kind !== 'latch') continue;
+      if (tx < g.tx || tx >= g.tx + g.tw || ty < g.ty || ty >= g.ty + g.th) continue;
+      let left = -1;
+      for (let i = 0; i + 2 < barricades.length; i += 3) {
+        if (barricades[i] === g.x && barricades[i + 1] === g.y && barricades[i + 2] >= 200) left = barricades[i + 2] - 200;
+      }
+      if (left < 0) continue; // 이미 열렸다
+      if (left === 0) left = Math.ceil(g.hold); // 아직 아무도 손대지 않았다
+      const pct = Math.max(0, Math.min(100, Math.round((1 - left / Math.max(1, g.hold)) * 100)));
+      text = `E(또는 스페이스)를 꾹 누르세요 — ${GATE_LABELS[g.kind]} ${pct}% · ${left}초 남음 (${CRANK_NOTES[g.kind]})`;
+    }
+  }
+  if (els.useHint.textContent !== text) els.useHint.textContent = text;
+  els.useHint.hidden = text === '';
+}
+
 /** 방의 맵이 바뀌면 그림과 예측기의 벽을 새 맵으로 바꾼다. */
 function useMap(id: string): void {
   if (id === currentMapId || !rules) return;
@@ -1088,6 +1116,10 @@ function handleEvent(e: GameEventMsg): void {
         showCenter(`철창이 ${sec}초 뒤에 열립니다 — 준비하세요`, sec * 1000);
         break;
       }
+      if (e.type === 'crank' || e.type === 'winch' || e.type === 'latch') {
+        pushFeed(`${GATE_LABELS[e.type]}를 돌리는 중 — ${sec}초 남았습니다. 조작하는 사람을 지켜 주세요!`, 'wave');
+        break;
+      }
       if (e.type === 'break') showCenter(`상자가 ${sec}초 뒤에 부서집니다 — 사다리는 한참 뒤에 내려옵니다`, 3500);
       else if (e.type === 'shut') showCenter(`셔터가 내려왔습니다 — ${sec}초 동안 좀비가 못 넘어옵니다. 지금 벌리세요!`, 3500);
       else if (e.type === 'collapse') showCenter(`다리가 ${sec}초 뒤에 무너집니다 — 건너가세요!`, 3500);
@@ -1100,6 +1132,7 @@ function handleEvent(e: GameEventMsg): void {
       else if (e.type === 'break') pushFeed('상자 계단이 부서졌습니다', 'wave');
       else if (e.type === 'ladder') pushFeed('사다리가 내려왔습니다 — 좀비가 올라옵니다', 'wave');
       else if (e.type === 'collapse') showCenter('다리가 무너졌습니다 — 좀비는 먼 길로 돌아와야 합니다', 3000);
+      else if (e.type === 'crank' || e.type === 'winch' || e.type === 'latch') showCenter('탈출구가 열렸습니다 — 모두 뛰세요!', 3500);
       else showCenter('철문이 열렸습니다 — 달리세요!', 2500);
       break;
     case 'exitOpened':
@@ -1331,7 +1364,9 @@ function zoneSpeed(x: number, y: number, z: number): number {
 }
 
 /** 유도 화살표에 붙는 장치 이름 */
-const GATE_LABELS: Record<string, string> = { hold: '철문', shut: '셔터', collapse: '다리', break: '상자 계단' };
+const GATE_LABELS: Record<string, string> = { hold: '철문', shut: '셔터', collapse: '다리', break: '상자 계단', crank: '권양기', winch: '셔터 손잡이', latch: '레버' };
+/** 꾹 누르는 장치(상호작용 키): 손을 놓았을 때의 처리 설명 */
+const CRANK_NOTES: Record<string, string> = { crank: '손을 놓아도 그대로', winch: '손을 놓으면 되감긴다', latch: '손을 놓으면 처음부터' };
 
 /** 탈출맵의 대표 이미지(public/assets/art/maps). 없으면 작은 지도로 대신한다 */
 function mapPicture(m: { id: string; mode?: string; rows: string[]; w: number; h: number; levels?: string[] | null }, px: number): HTMLElement {
@@ -1533,8 +1568,9 @@ function inputTick(): void {
   const { mx, my } = input.direction();
   // 화면이 지금 그리는 시각을 같이 보낸다: 서버는 그 시각의 좀비 위치로 명중을 판정한다(보이는 대로 맞게)
   // 점프: 스페이스를 누르고 있는 동안. 카운트다운 중에는 서버가 움직이지 않으므로 보내지도 예측하지도 않는다
+  const use = input.jumping(); // 상호작용 키(E·스페이스): 좀비탈출의 꾹 누르는 장치. 예전 점프 칸(j)에 실어 보낸다
   const jump = false; // 점프는 없앴다(2026-11-20). 층 이동은 계단과 사다리로만 한다. 서버(Room)도 점프 입력을 받지 않는다
-  const seq = connection.input(mx, my, currentAim, input.firing(), lastViewTime, currentAimDist, jump);
+  const seq = connection.input(mx, my, currentAim, input.firing(), lastViewTime, currentAimDist, use);
   // 카운트다운 중에는 서버가 움직이지 않으므로 예측도 제자리. 총과 상관없이 속도는 같다.
   // 좀비탈출의 총은 이동 속도가 다르다(서버 World.moveHumans와 같은 배수)
   const gunSpeed = rules.guns.find((g) => g.id === serverMe!.g)?.speed ?? 1;
@@ -1616,6 +1652,7 @@ function frame(now: number): void {
     : view.players;
   const mineAny = players.find((p) => p.id === myId);
   drawMinimap(players);
+  renderUseHint(mineAny, view.barricades);
   // 내가 조종할 수 있는 상태: 살아 있고 탈출하지 않음(최신 스냅숏 기준)
   const controllable = !!predicted && !!serverMe;
   // 관전자(게임 중에 들어온 사람, 탈락·탈출한 사람)는 남아 있는 첫 번째 플레이어를 따라간다.

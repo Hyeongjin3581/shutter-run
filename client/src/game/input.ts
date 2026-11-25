@@ -8,7 +8,7 @@ const DOWN = new Set(['KeyS', 'ArrowDown']);
 const LEFT = new Set(['KeyA', 'ArrowLeft']);
 const RIGHT = new Set(['KeyD', 'ArrowRight']);
 const GUN_KEYS: Record<string, number> = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4 };
-const GAME_KEYS = new Set([...UP, ...DOWN, ...LEFT, ...RIGHT, 'Space']);
+const GAME_KEYS = new Set([...UP, ...DOWN, ...LEFT, ...RIGHT, 'Space', 'KeyE']);
 
 export interface InputState {
   mx: number;
@@ -112,9 +112,11 @@ export class InputController {
     return this.enabled && this.mouseDown;
   }
 
-  /** 점프: 스페이스를 누르고 있는 동안. 땅에 닿을 때마다 뛰는 것은 서버(와 예측기)가 정한다 */
+  /**
+   * 상호작용: E 또는 스페이스를 누르고 있는 동안(좀비탈출의 꾹 누르는 장치). 예전 점프 키 자리를 쓴다 — 서버로는 같은 칸(j)에 실어 보낸다
+   */
   jumping(): boolean {
-    return this.enabled && this.pressed.has('Space');
+    return this.enabled && (this.pressed.has('Space') || this.pressed.has('KeyE'));
   }
 }
 

@@ -57,6 +57,14 @@ public final class GameMap implements Solid {
 		public static final String CYCLE = "cycle";
 		/** 시작 철창: 발판 없이 판이 시작되고 hold초 뒤에 저절로 열린다 */
 		public static final String START = "start";
+		/**
+		 * 꾹 누르는 장치(최종 셔터·권양기 등): 발판 위에서 상호작용 키를 누르고 있는 동안만 진행이 쌓이고 hold초가 차면 열린다.
+		 * 손을 놓았을 때: crank = 진행 유지, winch = 천천히 되감김(절반 속도), latch = 처음부터 다시.
+		 * 누르던 사람이 쓰러지면 손을 놓은 것과 같고, 다른 사람이 이어서 누를 수 있다.
+		 */
+		public static final String CRANK = "crank";
+		public static final String WINCH = "winch";
+		public static final String LATCH = "latch";
 
 		public Gate(int x, int y, int w, int h, int tx, int ty, int tw, int th, double hold) {
 			this(x, y, w, h, tx, ty, tw, th, hold, HOLD, null);
@@ -77,7 +85,12 @@ public final class GameMap implements Solid {
 
 		/** 닫힌 채로 시작해 시간이 지나면 열리는 것(철문, 내려오는 사다리) */
 		public boolean opens() {
-			return HOLD.equals(kind) || LADDER.equals(kind) || START.equals(kind);
+			return HOLD.equals(kind) || LADDER.equals(kind) || START.equals(kind) || cranks();
+		}
+
+		/** 상호작용 키를 꾹 눌러 여는 장치인가 */
+		public boolean cranks() {
+			return CRANK.equals(kind) || WINCH.equals(kind) || LATCH.equals(kind);
 		}
 
 		/** 열린 채로 시작해 시간이 지나면 끝까지 막히는 것(다리, 부서지는 상자) */

@@ -171,6 +171,76 @@ class EscapeTest {
 		assertThat(w2.human(1).gun()).isEqualTo(Gun.E_SMG); // 쓰러져도 고른 총은 그대로
 	}
 
+	/** 발판(8~10, 1~3) 위에서 상호작용 키를 누른 채(use) 또는 놓은 채 seconds초 흐른다 */
+	private static double hold(World w, double from, double seconds, boolean use, long[] seq) {
+		double t = from;
+		for (int i = 0; i < Math.round(seconds / Rules.DT); i++) {
+			w.setInput(1, seq[0]++, 0, 0, 0, false, Double.NaN, Double.NaN, use);
+			w.step(t);
+			t += Rules.DT;
+		}
+		return t;
+	}
+
+	@Test
+	void 꾹_누르는_장치는_누르는_동안만_진행되고_손을_놓으면_종류대로_유지_되감김_초기화된다() {
+		double[] afterRelease = new double[3];
+		String[] kinds = { "crank", "winch", "latch" };
+		for (int k = 0; k < 3; k++) {
+			GameMap map = MapLoader.parse(new MapLoader.MapFile("e", "hall", "", 24, 5, ROWS, null, "escape",
+					List.of(new GameMap.Gate(11, 2, 1, 1, 8, 1, 3, 3, 4.0, kinds[k]))));
+			World w = new World(map, new Random(7));
+			w.setEscapeZombies(false);
+			w.setJumpEnabled(false);
+			w.spawn(1);
+			long[] seq = { 1 };
+			w.teleport(1, 9.5, 2.5);
+			assertThat(w.terrain().isWall(11, 2)).isTrue(); // 닫힌 채로 시작한다
+			double t = hold(w, 0, 3.0, false, seq); // 발판에 서 있기만 해서는 열리지 않는다
+			assertThat(w.gateProgress(0)).isZero();
+			assertThat(w.gateState(0)).isEqualTo(World.GATE_CLOSED);
+			t = hold(w, t, 2.0, true, seq); // 2초 누른다(절반)
+			assertThat(w.gateProgress(0)).isCloseTo(0.5, org.assertj.core.data.Offset.offset(0.02));
+			assertThat(w.gateState(0)).isEqualTo(World.GATE_COUNTING);
+			assertThat(w.gateCode(0, t)).isEqualTo(202);
+			assertThat(w.drainEvents()).anyMatch(e -> e.kind().equals("gate") && kinds[0].length() > 0);
+			t = hold(w, t, 1.0, false, seq); // 1초 놓는다
+			afterRelease[k] = w.gateProgress(0);
+			assertThat(w.gateState(0)).isEqualTo(World.GATE_CLOSED);
+			assertThat(w.terrain().isWall(11, 2)).isTrue();
+			t = hold(w, t, 4.05, true, seq); // 다시 끝까지 누른다
+			assertThat(w.gateState(0)).isEqualTo(World.GATE_OPEN);
+			assertThat(w.terrain().isWall(11, 2)).isFalse();
+			assertThat(w.drainEvents()).anyMatch(e -> e.kind().equals("gateOpen"));
+			hold(w, t, 1.0, false, seq); // 열린 뒤에는 손을 놓아도 열려 있다
+			assertThat(w.terrain().isWall(11, 2)).isFalse();
+		}
+		assertThat(afterRelease[0]).isCloseTo(0.5, org.assertj.core.data.Offset.offset(0.02)); // 유지
+		assertThat(afterRelease[1]).isCloseTo(0.375, org.assertj.core.data.Offset.offset(0.02)); // 절반 속도로 되감김
+		assertThat(afterRelease[2]).isZero(); // 초기화
+	}
+
+	@Test
+	void 꾹_누르는_장치는_발판_밖에서는_눌러도_소용없고_쓰러지면_멈춘다() {
+		GameMap map = MapLoader.parse(new MapLoader.MapFile("e", "hall", "", 24, 5, ROWS, null, "escape",
+				List.of(new GameMap.Gate(11, 2, 1, 1, 8, 1, 3, 3, 4.0, "crank"))));
+		World w = new World(map, new Random(7));
+		w.setEscapeZombies(false);
+		w.setJumpEnabled(false);
+		w.spawn(1);
+		long[] seq = { 1 };
+		w.teleport(1, 5.5, 2.5); // 발판 밖
+		double t = hold(w, 0, 2.0, true, seq);
+		assertThat(w.gateProgress(0)).isZero();
+		w.teleport(1, 9.5, 2.5);
+		t = hold(w, t, 1.0, true, seq);
+		double before = w.gateProgress(0);
+		assertThat(before).isGreaterThan(0.2);
+		w.human(1).hp = 0; // 쓰러졌다: 손을 놓은 것과 같다
+		hold(w, t, 1.0, true, seq);
+		assertThat(w.gateProgress(0)).isEqualTo(before);
+	}
+
 	@Test
 	void 셔터는_발판을_밟으면_닫혔다가_다시_열리고_좀비를_막는다() {
 		GameMap map = MapLoader.parse(new MapLoader.MapFile("e", "hall", "", 24, 5, ROWS, null, "escape",
@@ -416,7 +486,9 @@ class EscapeTest {
 		// 아직 안 내려온 사다리는 길로 치지 않는다(먼저 가는 사람은 상자 계단으로 오른다)
 		boolean[] closedLadder = new boolean[tiles];
 		for (GameMap.Gate g : map.gates()) {
-			if (GameMap.Gate.LADDER.equals(g.kind())
+			// 시간이 지나야 열리는 측면 문(선택형, 1층 발판)은 사람이 지나는 길로 치지 않는다 — 좀비의 진입로다
+			boolean sideDoor = Boolean.TRUE.equals(g.opt()) && g.isHold() && map.levelAt(g.tx(), g.ty()) == GameMap.LEVEL_GROUND;
+			if (GameMap.Gate.LADDER.equals(g.kind()) || sideDoor
 					|| (soloGround && g.opens() && map.levelAt(g.tx(), g.ty()) != GameMap.LEVEL_GROUND)) {
 				for (int y = g.y(); y < g.y() + g.h(); y++) {
 					for (int x = g.x(); x < g.x() + g.w(); x++) {
@@ -490,8 +562,9 @@ class EscapeTest {
 			double dx = gx - h.x();
 			double dy = gy - h.y();
 			double len = Math.hypot(dx, dy);
+			// 상호작용 키는 늘 누르고 있다(꾹 누르는 장치 앞에 서면 저절로 돌린다. 점프는 꺼져 있다)
 			w.setInput(1, seq++, len > 1e-6 ? dx / len : 0, len > 1e-6 ? dy / len : 0, 0, false, Double.NaN, Double.NaN,
-					false);
+					true);
 			w.step(t);
 			if (h.isEscaped()) {
 				return t;
@@ -558,6 +631,40 @@ class EscapeTest {
 				}
 				assertThat(w.gateState(i)).as(id + " 장치 " + i).isEqualTo(bridge ? World.GATE_FALLEN : World.GATE_OPEN);
 			}
+		}
+	}
+
+	@Test
+	void 층을_오가는_맵의_최종_장치는_꾹_눌러야_열리고_발판까지의_걸음_수를_잰다() {
+		for (String id : List.of("bazaar", "rampart", "highrise")) {
+			GameMap map = MapLoader.loadResource("maps/" + id + ".json");
+			World w = new World(map, new Random(3));
+			w.spawn(1);
+			StringBuilder sb = new StringBuilder("TIMING " + id);
+			int cranks = 0;
+			for (int i = 0; i < map.gates().size(); i++) {
+				GameMap.Gate g = map.gates().get(i);
+				if (GameMap.Gate.START.equals(g.kind()) || g.cycles()) {
+					continue;
+				}
+				cranks += g.cranks() ? 1 : 0;
+				// 발판 칸 가운데 시작에서 가장 가까운 칸까지의 걸음 수(철문은 열린 것으로 본다)
+				int best = Integer.MAX_VALUE;
+				for (int y = g.ty(); y < g.ty() + g.th(); y++) {
+					for (int x = g.tx(); x < g.tx() + g.tw(); x++) {
+						int p = w.progressAt(x + 0.5, y + 0.5);
+						if (p >= 0) {
+							best = Math.min(best, p);
+						}
+					}
+				}
+				sb.append(" | ").append(g.kind()).append(Boolean.TRUE.equals(g.opt()) ? "(선택)" : "").append(" 발판=").append(best)
+						.append("걸음 ").append(g.hold()).append("초");
+			}
+			GameMap.Tile e = map.exits().get(0);
+			sb.append(" | 탈출구=").append(w.progressAt(e.cx(), e.cy())).append("걸음");
+			System.out.println(sb);
+			assertThat(cranks).as(id + " 꾹 누르는 최종 장치").isEqualTo(1);
 		}
 	}
 
