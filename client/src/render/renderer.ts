@@ -400,6 +400,8 @@ export class Renderer {
   private roundTime = 0;
   /** 좀비탈출의 장치 칸 → 종류(닫힌 칸을 종류에 맞게 그린다) */
   private gateKinds = new Map<number, string>();
+  /** 꾹 누르는 장치의 칸 → 다 누르는 데 걸리는 초(진행률을 그림으로 보여 줄 때 쓴다) */
+  private gateHolds = new Map<number, number>();
   private readonly hitAt = new Map<number, number>();
   /** 걸음 상태: 'p'+플레이어 id, 'z'+좀비 id */
   private readonly motions = new Map<string, Motion>();
@@ -475,8 +477,16 @@ export class Renderer {
     this.map = map;
     this.guide = null;
     this.gateKinds.clear();
+    this.gateHolds.clear();
     for (const g of map.gates ?? []) {
-      for (let y = g.y; y < g.y + g.h; y++) for (let x = g.x; x < g.x + g.w; x++) this.gateKinds.set(y * map.w + x, g.kind ?? 'hold');
+      for (let y = g.y; y < g.y + g.h; y++) {
+        for (let x = g.x; x < g.x + g.w; x++) {
+          // 같은 칸에 장치가 둘이면(도개교: 무너지는 다리 + 권양기) 꾹 누르는 장치가 우선이다
+          const cranks = g.kind === 'crank' || g.kind === 'winch' || g.kind === 'latch';
+          if (cranks || !this.gateHolds.has(y * map.w + x)) this.gateKinds.set(y * map.w + x, g.kind ?? 'hold');
+          if (cranks) this.gateHolds.set(y * map.w + x, g.hold);
+        }
+      }
     }
     this.mapLayer = null;
     this.roofLayer = null;
@@ -881,6 +891,32 @@ export class Renderer {
         // 곧 무너질 다리: 빨갛게 깜빡인다(아직 지나갈 수 있다)
         ctx.fillStyle = `rgba(255, 60, 40, ${0.25 + 0.3 * Math.abs(Math.sin(performance.now() / 120))})`;
         ctx.fillRect(tx, ty, 1, 1);
+        continue;
+      }
+      const crankHold = this.gateHolds.get(ty * (this.map?.w ?? 0) + tx);
+      if (hp >= 200 && crankHold !== undefined) {
+        // 꾹 누르는 장치(셔터·도개교·출구): 진행률만큼 실제로 올라간다 — 위쪽은 아직 내려와 있는 셔터, 아래쪽은 열린 틈(밝은 바닥)
+        const p = hp === 200 ? 0 : Math.max(0, Math.min(1, 1 - (hp - 200) / Math.max(1, crankHold)));
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(tx, ty, 1, 1 - p * 0.92);
+        ctx.clip();
+        this.drawGateTile(tx, ty, hp > 200, 'hold');
+        ctx.restore();
+        if (p > 0) {
+          ctx.fillStyle = `rgba(255, 236, 170, ${0.18 + 0.5 * p})`;
+          ctx.fillRect(tx, ty + 1 - p * 0.92, 1, p * 0.92);
+          ctx.fillStyle = '#ffd24a'; // 셔터 아랫단(올라가는 선)
+          ctx.fillRect(tx, ty + 1 - p * 0.92 - 0.06, 1, 0.08);
+        }
+        // 체인: 진행 중이면 흔들린다
+        ctx.strokeStyle = 'rgba(210, 215, 225, 0.85)';
+        ctx.lineWidth = 0.05;
+        const sway = hp > 200 ? Math.sin(performance.now() / 90 + tx) * 0.04 : 0;
+        ctx.beginPath();
+        ctx.moveTo(tx + 0.5, ty);
+        ctx.lineTo(tx + 0.5 + sway, ty + (1 - p * 0.92) * 0.5);
+        ctx.stroke();
         continue;
       }
       if (hp >= 200) {

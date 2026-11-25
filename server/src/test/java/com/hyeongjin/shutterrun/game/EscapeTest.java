@@ -489,7 +489,7 @@ class EscapeTest {
 			// 시간이 지나야 열리는 측면 문(선택형, 1층 발판)은 사람이 지나는 길로 치지 않는다 — 좀비의 진입로다
 			boolean sideDoor = Boolean.TRUE.equals(g.opt()) && g.isHold() && map.levelAt(g.tx(), g.ty()) == GameMap.LEVEL_GROUND;
 			if (GameMap.Gate.LADDER.equals(g.kind()) || sideDoor
-					|| (soloGround && g.opens() && map.levelAt(g.tx(), g.ty()) != GameMap.LEVEL_GROUND)) {
+					|| (soloGround && Boolean.TRUE.equals(g.opt()) && g.opens() && map.tileFloor(g.tx(), g.ty()) > 1.0)) {
 				for (int y = g.y(); y < g.y() + g.h(); y++) {
 					for (int x = g.x(); x < g.x() + g.w(); x++) {
 						closedLadder[y * w + x] = true;
@@ -589,7 +589,7 @@ class EscapeTest {
 			w.spawn(1);
 			for (int i = 0; i < map.gates().size(); i++) {
 				GameMap.Gate g = map.gates().get(i);
-				if (g.opens() && map.levelAt(g.tx(), g.ty()) != GameMap.LEVEL_GROUND) {
+				if (Boolean.TRUE.equals(g.opt()) && g.opens() && map.tileFloor(g.tx(), g.ty()) > 1.0) {
 					w.openGate(i);
 				}
 			}
@@ -631,6 +631,328 @@ class EscapeTest {
 				}
 				assertThat(w.gateState(i)).as(id + " 장치 " + i).isEqualTo(bridge ? World.GATE_FALLEN : World.GATE_OPEN);
 			}
+		}
+	}
+
+	// ---------------------------------------------------------------- 길목 통행 규칙: "갈 수 있다"와 "아직 갈 수 없다"
+
+	/** (fromX, fromY)에서 걸어서 닿는 칸(두 겹). closed에 든 장치의 칸은 벽으로 본다. 그 밖의 장치는 열린 것으로 본다 */
+	private static boolean[] reach(GameMap map, java.util.Set<Integer> closed, int fromX, int fromY) {
+		int w = map.width();
+		int tiles = w * map.height();
+		boolean[] wall = new boolean[tiles];
+		for (int i : closed) {
+			GameMap.Gate g = map.gates().get(i);
+			for (int y = g.y(); y < g.y() + g.h(); y++) {
+				for (int x = g.x(); x < g.x() + g.w(); x++) {
+					wall[y * w + x] = true;
+				}
+			}
+		}
+		boolean[] seen = new boolean[tiles * 2];
+		ArrayDeque<Integer> queue = new ArrayDeque<>();
+		seen[fromY * w + fromX] = true;
+		queue.add(fromY * w + fromX);
+		int[][] dirs = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+		while (!queue.isEmpty()) {
+			int node = queue.poll();
+			boolean up = node >= tiles;
+			int tile = up ? node - tiles : node;
+			for (int[] d : dirs) {
+				int nx = tile % w + d[0];
+				int ny = tile / w + d[1];
+				if (map.isWall(nx, ny) || wall[ny * w + nx]) {
+					continue;
+				}
+				for (int layer = 0; layer < 2; layer++) {
+					int next = ny * w + nx + layer * tiles;
+					if (!seen[next] && map.canMove(tile % w, tile / w, up, nx, ny, layer == 1)) {
+						seen[next] = true;
+						queue.add(next);
+					}
+				}
+			}
+		}
+		return seen;
+	}
+
+	private static boolean reaches(GameMap map, boolean[] seen, int x0, int y0, int w, int h) {
+		int tiles = map.width() * map.height();
+		for (int y = y0; y < y0 + h; y++) {
+			for (int x = x0; x < x0 + w; x++) {
+				if (seen[y * map.width() + x] || seen[y * map.width() + x + tiles]) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	@Test
+	void 세_맵의_막힌_길은_실제로_막혀_있고_열리면_지나갈_수_있다() {
+		for (String id : List.of("bazaar", "rampart", "highrise")) {
+			provePassages(id);
+		}
+	}
+
+	private static void provePassages(String id) {
+		GameMap map = MapLoader.loadResource("maps/" + id + ".json");
+		GameMap.Tile s = map.humanSpawns().get(0);
+		GameMap.ExitZone exit = map.exitZones().get(0);
+		int shutter = -1;
+		int firstDoor = -1;
+		java.util.Set<Integer> late = new java.util.HashSet<>(); // 뒤늦게 열리는 문·동료가 내려 주는 사다리(처음에는 닫혀 있다)
+		for (int i = 0; i < map.gates().size(); i++) {
+			GameMap.Gate g = map.gates().get(i);
+			if (g.cranks()) {
+				shutter = i;
+			} else if (g.isHold() && !Boolean.TRUE.equals(g.opt()) && firstDoor < 0) {
+				firstDoor = i;
+			} else if (Boolean.TRUE.equals(g.opt()) && g.opens()) {
+				late.add(i);
+			}
+		}
+		GameMap.Gate chain = map.gates().get(shutter);
+		// 1) 체인 셔터가 닫혀 있으면, 다른 문이 모두 열려 있어도 시작에서 탈출 칸까지 가는 길은 없다
+		boolean[] before = reach(map, java.util.Set.of(shutter), s.x(), s.y());
+		assertThat(reaches(map, before, exit.x(), exit.y(), exit.w(), exit.h())).as(id + " " + "셔터가 닫힌 동안 탈출 칸").isFalse();
+		assertThat(reaches(map, before, chain.tx(), chain.ty(), chain.tw(), chain.th())).as(id + " " + "체인 자리까지는 간다").isTrue();
+		// 2) 셔터가 열리면 체인 자리에서 탈출 칸에 닿는다(조작자도 자기 발로 나간다)
+		boolean[] after = reach(map, java.util.Set.of(), chain.tx(), chain.ty());
+		assertThat(reaches(map, after, exit.x(), exit.y(), exit.w(), exit.h())).as(id + " " + "셔터가 열린 뒤 탈출 칸").isTrue();
+		// 3) 첫 철문이 닫혀 있는 동안에는 2층·3층으로 돌아도 그 너머(체인 자리)로 못 간다 — 건너뛰는 길이 없다
+		java.util.Set<Integer> closed = new java.util.HashSet<>(late);
+		closed.add(firstDoor);
+		closed.add(shutter);
+		boolean[] held = reach(map, closed, s.x(), s.y());
+		GameMap.Gate door = map.gates().get(firstDoor);
+		assertThat(reaches(map, held, door.tx(), door.ty(), door.tw(), door.th())).as(id + " " + "첫 철문의 발판까지는 간다").isTrue();
+		assertThat(reaches(map, held, chain.tx(), chain.ty(), chain.tw(), chain.th())).as(id + " " + "첫 철문이 닫힌 동안 체인 자리").isFalse();
+		// 4) 뒤늦게 열리는 문·사다리가 닫혀 있어도(처음 상태) 본선으로 끝까지 간다 — 지름길은 없어도 된다
+		boolean[] main = reach(map, late, s.x(), s.y());
+		assertThat(reaches(map, main, exit.x(), exit.y(), exit.w(), exit.h())).as(id + " " + "지름길 없이 탈출 칸").isTrue();
+	}
+
+	/**
+	 * 같은 판에서 선두와 후발 생존자(선두보다 delay초 늦게 출발)가 달리고 좀비가 쫓는다. 사람은 쏘지 않고 다치지 않는다(닿은 시각만 적는다).
+	 * @return [A 선두가 첫 철문 발판, B 후발대가 첫 철문 발판, C 좀비가 그 구역에서 처음 닿음, D 첫 철문 열림,
+	 *          A2 선두가 최종 장치, B2 후발대가 최종 장치, C2 최종 구역에서 처음 닿음, D2 최종 장치 열림, 선두 탈출, 후발대 탈출]. 없으면 -1
+	 */
+	private static double[] measure(GameMap map, double delay, Difficulty difficulty, boolean shoot) {
+		return measure(map, delay, difficulty, shoot, 2, false);
+	}
+
+	/** people: 사람 수(1 또는 2). mortal: 다치게 둔다(쓰러지면 거기서 끝 — 탈출 시각이 -1로 남는다). shoot이면 길에서 벗어난 다리 발판도 밟는다 */
+	private static double[] measure(GameMap map, double delay, Difficulty difficulty, boolean shoot, int people, boolean mortal) {
+		World w = new World(map, new Random(11));
+		w.setJumpEnabled(false);
+		w.setDifficulty(difficulty);
+		for (int id = 1; id <= people; id++) {
+			w.spawn(id);
+		}
+		int[] dist = exitDistance(map);
+		int width = map.width();
+		int tiles = width * map.height();
+		int first = -1;
+		int last = -1;
+		for (int i = 0; i < map.gates().size(); i++) {
+			GameMap.Gate g = map.gates().get(i);
+			if (g.cranks()) {
+				last = i;
+			} else if (g.isHold() && !Boolean.TRUE.equals(g.opt()) && first < 0) {
+				first = i;
+			}
+		}
+		double[] out = new double[10];
+		Arrays.fill(out, -1);
+		double cage = map.gates().stream().filter(g -> GameMap.Gate.START.equals(g.kind())).mapToDouble(GameMap.Gate::hold).max()
+				.orElse(0);
+		int[][] dirs = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+		long seq = 0;
+		for (double t = 0; t < map.roundSeconds(); t += Rules.DT) {
+			for (int id = 1; id <= people; id++) {
+				Human h = w.human(id);
+				if (h.isEscaped() || h.hp() <= 0) {
+					continue;
+				}
+				int tx = (int) Math.floor(h.x());
+				int ty = (int) Math.floor(h.y());
+				boolean up = map.roofAt(tx, ty) > 0 && !map.isUnder(h.x(), h.y(), h.z());
+				int here = ty * width + tx + (up ? tiles : 0);
+				int best = dist[here] < 0 ? Integer.MAX_VALUE : dist[here];
+				double gx = tx + 0.5;
+				double gy = ty + 0.5;
+				for (int[] d : dirs) {
+					int nx = tx + d[0];
+					int ny = ty + d[1];
+					if (map.isWall(nx, ny)) {
+						continue;
+					}
+					for (int layer = 0; layer < 2; layer++) {
+						int next = ny * width + nx + layer * tiles;
+						if (dist[next] >= 0 && dist[next] < best && map.canMove(tx, ty, up, nx, ny, layer == 1)) {
+							best = dist[next];
+							gx = nx + 0.5;
+							gy = ny + 0.5;
+						}
+					}
+				}
+				double dx = gx - h.x();
+				double dy = gy - h.y();
+				double len = Math.hypot(dx, dy);
+				boolean go = id == 1 || t >= cage + delay; // 후발대는 철창이 열리고 delay초 뒤에 출발한다
+				// shoot: 8칸 안의 가장 가까운 좀비를 겨눠 쏜다(걸으면서. 맞은 좀비는 밀려나고 잠깐 멈춘다)
+				double aim = 0;
+				boolean fire = false;
+				if (shoot) {
+					double near = 8.0;
+					for (Zombie z : w.zombies()) {
+						double zd = Math.hypot(z.x() - h.x(), z.y() - h.y());
+						if (zd < near) {
+							near = zd;
+							aim = Math.atan2(z.y() - h.y(), z.x() - h.x());
+							fire = true;
+						}
+					}
+				}
+				w.setInput(id, seq, go && len > 1e-6 ? dx / len : 0, go && len > 1e-6 ? dy / len : 0, aim, fire, Double.NaN, Double.NaN,
+						true);
+				for (int k = 0; k < 2; k++) {
+					int gi = k == 0 ? first : last;
+					if (gi >= 0 && map.gates().get(gi).triggers(tx, ty) && out[k * 4 + (id - 1)] < 0) {
+						out[k * 4 + (id - 1)] = t;
+					}
+				}
+			}
+			seq++;
+			// 익숙한 팀(shoot): 마지막 사람이 널다리를 건너면 옆의 발판을 밟아 다리를 무너뜨린다
+			if (shoot) {
+				for (int i = 0; i < map.gates().size(); i++) {
+					GameMap.Gate g = map.gates().get(i);
+					boolean lever = GameMap.Gate.COLLAPSE.equals(g.kind())
+							|| (GameMap.Gate.SHUT.equals(g.kind()) && Boolean.TRUE.equals(g.opt()));
+					if (!lever || w.gateState(i) != World.GATE_CLOSED) {
+						continue;
+					}
+					boolean all = true;
+					for (int id = 1; id <= people; id++) {
+						Human h = w.human(id);
+						int here = (int) Math.floor(h.y()) * width + (int) Math.floor(h.x());
+						all &= h.isEscaped() || h.hp() <= 0 || (dist[here] >= 0 && dist[here] < dist[g.y() * width + g.x()] - g.h() - g.w());
+					}
+					if (all) {
+						w.tripGate(i, t);
+					}
+				}
+			}
+			w.step(t);
+			for (int id = 1; id <= people; id++) {
+				Human h = w.human(id);
+				if (h.hp() < Rules.PLAYER_HP) {
+					// 닿았다: 첫 철문이 아직 닫혀 있으면 첫 방어 구역, 최종 장치에 누가 도착한 다음이면 최종 구역
+					if (out[2] < 0 && out[0] >= 0 && first >= 0 && w.gateState(first) != World.GATE_OPEN) {
+						out[2] = t;
+					} else if (out[6] < 0 && out[4] >= 0) {
+						out[6] = t;
+					}
+					if (!mortal) {
+						h.hp = Rules.PLAYER_HP;
+					}
+				}
+				if (h.isEscaped() && out[8 + id - 1] < 0) {
+					out[8 + id - 1] = t;
+				}
+			}
+			if (first >= 0 && out[3] < 0 && w.gateState(first) == World.GATE_OPEN) {
+				out[3] = t;
+			}
+			if (last >= 0 && out[7] < 0 && w.gateState(last) == World.GATE_OPEN) {
+				out[7] = t;
+			}
+			if (out[8] >= 0 && (people < 2 || out[9] >= 0)) {
+				break;
+			}
+		}
+		return out;
+	}
+
+	@Test
+	void 세_맵에서_후발대는_좀비가_닿기_전에_자리를_잡고_마지막_조작자도_탈출한다() {
+		for (String id : List.of("bazaar", "rampart", "highrise")) {
+			measureMap(id);
+		}
+	}
+
+	private static void measureMap(String id) {
+		GameMap map = MapLoader.loadResource("maps/" + id + ".json");
+		for (Difficulty d : Difficulty.values()) {
+			double[] f = measure(map, 5.0, d, true);
+			System.out.println(String.format("MEASURE " + id + " %s 사격 | 첫 철문: A=%.1f B=%.1f C=%.1f D=%.1f | 최종: A=%.1f B=%.1f C=%.1f D=%.1f | 탈출 선두=%.1f 후발=%.1f",
+					d, f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8], f[9]));
+			double[] m = measure(map, 5.0, d, false);
+			System.out.println(String.format(
+					"MEASURE " + id + " %s | 첫 철문: A=%.1f B=%.1f C=%.1f D=%.1f (C-B=%.1f, D-C=%.1f) | 최종: A=%.1f B=%.1f C=%.1f D=%.1f | 탈출 선두=%.1f 후발=%.1f",
+					d, m[0], m[1], m[2], m[3], m[2] - m[1], m[3] - m[2], m[4], m[5], m[6], m[7], m[8], m[9]));
+			// 혼자·둘이서 실제로 다치면서(쏘고, 다리를 무너뜨리며) 끝까지 가 본다
+			double[] solo = measure(map, 0, d, true, 1, true);
+			double[] duo = measure(map, 5.0, d, true, 2, true);
+			System.out.println(String.format("MEASURE " + id + " %s 실전 | 혼자: 최종 A=%.1f C=%.1f D=%.1f 탈출=%.1f | 둘: 최종 A=%.1f C=%.1f D=%.1f 탈출 선두=%.1f 후발=%.1f",
+					d, solo[4], solo[6], solo[7], solo[8], duo[4], duo[6], duo[7], duo[8], duo[9]));
+			if (d == Difficulty.NORMAL) {
+				assertThat(m[1]).as(id + " " + "후발대가 첫 방어 위치에 도착").isGreaterThan(0);
+				assertThat(solo[8]).as(id + " " + "혼자 남아도 셔터를 올리고 탈출한다").isGreaterThan(solo[7]);
+				assertThat(duo[8]).as(id + " " + "둘: 조작자 탈출").isGreaterThan(0);
+				assertThat(duo[9]).as(id + " " + "둘: 후발대 탈출").isGreaterThan(0);
+				// 좀비가 닿지 않았으면(-1) 문이 먼저 열린 것이다 — 그러면 방어가 생기지 않으므로 실패로 본다
+				assertThat(m[2]).as(id + " " + "첫 방어 구역에서 좀비가 닿은 시각").isGreaterThan(0);
+				assertThat(m[2] - m[1]).as(id + " " + "후발대의 준비 여유 C - B").isBetween(8.0, 12.0);
+				assertThat(m[3]).as(id + " " + "문은 첫 접촉 뒤에 열린다(D > C)").isGreaterThan(m[2]);
+				assertThat(m[8]).as(id + " " + "선두(조작자) 탈출").isGreaterThan(m[7]);
+				assertThat(m[9]).as(id + " " + "후발대 탈출").isGreaterThan(0);
+			}
+		}
+	}
+
+	/** 진단(합격·불합격을 가르지 않고 적기만 한다): 개편 전 시장 골목과 아직 개편하지 않은 두 맵을 같은 자로 잰다 */
+	@Test
+	void 진단_개편_전_맵과_나머지_맵을_같은_방법으로_잰다() {
+		for (String id : List.of("old-bazaar", "bazaar", "old-rampart", "rampart", "old-highrise", "highrise")) {
+			GameMap map = MapLoader.loadResource("maps/" + id + ".json");
+			GameMap.Tile s = map.humanSpawns().get(0);
+			GameMap.ExitZone exit = map.exitZones().get(0);
+			int shutter = -1;
+			int firstDoor = -1;
+			java.util.Set<Integer> late = new java.util.HashSet<>();
+			for (int i = 0; i < map.gates().size(); i++) {
+				GameMap.Gate g = map.gates().get(i);
+				if (g.cranks()) {
+					shutter = i;
+				} else if (g.isHold() && !Boolean.TRUE.equals(g.opt()) && firstDoor < 0) {
+					firstDoor = i;
+				} else if (Boolean.TRUE.equals(g.opt()) && g.opens()) {
+					late.add(i);
+				}
+			}
+			String sealed = "최종 장치 없음";
+			String bypass = "첫 철문 없음";
+			if (shutter >= 0) {
+				boolean[] before = reach(map, java.util.Set.of(shutter), s.x(), s.y());
+				sealed = reaches(map, before, exit.x(), exit.y(), exit.w(), exit.h()) ? "뚫려 있음(실패)" : "막혀 있음";
+			}
+			if (firstDoor >= 0) {
+				java.util.Set<Integer> closed = new java.util.HashSet<>(late);
+				closed.add(firstDoor);
+				boolean[] held = reach(map, closed, s.x(), s.y());
+				bypass = reaches(map, held, exit.x(), exit.y(), exit.w(), exit.h()) ? "건너뛰는 길 있음(실패)" : "건너뛸 수 없음";
+			}
+			World w = new World(map, new Random(3));
+			w.spawn(1);
+			int steps = w.progressAt(exit.cx(), exit.cy());
+			double[] m = measure(map, 5.0, Difficulty.NORMAL, false);
+			System.out.println(String.format(
+					"DIAG %s %dx%d | 탈출 칸까지 %d걸음(순수 이동 %.0f초) | 최종 장치 닫힌 동안 탈출 칸: %s | 첫 철문: %s | 첫 방어 A=%.1f B=%.1f C=%.1f D=%.1f (C-B=%.1f) | 최종 A=%.1f C=%.1f D=%.1f | 탈출 %.1f",
+					id, map.width(), map.height(), steps, steps / (Rules.PLAYER_SPEED * 1.15), sealed, bypass, m[0], m[1], m[2], m[3],
+					m[2] < 0 ? Double.NaN : m[2] - m[1], m[4], m[6], m[7], m[8]));
 		}
 	}
 
@@ -711,9 +1033,13 @@ class EscapeTest {
 				int x = i % map.width();
 				int y = i / map.width();
 				// 길의 가운데쯤이고, 2층·3층 바닥 바로 옆의 1층 칸(뛰어내리면 닿는 자리)
-				if (dist[i] > far / 3 && dist[i] < far * 2 / 3 && map.levelAt(x, y) == GameMap.LEVEL_GROUND && map.roofAt(x, y) == 0
-						&& ((!map.isWall(x, y - 1) && map.tileFloor(x, y - 1) > 1.5 && map.roofAt(x, y - 1) == 0)
-								|| (!map.isWall(x - 1, y) && map.tileFloor(x - 1, y) > 1.5 && map.roofAt(x - 1, y) == 0))) {
+				boolean high = false; // 2층·3층 바닥이나 지붕과 맞닿아 있는가
+				for (int[] d : new int[][] { { 0, -1 }, { -1, 0 }, { 1, 0 }, { 0, 1 } }) {
+					int hx = x + d[0];
+					int hy = y + d[1];
+					high |= !map.isWall(hx, hy) && (map.tileFloor(hx, hy) > 1.5 || map.roofAt(hx, hy) > 0);
+				}
+				if (dist[i] > far / 4 && dist[i] < far * 3 / 4 && map.levelAt(x, y) == GameMap.LEVEL_GROUND && map.roofAt(x, y) == 0 && high) {
 					fallen = i;
 				}
 			}

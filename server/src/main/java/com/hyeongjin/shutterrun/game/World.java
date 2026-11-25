@@ -719,6 +719,17 @@ public final class World {
 			dist[s.y() * w + s.x()] = 0;
 			queue.add(s.y() * w + s.x());
 		}
+		// 고르는 길의 문(opt: 동료가 열어 주는 지름길, 뒤늦게 열리는 측면 문)은 닫힌 것으로 본다 — 걸음 수는 늘 갈 수 있는 본선 기준이다
+		boolean[] optional = new boolean[tiles];
+		for (GameMap.Gate g : map.gates()) {
+			if (Boolean.TRUE.equals(g.opt()) && g.opens()) {
+				for (int gy = g.y(); gy < g.y() + g.h(); gy++) {
+					for (int gx = g.x(); gx < g.x() + g.w(); gx++) {
+						optional[gy * w + gx] = true;
+					}
+				}
+			}
+		}
 		int[][] dirs = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
 		while (!queue.isEmpty()) {
 			int node = queue.poll();
@@ -729,7 +740,7 @@ public final class World {
 			for (int[] d : dirs) {
 				int nx = x + d[0];
 				int ny = y + d[1];
-				if (map.isWall(nx, ny)) {
+				if (map.isWall(nx, ny) || optional[ny * w + nx]) {
 					continue;
 				}
 				for (int layer = 0; layer < 2; layer++) {
@@ -809,6 +820,16 @@ public final class World {
 		terrain.openGate(map.gates().get(i));
 	}
 
+	/** 테스트용: 발판을 누가 밟은 것처럼 장치를 세기 시작한다(길에서 벗어난 발판을 시험 주자가 밟았다고 칠 때) */
+	void tripGate(int i, double time) {
+		if (gateState[i] == GATE_CLOSED) {
+			GameMap.Gate g = map.gates().get(i);
+			gateState[i] = GATE_COUNTING;
+			gateOpenAt[i] = time + g.hold();
+			gateClosing[i] = GameMap.Gate.SHUT.equals(g.kind());
+		}
+	}
+
 	/** 테스트용: 철문을 모두 연다 */
 	void openAllGates() {
 		for (int i = 0; i < gateState.length; i++) {
@@ -869,6 +890,11 @@ public final class World {
 			}
 			GameMap.Tile t = escapeSpawnTile(false);
 			if (t == null || progressAt(t.cx(), t.cy()) <= p + 10) {
+				continue;
+			}
+			if (progressAt(t.cx(), t.cy()) < rear - Rules.ESCAPE_LAG_STEPS) {
+				// 옮겨 갈 자리도 여전히 너무 뒤라면 옮기지 않는다. (시작 뒤쪽의 막다른 우리에서는 출구로 걸을수록 걸음 수가 줄어,
+				// 옮기면 우리 안쪽으로 되돌아가기를 끝없이 되풀이한다 — 그냥 걸어 나오게 둔다)
 				continue;
 			}
 			relocate(z, t);
