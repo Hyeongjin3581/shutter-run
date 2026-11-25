@@ -47,7 +47,7 @@ public final class GameMap implements Solid {
 	 * ladder = hold와 같지만 사다리 칸 위에 놓는다(hold초 뒤에 사다리가 내려온다),
 	 * cycle = 발판 없이 hold초마다 열렸다 닫혔다 하는 문(문 번호가 홀수면 반 박자 어긋난다).
 	 */
-	public record Gate(int x, int y, int w, int h, int tx, int ty, int tw, int th, double hold, String kind) {
+	public record Gate(int x, int y, int w, int h, int tx, int ty, int tw, int th, double hold, String kind, Boolean opt) {
 
 		public static final String HOLD = "hold";
 		public static final String SHUT = "shut";
@@ -59,7 +59,12 @@ public final class GameMap implements Solid {
 		public static final String START = "start";
 
 		public Gate(int x, int y, int w, int h, int tx, int ty, int tw, int th, double hold) {
-			this(x, y, w, h, tx, ty, tw, th, hold, HOLD);
+			this(x, y, w, h, tx, ty, tw, th, hold, HOLD, null);
+		}
+
+		/** opt = 고르는 길의 장치(지름길·우회로). 꼭 밟아야 하는 것이 아니므로 화면의 유도 화살표가 가리키지 않는다 */
+		public Gate(int x, int y, int w, int h, int tx, int ty, int tw, int th, double hold, String kind) {
+			this(x, y, w, h, tx, ty, tw, th, hold, kind, null);
 		}
 
 		public Gate {

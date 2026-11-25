@@ -73,7 +73,7 @@ export interface MapView {
   zones?: { x: number; y: number; w: number; h: number; kind: string; a: number; b: number }[];
   /** 좀비탈출의 장치들. kind: hold(버티면 열리는 철문) · shut(밟으면 잠깐 닫히는 셔터) · collapse(밟고 나면 무너지는 다리)
    * · break(밟고 나면 부서지는 상자 앞) · ladder(한참 뒤 내려오는 사다리) · cycle(발판 없이 열렸다 닫혔다 하는 문) · start(시작 철창: hold초 뒤에 저절로 열린다) */
-  gates?: { x: number; y: number; w: number; h: number; tx: number; ty: number; tw: number; th: number; hold: number; kind?: string }[];
+  gates?: { x: number; y: number; w: number; h: number; tx: number; ty: number; tw: number; th: number; hold: number; kind?: string; opt?: boolean }[];
 }
 
 export interface GunInfo {

@@ -404,6 +404,11 @@ class EscapeTest {
 	 * 탈출구까지의 걸음 수(철문은 열린 것으로 본다). 길이 = 칸 수 × 2: 앞쪽 절반은 아래 겹(바닥·건물 안), 뒤쪽 절반은 위 겹(지붕 위).
 	 */
 	private static int[] exitDistance(GameMap map) {
+		return exitDistance(map, false);
+	}
+
+	/** soloGround: 다른 층의 발판으로 여는 문(동료가 열어 주는 지름길)을 닫힌 것으로 본다 — 혼자서도 갈 수 있는 길만 */
+	private static int[] exitDistance(GameMap map, boolean soloGround) {
 		int w = map.width();
 		int tiles = w * map.height();
 		int[] dist = new int[tiles * 2];
@@ -411,7 +416,8 @@ class EscapeTest {
 		// 아직 안 내려온 사다리는 길로 치지 않는다(먼저 가는 사람은 상자 계단으로 오른다)
 		boolean[] closedLadder = new boolean[tiles];
 		for (GameMap.Gate g : map.gates()) {
-			if (GameMap.Gate.LADDER.equals(g.kind())) {
+			if (GameMap.Gate.LADDER.equals(g.kind())
+					|| (soloGround && g.opens() && map.levelAt(g.tx(), g.ty()) != GameMap.LEVEL_GROUND)) {
 				for (int y = g.y(); y < g.y() + g.h(); y++) {
 					for (int x = g.x(); x < g.x() + g.w(); x++) {
 						closedLadder[y * w + x] = true;
@@ -449,7 +455,10 @@ class EscapeTest {
 
 	/** 탈출구 쪽 이웃 칸으로 걷는 사람(늘 뛰면서). 철문 앞에서는 열릴 때까지 민다. @return 탈출한 시각(못 하면 -1) */
 	private static double runToExit(World w, GameMap map, double limit) {
-		int[] dist = exitDistance(map);
+		return runToExit(w, map, limit, exitDistance(map));
+	}
+
+	private static double runToExit(World w, GameMap map, double limit, int[] dist) {
 		int width = map.width();
 		int tiles = width * map.height();
 		int[][] dirs = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
@@ -495,6 +504,36 @@ class EscapeTest {
 	}
 
 	@Test
+	void 층을_오가는_맵_세_개는_동료가_열어_준_길로도_혼자_가는_길로도_탈출할_수_있다() {
+		for (String id : List.of("bazaar", "rampart", "highrise")) {
+			GameMap map = MapLoader.loadResource("maps/" + id + ".json");
+			assertThat(map.isEscape()).isTrue();
+			assertThat(map.gates()).extracting(GameMap.Gate::kind).contains("start", "hold");
+			// 1) 동료가 다른 층의 발판을 밟아 준 경우: 그 문들은 열려 있다
+			World w = new World(map, new Random(3));
+			w.setEscapeZombies(false);
+			w.setJumpEnabled(false);
+			w.spawn(1);
+			for (int i = 0; i < map.gates().size(); i++) {
+				GameMap.Gate g = map.gates().get(i);
+				if (g.opens() && map.levelAt(g.tx(), g.ty()) != GameMap.LEVEL_GROUND) {
+					w.openGate(i);
+				}
+			}
+			double helped = runToExit(w, map, map.roundSeconds());
+			assertThat(helped).as(id + " 도움받은 탈출 시각").isBetween(20.0, map.roundSeconds() - 60.0);
+			// 2) 혼자: 다른 층 발판으로 여는 문은 끝까지 닫혀 있다. 돌아가는 길로 탈출한다
+			World solo = new World(map, new Random(3));
+			solo.setEscapeZombies(false);
+			solo.setJumpEnabled(false);
+			solo.spawn(1);
+			double alone = runToExit(solo, map, map.roundSeconds(), exitDistance(map, true));
+			assertThat(alone).as(id + " 혼자 탈출 시각").isBetween(20.0, map.roundSeconds() - 60.0);
+			System.out.println("LAYER " + id + " helped=" + helped + " alone=" + alone);
+		}
+	}
+
+	@Test
 	void 두_맵_모두_시작에서_탈출구까지_철문을_거쳐_달릴_수_있다() {
 		for (String id : List.of("mine", "harbor")) {
 			GameMap map = MapLoader.loadResource("maps/" + id + ".json");
@@ -523,8 +562,74 @@ class EscapeTest {
 	}
 
 	@Test
+	void 층을_오가는_맵에서_좀비는_3층까지_쫓아오고_떨어진_사람은_다시_합류한다() {
+		for (String id : List.of("bazaar", "rampart", "highrise")) {
+			GameMap map = MapLoader.loadResource("maps/" + id + ".json");
+			// 1) 3층 바닥 한가운데에 서 있는 사람에게 좀비가 사다리를 타고 올라와 닿는다
+			int tx = -1;
+			int ty = -1;
+			for (int y = 1; y < map.height() - 1 && tx < 0; y++) {
+				for (int x = 1; x < map.width() - 1 && tx < 0; x++) {
+					if (!map.isWall(x, y) && map.tileFloor(x, y) > 3.0 && !map.isWall(x + 1, y) && map.tileFloor(x + 1, y) > 3.0
+							&& !map.isWall(x, y + 1) && map.tileFloor(x, y + 1) > 3.0) {
+						tx = x;
+						ty = y;
+					}
+				}
+			}
+			assertThat(tx).as(id + " 3층 바닥").isGreaterThan(0);
+			World w = new World(map, new Random(5));
+			w.setJumpEnabled(false);
+			w.spawn(1);
+			w.openAllGates();
+			w.teleport(1, tx + 1.0, ty + 1.0);
+			double hitAt = -1;
+			for (double t = 0; t < 200 && hitAt < 0; t += Rules.DT) {
+				w.step(t);
+				if (w.human(1).hp() < Rules.PLAYER_HP) {
+					hitAt = t;
+				}
+			}
+			assertThat(hitAt).as(id + " 3층의 사람에게 좀비가 닿은 시각").isGreaterThan(Rules.ESCAPE_HEAD_START);
+			assertThat(w.human(1).z()).as(id + " 사람은 3층에 있다").isGreaterThan(3.0);
+
+			// 2) 높은 곳에서 떨어져 1층 한가운데에 선 사람도 탈출구까지 간다(되돌아 올라가는 길이 있다)
+			int[] dist = exitDistance(map, true);
+			int far = 0;
+			for (int i = 0; i < dist.length / 2; i++) {
+				far = Math.max(far, dist[i]);
+			}
+			int fallen = -1;
+			for (int i = 0; i < dist.length / 2 && fallen < 0; i++) {
+				int x = i % map.width();
+				int y = i / map.width();
+				// 길의 가운데쯤이고, 2층·3층 바닥 바로 옆의 1층 칸(뛰어내리면 닿는 자리)
+				if (dist[i] > far / 3 && dist[i] < far * 2 / 3 && map.levelAt(x, y) == GameMap.LEVEL_GROUND && map.roofAt(x, y) == 0
+						&& ((!map.isWall(x, y - 1) && map.tileFloor(x, y - 1) > 1.5 && map.roofAt(x, y - 1) == 0)
+								|| (!map.isWall(x - 1, y) && map.tileFloor(x - 1, y) > 1.5 && map.roofAt(x - 1, y) == 0))) {
+					fallen = i;
+				}
+			}
+			assertThat(fallen).as(id + " 뛰어내리는 자리").isGreaterThan(0);
+			World back = new World(map, new Random(3));
+			back.setEscapeZombies(false);
+			back.setJumpEnabled(false);
+			back.spawn(1);
+			for (int i = 0; i < map.gates().size(); i++) {
+				if (GameMap.Gate.START.equals(map.gates().get(i).kind())) {
+					back.openGate(i);
+				}
+			}
+			back.teleport(1, fallen % map.width() + 0.5, fallen / map.width() + 0.5);
+			double at = runToExit(back, map, map.roundSeconds(), dist);
+			assertThat(at).as(id + " 떨어진 뒤 탈출 시각").isGreaterThan(0);
+			System.out.println("LAYER " + id + " zombieOn3F=" + hitAt + " fallen=(" + fallen % map.width() + "," + fallen / map.width() + ") back=" + at);
+		}
+	}
+
+	@Test
 	void 좀비는_큰_맵에서도_사람을_끝까지_쫓아와_닿는다() {
-		for (String id : List.of("mine", "harbor")) {
+		for (String id : List.of("mine", "harbor", "bazaar", "rampart", "highrise")) {
 			GameMap map = MapLoader.loadResource("maps/" + id + ".json");
 			World w = new World(map, new Random(5));
 			w.setJumpEnabled(false); // 좀비도 뛰지 않는다

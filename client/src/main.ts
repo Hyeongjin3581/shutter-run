@@ -1510,7 +1510,7 @@ function onSnapForPrediction(snap: Snap): void {
   wallGrid?.setBarricades(snap.b ?? []);
   // 좀비탈출: 유도 화살표는 아직 안 밟은 다음 장치(여닫이 문은 발판이 없어 건너뛴다)를 가리키고, 다 밟았으면 탈출구로 돌아간다
   const gateDefs = maps.find((m) => m.id === currentMapId)?.gates;
-  const nextGate = gateDefs && snap.gs ? gateDefs.find((g, i) => snap.gs![i] === 0 && g.kind !== 'cycle' && g.kind !== 'ladder' && g.kind !== 'start') : undefined;
+  const nextGate = gateDefs && snap.gs ? gateDefs.find((g, i) => snap.gs![i] === 0 && !g.opt && g.kind !== 'cycle' && g.kind !== 'ladder' && g.kind !== 'start') : undefined;
   minimapGuide = nextGate ? { x: nextGate.tx + nextGate.tw / 2, y: nextGate.ty + nextGate.th / 2 } : null;
   renderer.setGuide(nextGate ? { x: nextGate.tx + nextGate.tw / 2, y: nextGate.ty + nextGate.th / 2, label: GATE_LABELS[nextGate.kind ?? 'hold'] ?? '장치' } : null);
   if (!predictor) return;

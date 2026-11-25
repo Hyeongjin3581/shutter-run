@@ -52,7 +52,7 @@ public class RoomManager {
 	}
 
 	public RoomManager(MessageCodec codec, ProfileService profiles, @Value("${app.rooms.max:10}") int maxRooms,
-			@Value("${app.maps:maps/warehouse.json,maps/subway.json,maps/villa.json,maps/italy.json,maps/rooftops.json,maps/yard.json,maps/mine.json,maps/harbor.json}") String mapResources) {
+			@Value("${app.maps:maps/warehouse.json,maps/subway.json,maps/villa.json,maps/italy.json,maps/rooftops.json,maps/yard.json,maps/mine.json,maps/harbor.json,maps/bazaar.json,maps/rampart.json,maps/highrise.json}") String mapResources) {
 		this.codec = codec;
 		this.profiles = profiles;
 		this.maxRooms = maxRooms;
