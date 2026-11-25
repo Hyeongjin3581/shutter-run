@@ -520,14 +520,15 @@ class LevelsTest {
 	}
 
 	@Test
-	void 위층_안쪽에서는_턱_바로_아래의_좀비가_가려서_안_맞는다() {
+	void 위층_안쪽에서도_턱_바로_아래의_좀비가_맞는다() {
+		// 탄은 높이를 보지 않는다(2026-11-25): 위에서 내려다보는 화면이라 턱이 탄을 가리지 않는다
 		World w = world();
 		w.teleport(1, 8.0, 2.5); // 난간에서 2칸 안쪽
 		Zombie hugging = w.placeZombie(10.4, 2.5, 0); // 턱 바로 아래
 
 		shoot(w, 0);
 
-		assertThat(hugging.hp()).isEqualTo(ZombieType.NORMAL.hp());
+		assertThat(hugging.hp()).isEqualTo(ZombieType.NORMAL.hp() - Gun.PISTOL.damage());
 	}
 
 	@Test
@@ -557,7 +558,7 @@ class LevelsTest {
 	}
 
 	@Test
-	void 아래층에서는_턱에_가린_위층_안쪽과_단상_너머의_좀비를_못_맞힌다() {
+	void 아래층에서도_위층_안쪽과_단상_너머의_좀비를_맞힌다() {
 		World w = world();
 		w.teleport(1, 10.4, 2.5); // 턱 바로 아래
 		Zombie inside = w.placeZombie(7.5, 2.5, 0); // 2층 안쪽
@@ -566,11 +567,9 @@ class LevelsTest {
 
 		List<GameEvent> events = shoot(w, Math.PI);
 
-		assertThat(inside.hp()).isEqualTo(ZombieType.NORMAL.hp());
-		assertThat(beyond.hp()).isEqualTo(ZombieType.NORMAL.hp());
-		GameEvent shot = events.stream().filter(e -> e.kind().equals("shot")).findFirst().orElseThrow();
-		assertThat(shot.zombie()).isNull();
-		assertThat(shot.x2()).isCloseTo(10.0, within(0.11)); // 궤적은 총구보다 높은 턱(x=10)에서 끝난다
+		assertThat(events).anyMatch(e -> e.kind().equals("shot"));
+		assertThat(inside.hp()).isLessThan(ZombieType.NORMAL.hp()); // 소총은 관통: 둘 다 맞는다
+		assertThat(beyond.hp()).isLessThan(ZombieType.NORMAL.hp());
 	}
 
 	@Test

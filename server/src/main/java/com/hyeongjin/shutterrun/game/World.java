@@ -1623,7 +1623,7 @@ public final class World {
 
 			// 1) 벽(고정 벽)이나 사거리 끝까지 갈 수 있는 거리. 가는 길에 바리케이드가 있고, 쏜 사람이 그 칸을 직접 겨눴으면
 			//    탄은 그 바리케이드에서 멈춘다(겨누지 않았으면 지금처럼 통과 — 뒤에서 좀비를 쏠 수 있게).
-			//    reach: 벽까지의 거리(이 안의 좀비가 후보). flat: 총구 높이의 수평선이 벽이나 그보다 높은 바닥(2층 턱)을 만나는 곳
+			//    reach: 벽까지의 거리(이 안의 좀비가 후보). flat: 예전에는 총구보다 높은 턱에서 끊겼지만 지금은 reach와 같다(탄은 높이를 보지 않는다)
 			//    (못 맞힌 탄의 궤적 끝). 높이가 없는 맵에서는 둘이 같다.
 			double muzzle = h.z + Rules.MUZZLE_HEIGHT;
 			double reach = 0;
@@ -1639,9 +1639,7 @@ public final class World {
 				if (map.isWall(tx, ty)) {
 					break;
 				}
-				if (flatOpen && map.floorAt(px, py) > muzzle) {
-					flatOpen = false; // 총구보다 높은 바닥(턱)에 닿음
-				}
+				// (2026-11-25) 탄은 높이를 보지 않는다: 위에서 내려다보는 화면이라 층의 턱이 탄을 막지 않는다. 벽만 막는다
 				if (flatOpen && terrain.isBarricade(tx, ty) && aimsAtTile(h, tx, ty)) {
 					bx = tx;
 					by = ty;
@@ -1774,6 +1772,25 @@ public final class World {
 	}
 
 	/**
+	 * 지붕이 사이를 가로막는가: 한쪽은 건물 안(지붕 아래)에 있고 다른 쪽은 그 지붕 높이 이상에 있을 때만 true.
+	 * 탄은 그 밖의 높이 차(1층 ↔ 2층 ↔ 3층, 턱)는 보지 않는다.
+	 */
+	private boolean roofBetween(double x1, double y1, double z1, double x2, double y2, double z2) {
+		if (!map.hasRoofs()) {
+			return false;
+		}
+		boolean under1 = map.isUnder(x1, y1, z1);
+		boolean under2 = map.isUnder(x2, y2, z2);
+		if (under1 == under2) {
+			return false;
+		}
+		if (under1) {
+			return z2 >= map.roofAt((int) Math.floor(x1), (int) Math.floor(y1)) - Rules.STEP_UP;
+		}
+		return z1 >= map.roofAt((int) Math.floor(x2), (int) Math.floor(y2)) - Rules.STEP_UP;
+	}
+
+	/**
 	 * 범위 공격: (cx, cy) 중심 가로·세로 ±half 안의 좀비(보던 시각의 위치)를 hits에 담는다. 넉백은 폭발 중심에서 바깥쪽으로.
 	 */
 	private void collectBlast(double cx, double cy, double half, double t) {
@@ -1818,8 +1835,8 @@ public final class World {
 			if (exit < RAY_STEP || entry > maxDist) {
 				continue;
 			}
-			if (!floorClear(ox, oy, oz, pos[0], pos[1], z.z + Rules.CHEST_HEIGHT * z.type.size())) {
-				continue; // 턱에 가려 보이지 않는 좀비
+			if (roofBetween(ox, oy, oz - Rules.MUZZLE_HEIGHT, pos[0], pos[1], z.z)) {
+				continue; // 건물 안과 그 지붕 위 사이만 막는다(화면에서도 서로 안 보인다). 층의 높이 차는 막지 않는다
 			}
 			double d = Math.max(0, entry);
 			int k = 0;
